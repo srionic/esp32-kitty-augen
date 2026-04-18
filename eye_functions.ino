@@ -33,68 +33,66 @@ void updateEye(void) {
 // upper_row, sclera_row, polar_row) that advance only when the Y Bresenham
 // actually steps the source row. Only the iris-map lookup stays per-pixel
 // (its row index `d` is pixel-dependent).
+//
+// Pixel decision is cached across consecutive render columns that map to
+// the same source column (NN run-length reuse). Cache invalidates when the
+// X Bresenham advances the source; collapses to a no-op at 1:1 scaling.
 void drawEye(
-    uint32_t iScale,   // Scale factor for iris
-    uint32_t scleraX,  // First pixel X offset into sclera image (source-space)
-    uint32_t scleraY,  // First pixel Y offset into sclera image (source-space)
-    uint32_t uT,       // Upper eyelid threshold value
-    uint32_t lT) {     // Lower eyelid threshold value
+    uint32_t iScale,
+    uint32_t scleraX,
+    uint32_t scleraY,
+    uint32_t uT,
+    uint32_t lT) {
   uint32_t p, a, d;
   uint32_t pixels = 0;
 
   display_startWrite();
   display_setAddrWindow(0, 0, RENDER_WIDTH, RENDER_HEIGHT);
 
-  // Left-eye walks the eyelid map right-to-left (caruncle on nose-side);
-  // right-eye walks it left-to-right.
   const int32_t lidX_start = (EYE_SIDE == EYE_SIDE_LEFT) ? (SCREEN_WIDTH - 1) : 0;
   const int32_t lidX_step  = (EYE_SIDE == EYE_SIDE_LEFT) ? -1 : 1;
 
   const uint32_t scleraXsave = scleraX;
   int32_t irisY = (int32_t)scleraY - (SCLERA_HEIGHT - IRIS_HEIGHT) / 2;
 
-  // Row-base pointers. Advanced only when the Y Bresenham steps the source.
-  // polar_row may be "before" polar when irisY < 0, but is never dereferenced
-  // unless the iris-bounds branch (which gates on irisY >= 0) is taken --
-  // same invariant v1 and v2a both rely on for polar[irisY * ...].
-  const uint8_t*  lower_row  = lower;                           // screenY starts at 0
-  const uint8_t*  upper_row  = upper;                           // screenY starts at 0
-  const uint16_t* sclera_row = sclera + scleraY * SCLERA_WIDTH; // parameter offset
-  const uint16_t* polar_row  = polar  + irisY   * IRIS_WIDTH;   // may be invalid; never deref'd unless gated
+  const uint8_t*  lower_row  = lower;
+  const uint8_t*  upper_row  = upper;
+  const uint16_t* sclera_row = sclera + scleraY * SCLERA_WIDTH;
+  const uint16_t* polar_row  = polar  + irisY   * IRIS_WIDTH;
 
   uint16_t y_accum = 0;
 
   for (uint16_t ry = 0; ry < RENDER_HEIGHT; ry++) {
-    // Per-render-row X trackers: reset at the start of each row.
     int32_t  scleraX_src = (int32_t)scleraXsave;
     int32_t  irisX_src   = (int32_t)scleraXsave - (SCLERA_WIDTH - IRIS_WIDTH) / 2;
     int32_t  lidX_src    = lidX_start;
     uint16_t x_accum     = 0;
+    uint16_t cached_p    = 0;
+    bool     need_recompute = true;
 
     for (uint16_t rx = 0; rx < RENDER_WIDTH; rx++) {
-      if ((pgm_read_byte(lower_row + lidX_src) <= lT) ||
-          (pgm_read_byte(upper_row + lidX_src) <= uT)) {
-        // Covered by eyelid
-        p = 0;
-      } else if ((irisY < 0) || (irisY >= IRIS_HEIGHT) ||
-                 (irisX_src < 0) || (irisX_src >= IRIS_WIDTH)) {
-        // In sclera
-        p = pgm_read_word(sclera_row + scleraX_src);
-      } else {
-        // Maybe iris...
-        p = pgm_read_word(polar_row + irisX_src);
-        d = (iScale * (p & 0x7F)) / 128;
-        if (d < IRIS_MAP_HEIGHT) {
-          a = (IRIS_MAP_WIDTH * (p >> 7)) / 512;
-          p = pgm_read_word(iris + d * IRIS_MAP_WIDTH + a);
-        } else {
+      if (need_recompute) {
+        if ((pgm_read_byte(lower_row + lidX_src) <= lT) ||
+            (pgm_read_byte(upper_row + lidX_src) <= uT)) {
+          p = 0;
+        } else if ((irisY < 0) || (irisY >= IRIS_HEIGHT) ||
+                   (irisX_src < 0) || (irisX_src >= IRIS_WIDTH)) {
           p = pgm_read_word(sclera_row + scleraX_src);
+        } else {
+          p = pgm_read_word(polar_row + irisX_src);
+          d = (iScale * (p & 0x7F)) / 128;
+          if (d < IRIS_MAP_HEIGHT) {
+            a = (IRIS_MAP_WIDTH * (p >> 7)) / 512;
+            p = pgm_read_word(iris + d * IRIS_MAP_WIDTH + a);
+          } else {
+            p = pgm_read_word(sclera_row + scleraX_src);
+          }
         }
+        cached_p = (uint16_t)p;
+        need_recompute = false;
       }
 
-      // Arduino_GFX's writePixels() takes host-order RGB565 and swaps
-      // to bus byte order internally -- do NOT pre-swap here.
-      pbuffer[dmaBuf][pixels++] = p;
+      pbuffer[dmaBuf][pixels++] = cached_p;
 
       if (pixels >= BUFFER_SIZE) {
         yield();
@@ -103,19 +101,16 @@ void drawEye(
         pixels = 0;
       }
 
-      // Advance X source trackers via Bresenham.
       x_accum += SCREEN_WIDTH;
       while (x_accum >= RENDER_WIDTH) {
         x_accum -= RENDER_WIDTH;
-        scleraX_src += 1;
-        irisX_src   += 1;
-        lidX_src    += lidX_step;
+        scleraX_src    += 1;
+        irisX_src      += 1;
+        lidX_src       += lidX_step;
+        need_recompute  = true;
       }
     }
 
-    // Advance Y source trackers via Bresenham. Row-base pointers step only
-    // when the source row actually moves; `irisY` remains a signed value for
-    // the per-pixel iris-bounds branch above.
     y_accum += SCREEN_HEIGHT;
     while (y_accum >= RENDER_HEIGHT) {
       y_accum -= RENDER_HEIGHT;
