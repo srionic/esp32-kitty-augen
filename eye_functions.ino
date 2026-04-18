@@ -28,6 +28,11 @@ void updateEye(void) {
 // Inputs are in source-space. scleraX / scleraY point into the SCLERA_WIDTH
 // x SCLERA_HEIGHT sclera array; iris offsets are computed internally;
 // thresholds uT / lT gate the upper / lower eyelid masks.
+//
+// Inner loop hoists per-row multiplies into row-base pointers (lower_row,
+// upper_row, sclera_row, polar_row) that advance only when the Y Bresenham
+// actually steps the source row. Only the iris-map lookup stays per-pixel
+// (its row index `d` is pixel-dependent).
 void drawEye(
     uint32_t iScale,   // Scale factor for iris
     uint32_t scleraX,  // First pixel X offset into sclera image (source-space)
@@ -41,18 +46,23 @@ void drawEye(
   display_setAddrWindow(0, 0, RENDER_WIDTH, RENDER_HEIGHT);
 
   // Left-eye walks the eyelid map right-to-left (caruncle on nose-side);
-  // right-eye walks it left-to-right. Both directions work with the same
-  // Bresenham cadence, just with step sign flipped.
+  // right-eye walks it left-to-right.
   const int32_t lidX_start = (EYE_SIDE == EYE_SIDE_LEFT) ? (SCREEN_WIDTH - 1) : 0;
   const int32_t lidX_step  = (EYE_SIDE == EYE_SIDE_LEFT) ? -1 : 1;
 
   const uint32_t scleraXsave = scleraX;
-  int32_t irisY;
-  irisY = (int32_t)scleraY - (SCLERA_HEIGHT - IRIS_HEIGHT) / 2;
+  int32_t irisY = (int32_t)scleraY - (SCLERA_HEIGHT - IRIS_HEIGHT) / 2;
 
-  // Single Y accumulator -- screenY, scleraY, irisY all tick together.
-  uint16_t screenY  = 0;
-  uint16_t y_accum  = 0;
+  // Row-base pointers. Advanced only when the Y Bresenham steps the source.
+  // polar_row may be "before" polar when irisY < 0, but is never dereferenced
+  // unless the iris-bounds branch (which gates on irisY >= 0) is taken --
+  // same invariant v1 and v2a both rely on for polar[irisY * ...].
+  const uint8_t*  lower_row  = lower;                           // screenY starts at 0
+  const uint8_t*  upper_row  = upper;                           // screenY starts at 0
+  const uint16_t* sclera_row = sclera + scleraY * SCLERA_WIDTH; // parameter offset
+  const uint16_t* polar_row  = polar  + irisY   * IRIS_WIDTH;   // may be invalid; never deref'd unless gated
+
+  uint16_t y_accum = 0;
 
   for (uint16_t ry = 0; ry < RENDER_HEIGHT; ry++) {
     // Per-render-row X trackers: reset at the start of each row.
@@ -62,27 +72,23 @@ void drawEye(
     uint16_t x_accum     = 0;
 
     for (uint16_t rx = 0; rx < RENDER_WIDTH; rx++) {
-      // Pixel resolution -- identical to v1, just using the per-pixel
-      // source-space trackers (screenY, scleraY, irisY, scleraX_src,
-      // irisX_src, lidX_src) instead of v1's tight screenX/screenY
-      // increments.
-      if ((pgm_read_byte(lower + screenY * SCREEN_WIDTH + lidX_src) <= lT) ||
-          (pgm_read_byte(upper + screenY * SCREEN_WIDTH + lidX_src) <= uT)) {
+      if ((pgm_read_byte(lower_row + lidX_src) <= lT) ||
+          (pgm_read_byte(upper_row + lidX_src) <= uT)) {
         // Covered by eyelid
         p = 0;
       } else if ((irisY < 0) || (irisY >= IRIS_HEIGHT) ||
                  (irisX_src < 0) || (irisX_src >= IRIS_WIDTH)) {
         // In sclera
-        p = pgm_read_word(sclera + scleraY * SCLERA_WIDTH + scleraX_src);
+        p = pgm_read_word(sclera_row + scleraX_src);
       } else {
         // Maybe iris...
-        p = pgm_read_word(polar + irisY * IRIS_WIDTH + irisX_src);
+        p = pgm_read_word(polar_row + irisX_src);
         d = (iScale * (p & 0x7F)) / 128;
         if (d < IRIS_MAP_HEIGHT) {
           a = (IRIS_MAP_WIDTH * (p >> 7)) / 512;
           p = pgm_read_word(iris + d * IRIS_MAP_WIDTH + a);
         } else {
-          p = pgm_read_word(sclera + scleraY * SCLERA_WIDTH + scleraX_src);
+          p = pgm_read_word(sclera_row + scleraX_src);
         }
       }
 
@@ -98,8 +104,6 @@ void drawEye(
       }
 
       // Advance X source trackers via Bresenham.
-      // All three X indices share the same SCREEN_WIDTH / RENDER_WIDTH
-      // cadence (they differ only in start value and step sign).
       x_accum += SCREEN_WIDTH;
       while (x_accum >= RENDER_WIDTH) {
         x_accum -= RENDER_WIDTH;
@@ -109,13 +113,17 @@ void drawEye(
       }
     }
 
-    // Advance Y source trackers via Bresenham (screenY, scleraY, irisY).
+    // Advance Y source trackers via Bresenham. Row-base pointers step only
+    // when the source row actually moves; `irisY` remains a signed value for
+    // the per-pixel iris-bounds branch above.
     y_accum += SCREEN_HEIGHT;
     while (y_accum >= RENDER_HEIGHT) {
       y_accum -= RENDER_HEIGHT;
-      screenY += 1;
-      scleraY += 1;
-      irisY   += 1;
+      lower_row  += SCREEN_WIDTH;
+      upper_row  += SCREEN_WIDTH;
+      sclera_row += SCLERA_WIDTH;
+      polar_row  += IRIS_WIDTH;
+      irisY      += 1;
     }
   }
 
