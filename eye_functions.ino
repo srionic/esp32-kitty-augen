@@ -1,7 +1,7 @@
 // Scanline-streaming renderer for the Uncanny Eyes.
-// Reads baked eye graphics (sclera / iris / upper / lower) from PROGMEM,
-// computes per-pixel values, and pushes them through display_writePixels()
-// in 1024-pixel chunks. Single-eye, single-display variant.
+// v2a: renders in render-space (466x466) and reads a 240-baked source
+// asset via Bresenham integer accumulators (nearest-neighbor upscale).
+// See docs/superpowers/specs/2026-04-18-v2a-full-panel-render-design.md.
 //
 // Originally written by Phil Burgess / Paint Your Dragon for Adafruit
 // Industries (MIT license). Adapted to this project's single-eye Waveshare
@@ -13,7 +13,7 @@ uint16_t oldIris = (IRIS_MIN + IRIS_MAX) / 2, newIris;
 
 // Initialise eye ----------------------------------------------------------
 void initEyes(void) {
-  Serial.println("initEyes: single eye v1");
+  Serial.println("initEyes: single eye v2a");
   eye.blink.state = NOBLINK;
 }
 
@@ -25,58 +25,70 @@ void updateEye(void) {
 }
 
 // EYE-RENDERING FUNCTION --------------------------------------------------
-void drawEye( // Renders the eye. Inputs must be pre-clipped & valid.
+// Inputs are in source-space. scleraX / scleraY point into the SCLERA_WIDTH
+// x SCLERA_HEIGHT sclera array; iris offsets are computed internally;
+// thresholds uT / lT gate the upper / lower eyelid masks.
+void drawEye(
     uint32_t iScale,   // Scale factor for iris
-    uint32_t scleraX,  // First pixel X offset into sclera image
-    uint32_t scleraY,  // First pixel Y offset into sclera image
+    uint32_t scleraX,  // First pixel X offset into sclera image (source-space)
+    uint32_t scleraY,  // First pixel Y offset into sclera image (source-space)
     uint32_t uT,       // Upper eyelid threshold value
     uint32_t lT) {     // Lower eyelid threshold value
-  uint32_t screenX, screenY, scleraXsave;
-  int32_t  irisX, irisY;
   uint32_t p, a, d;
   uint32_t pixels = 0;
 
   display_startWrite();
-  display_setAddrWindow(EYE_RENDER_X, EYE_RENDER_Y,
-                        EYE_RENDER_WIDTH, EYE_RENDER_HEIGHT);
+  display_setAddrWindow(0, 0, RENDER_WIDTH, RENDER_HEIGHT);
 
-  // Eyelid map direction depends on which side this board renders.
-  // LEFT eye walks the eyelid map right-to-left (caruncle on the
-  // nose-side); RIGHT eye walks it left-to-right.
-  const uint16_t lidX_start = (EYE_SIDE == EYE_SIDE_LEFT) ? (SCREEN_WIDTH - 1) : 0;
-  const int16_t  lidX_step  = (EYE_SIDE == EYE_SIDE_LEFT) ? -1 : 1;
+  // Left-eye walks the eyelid map right-to-left (caruncle on nose-side);
+  // right-eye walks it left-to-right. Both directions work with the same
+  // Bresenham cadence, just with step sign flipped.
+  const int32_t lidX_start = (EYE_SIDE == EYE_SIDE_LEFT) ? (SCREEN_WIDTH - 1) : 0;
+  const int32_t lidX_step  = (EYE_SIDE == EYE_SIDE_LEFT) ? -1 : 1;
 
-  scleraXsave = scleraX;
-  irisY       = scleraY - (SCLERA_HEIGHT - IRIS_HEIGHT) / 2;
+  const uint32_t scleraXsave = scleraX;
+  int32_t irisY;
+  irisY = (int32_t)scleraY - (SCLERA_HEIGHT - IRIS_HEIGHT) / 2;
 
-  for (screenY = 0; screenY < SCREEN_HEIGHT; screenY++, scleraY++, irisY++) {
-    scleraX = scleraXsave;
-    irisX   = scleraXsave - (SCLERA_WIDTH - IRIS_WIDTH) / 2;
-    uint16_t lidX = lidX_start;
-    for (screenX = 0; screenX < SCREEN_WIDTH;
-         screenX++, scleraX++, irisX++, lidX += lidX_step) {
-      if ((pgm_read_byte(lower + screenY * SCREEN_WIDTH + lidX) <= lT) ||
-          (pgm_read_byte(upper + screenY * SCREEN_WIDTH + lidX) <= uT)) {
+  // Single Y accumulator -- screenY, scleraY, irisY all tick together.
+  uint16_t screenY  = 0;
+  uint16_t y_accum  = 0;
+
+  for (uint16_t ry = 0; ry < RENDER_HEIGHT; ry++) {
+    // Per-render-row X trackers: reset at the start of each row.
+    int32_t  scleraX_src = (int32_t)scleraXsave;
+    int32_t  irisX_src   = (int32_t)scleraXsave - (SCLERA_WIDTH - IRIS_WIDTH) / 2;
+    int32_t  lidX_src    = lidX_start;
+    uint16_t x_accum     = 0;
+
+    for (uint16_t rx = 0; rx < RENDER_WIDTH; rx++) {
+      // Pixel resolution -- identical to v1, just using the per-pixel
+      // source-space trackers (screenY, scleraY, irisY, scleraX_src,
+      // irisX_src, lidX_src) instead of v1's tight screenX/screenY
+      // increments.
+      if ((pgm_read_byte(lower + screenY * SCREEN_WIDTH + lidX_src) <= lT) ||
+          (pgm_read_byte(upper + screenY * SCREEN_WIDTH + lidX_src) <= uT)) {
         // Covered by eyelid
         p = 0;
       } else if ((irisY < 0) || (irisY >= IRIS_HEIGHT) ||
-                 (irisX < 0) || (irisX >= IRIS_WIDTH)) {
+                 (irisX_src < 0) || (irisX_src >= IRIS_WIDTH)) {
         // In sclera
-        p = pgm_read_word(sclera + scleraY * SCLERA_WIDTH + scleraX);
+        p = pgm_read_word(sclera + scleraY * SCLERA_WIDTH + scleraX_src);
       } else {
         // Maybe iris...
-        p = pgm_read_word(polar + irisY * IRIS_WIDTH + irisX);
+        p = pgm_read_word(polar + irisY * IRIS_WIDTH + irisX_src);
         d = (iScale * (p & 0x7F)) / 128;
         if (d < IRIS_MAP_HEIGHT) {
           a = (IRIS_MAP_WIDTH * (p >> 7)) / 512;
           p = pgm_read_word(iris + d * IRIS_MAP_WIDTH + a);
         } else {
-          p = pgm_read_word(sclera + scleraY * SCLERA_WIDTH + scleraX);
+          p = pgm_read_word(sclera + scleraY * SCLERA_WIDTH + scleraX_src);
         }
       }
+
       // Arduino_GFX's writePixels() takes host-order RGB565 and swaps
       // to bus byte order internally -- do NOT pre-swap here.
-      *(&pbuffer[dmaBuf][0] + pixels++) = p;
+      pbuffer[dmaBuf][pixels++] = p;
 
       if (pixels >= BUFFER_SIZE) {
         yield();
@@ -84,6 +96,26 @@ void drawEye( // Renders the eye. Inputs must be pre-clipped & valid.
         dmaBuf = !dmaBuf;
         pixels = 0;
       }
+
+      // Advance X source trackers via Bresenham.
+      // All three X indices share the same SCREEN_WIDTH / RENDER_WIDTH
+      // cadence (they differ only in start value and step sign).
+      x_accum += SCREEN_WIDTH;
+      while (x_accum >= RENDER_WIDTH) {
+        x_accum -= RENDER_WIDTH;
+        scleraX_src += 1;
+        irisX_src   += 1;
+        lidX_src    += lidX_step;
+      }
+    }
+
+    // Advance Y source trackers via Bresenham (screenY, scleraY, irisY).
+    y_accum += SCREEN_HEIGHT;
+    while (y_accum >= RENDER_HEIGHT) {
+      y_accum -= RENDER_HEIGHT;
+      screenY += 1;
+      scleraY += 1;
+      irisY   += 1;
     }
   }
 
@@ -119,7 +151,8 @@ uint32_t timeOfLastBlink = 0L, timeToNextBlink = 0L;
 #endif
 
 // Process motion for a single frame. Takes the iris scale value and drives
-// the full animation -> render pipeline.
+// the full animation -> render pipeline. All motion math stays in
+// source-space; render-space only enters drawEye().
 void frame(uint16_t iScale) {
   static uint32_t frames = 0;
   int16_t         eyeX, eyeY;
@@ -134,8 +167,6 @@ void frame(uint16_t iScale) {
   }
 
   // --- Autonomous X/Y eye motion ---
-  // Periodically initiates motion to a new random point, random speed,
-  // holds there for random period until next motion.
   static bool     eyeInMotion      = false;
   static int16_t  eyeOldX = 512, eyeOldY = 512, eyeNewX = 512, eyeNewY = 512;
   static uint32_t eyeMoveStartTime = 0L;
@@ -186,29 +217,27 @@ void frame(uint16_t iScale) {
   }
 #endif
 
-  // Advance blink state machine.
   if (eye.blink.state) {
     if ((t - eye.blink.startTime) >= eye.blink.duration) {
       if (++eye.blink.state > DEBLINK) {
         eye.blink.state = NOBLINK;
       } else {
-        eye.blink.duration *= 2;   // DEBLINK is 1/2 ENBLINK speed
+        eye.blink.duration *= 2;
         eye.blink.startTime = t;
       }
     }
   }
 
-  // --- Map to pixel units ---
+  // --- Map to pixel units (source-space) ---
   eyeX = map(eyeX, 0, 1023, 0, SCLERA_WIDTH  - SCREEN_WIDTH);
   eyeY = map(eyeY, 0, 1023, 0, SCLERA_HEIGHT - SCREEN_HEIGHT);
 
-  // Slight convergence so a pair of eyes looks fixated. +/- 4 px nudge
-  // based on which side this board drives.
+  // Slight convergence (source-space) so a pair of eyes looks fixated.
   eyeX += (EYE_SIDE == EYE_SIDE_LEFT) ? -4 : 4;
   if (eyeX > (SCLERA_WIDTH - SCREEN_WIDTH)) eyeX = SCLERA_WIDTH - SCREEN_WIDTH;
   if (eyeX < 0) eyeX = 0;
 
-  // --- Eyelid tracking ---
+  // --- Eyelid tracking (source-space) ---
   static uint8_t uThreshold = 128;
   uint8_t        lThreshold, n;
 #ifdef TRACKING
@@ -226,7 +255,6 @@ void frame(uint16_t iScale) {
   uThreshold = lThreshold = 0;
 #endif
 
-  // Mix threshold with current blink position.
   if (eye.blink.state) {
     uint32_t s = (t - eye.blink.startTime);
     if (s >= eye.blink.duration) {
@@ -246,7 +274,7 @@ void frame(uint16_t iScale) {
 
 // AUTONOMOUS IRIS SCALING -------------------------------------------------
 
-void split( // Subdivides motion path into two sub-paths w/ randomization
+void split(
     int16_t  startValue,
     int16_t  endValue,
     uint32_t startTime_local,
