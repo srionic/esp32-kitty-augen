@@ -41,7 +41,9 @@ void display_begin() {
       CO5300_COL_OFFSET1, CO5300_ROW_OFFSET1,
       CO5300_COL_OFFSET2, CO5300_ROW_OFFSET2);
 
-  if (!s_gfx->begin()) {
+  // 80 MHz QSPI (2x the Arduino_ESP32QSPI default). Library chunks
+  // transfers internally; the panel is specified up to this rate.
+  if (!s_gfx->begin(80 * 1000 * 1000)) {
     Serial.println("display_begin: gfx->begin() FAILED");
     while (true) { delay(1000); }
   }
