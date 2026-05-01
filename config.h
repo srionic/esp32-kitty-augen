@@ -51,6 +51,12 @@ static_assert(EYE_GALLERY_MAX_SCREEN_H <= RENDER_HEIGHT,
 // these independently.
 #define DISPLAY_ROTATE_CCW90 1
 
+// The 90° CCW touch transform (eye_gallery.cpp rotate_touch_ccw90) assumes
+// a square panel so it can use PANEL_WIDTH for both axes. If a future panel
+// has W != H this needs revisiting.
+static_assert(PANEL_WIDTH == PANEL_HEIGHT,
+              "DISPLAY_ROTATE_CCW90 touch transform assumes a square panel");
+
 #define TRACKING
 #define AUTOBLINK
 #define IRIS_SMOOTH
