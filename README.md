@@ -100,6 +100,13 @@ Edit `config.h`:
 
 This controls two things: the eyelid-map mirror direction (so the caruncle ends up on the nose side), and a small ±4 px X-offset so a pair of boards looks convergently fixated.
 
+### Display orientation
+
+`config.h:DISPLAY_ROTATE_CCW90` (default `1`) rotates the rendered eye and
+touch input 90° CCW from the panel's native orientation, for skull
+mounting where the panel sits sideways. Set to `0` for native orientation.
+Both boards must use the same value.
+
 ## Eye gallery (runtime, default firmware)
 
 The main sketch links **six** 128² styles at once (PROGMEM tables renamed by the generator). Order and membership are **`SPECS`** in `tools/gen_eye_gallery_bundles.py` (default: nauga, owl, cat, goat, terminator, newt). Regenerate after edits:
