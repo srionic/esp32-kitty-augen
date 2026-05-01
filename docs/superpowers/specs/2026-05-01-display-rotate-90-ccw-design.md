@@ -1,7 +1,18 @@
 # Display + Touch — Rotate 90° CCW (Compile-Time)
 
-**Status:** designed (not yet implemented)
+**Status:** in-progress (`feat/display-rotate-90-ccw`, pivoted to Approach B 2026-05-01)
 **Date:** 2026-05-01
+
+> **2026-05-01 update:** Approach A (hardware MADCTL rotation) was tried first
+> and **failed**. The CO5300 panel does not implement the MADCTL row/column
+> exchange (MV) bit; the Arduino_GFX `Arduino_CO5300` driver source explicitly
+> states "CO5300 does not support rotation" (`Arduino_CO5300.cpp:43`) and only
+> wires X-flip and Y-flip into its rotation table. Setting `rotation = 3`
+> produced a Y-axis flip plus an offset switch (the 6px native-orientation
+> garbage strip became visible on the panel's top edge), but no actual 90°
+> rotation. We pivoted to **Approach B (software rotation in the renderer)**
+> on the same branch. The config flag, touch transform, and `static_assert`s
+> from Approach A all remain valid; only the display side changed.
 
 ## Summary
 
@@ -40,27 +51,37 @@ and rotate the same way (driven by physical mounting in the skull).
 
 ## Approach
 
-Use the CO5300's hardware rotation (MADCTL) for the display side, and a small
-software coordinate transform for the touch side.
+**Software rotation in the renderer** for the display side; small software
+coordinate transform for the touch side. Originally we planned to use the
+CO5300's MADCTL rotation, but that path is structurally impossible on this
+panel — see the 2026-05-01 update at the top of this spec for the finding
+and pivot.
 
-The CO5300 panel can be configured at boot to rewrite incoming pixel writes
-into a rotated framebuffer. Arduino_GFX exposes this via the `rotation`
-constructor argument on `Arduino_CO5300` (range `0..3`). The renderer keeps
-streaming `setAddrWindow(0,0,466,466)` and pixel chunks via
-[`display_async`](../../../display_async.cpp) — the chip handles the row/col
-rewrite for free.
+The renderer in [`eye_functions.cpp`](../../../eye_functions.cpp) gains a
+column-major code path under `#if DISPLAY_ROTATE_CCW90`. It reads the eye's
+source asset one column at a time (right-to-left), expands each column
+vertically with the existing Bresenham scaler, and emits each expanded
+column as a panel row through the existing `emitRow` / `display_async`
+streamer. The chip still receives a normal row-major pixel stream into a
+`setAddrWindow(0, 0, 466, 466)` window — it has no idea the image is
+rotated. Pixel formula is identical to the row-major path, just with the
+inner/outer loops swapped.
 
-The exact rotation value that produces 90° CCW on this panel must be
-verified on hardware. Standard Arduino_GFX convention is `1 = 90° CW`,
-`3 = 90° CCW`, but per-panel MADCTL conventions sometimes invert that.
-The first flash test below picks between `3` and `1` empirically.
+Trade-off: PROGMEM access for the rotated path is *strided* into row-major
+eye assets (sclera, lid, polar, iris) — the SPI-flash cache hit rate drops
+versus the row-major path. The renderer is mostly compute-bound on this
+target so the FPS impact is uncertain; **it has to be measured on
+hardware.** If the impact is unacceptable we have a fallback (Approach C)
+that uses a PSRAM framebuffer; this spec does not pursue it preemptively.
 
-The CST9217 touch driver returns coordinates in the panel's native orientation.
-We apply a single 90° CCW transform after `getTouchPoints()` so the gesture
-state machine in [`eye_gallery.cpp`](../../../eye_gallery.cpp) sees coordinates
-that match the rotated image. The existing `s_touch.setMirrorXY(true, true)`
-call stays untouched — that aligns the sensor to the panel's *native*
-orientation; the rotation transform sits on top.
+The CST9217 touch driver returns coordinates in the panel's native
+orientation. We apply a single 90° CCW transform after `getTouchPoints()`
+so the gesture state machine in [`eye_gallery.cpp`](../../../eye_gallery.cpp)
+sees coordinates that match the rotated image. The existing
+`s_touch.setMirrorXY(true, true)` call stays untouched — that aligns the
+sensor to the panel's *native* orientation; the rotation transform sits on
+top. (This part is unchanged from the original Approach A spec; the touch
+side is independent of how the image gets rotated.)
 
 ## Architecture
 
@@ -71,50 +92,59 @@ All rotation behavior derives from one flag in
 
 ```c
 // Compile-time display rotation. 1 = rotate output 90° CCW relative to
-// panel native; 0 = panel native. Drives both the rendered image (via
-// CO5300 MADCTL) and the touch coord transform — never set independently.
+// panel native; 0 = panel native. Drives the column-major renderer in
+// eye_functions.cpp AND the touch coord transform in eye_gallery.cpp —
+// never set independently. (CO5300 MADCTL has no row/col exchange bit,
+// so rotation is software-only on this panel.)
 #define DISPLAY_ROTATE_CCW90 1
 ```
 
 Two consumers read it:
 
-1. [`display.ino`](../../../display.ino) — passes the corresponding rotation
-   value into the `Arduino_CO5300` constructor.
+1. [`eye_functions.cpp`](../../../eye_functions.cpp) — selects the
+   column-major `drawEye` / `drawEyeColumn` / `expandColumn` path.
 2. [`eye_gallery.cpp`](../../../eye_gallery.cpp) — applies the touch coord
    transform inside `touch_poll_once()`.
 
-### Display side (MADCTL via Arduino_GFX)
+### Display side (software column-major rendering)
 
-In [`display.ino`](../../../display.ino), the existing constructor call is:
+[`display.ino`](../../../display.ino) keeps the existing
+`Arduino_CO5300(... 0 /* rotation */ ...)` call unchanged — the chip stays
+in its native orientation and the framebuffer is filled in normal panel-
+row-major order through `setAddrWindow(0, 0, RENDER_WIDTH, RENDER_HEIGHT)`
+and `display_async`.
 
-```c
-s_gfx = new Arduino_CO5300(
-    s_bus, PIN_LCD_RESET, 0 /* rotation */,
-    PANEL_WIDTH, PANEL_HEIGHT,
-    CO5300_COL_OFFSET1, CO5300_ROW_OFFSET1,
-    CO5300_COL_OFFSET2, CO5300_ROW_OFFSET2);
-```
+[`eye_functions.cpp`](../../../eye_functions.cpp) gains a column-major
+code path under `#if DISPLAY_ROTATE_CCW90`. Two new file-static helpers:
 
-Replace the literal `0` with a value derived from the flag:
+- `drawEyeColumn(sx, scleraYsave, scleraX, irisX, iScale, uT, lT)` — the
+  per-column dual of the existing `drawEyeRow`. `scleraX`, `irisX`, and
+  `lidX` are constant for the column; `scleraY`, `irisY`, and `lidY = sy`
+  vary. Pixel formula identical to the row path, just with the inner/outer
+  loops swapped. Fills `line_src[0..screen_h-1]`.
+- `expandColumn(src, dst, screen_h)` — Bresenham 240→466 expansion along
+  the H axis, dual to `expandRow` along W.
 
-```c
-// Arduino_GFX rotation: 0=native, 1=90°CW, 2=180°, 3=90°CCW (per library
-// convention; verify on first flash that the chosen value visually matches
-// 90° CCW on this panel — see Testing Plan).
-const uint8_t rotation = DISPLAY_ROTATE_CCW90 ? 3 : 0;
-s_gfx = new Arduino_CO5300(
-    s_bus, PIN_LCD_RESET, rotation,
-    ...);
-```
+The rotated `drawEye()` iterates source columns from `sx = screen_w - 1`
+down to `0`. For each source column it calls `drawEyeColumn`, expands
+into `line_dst[0..RENDER_HEIGHT-1]`, and emits the result through
+`emitRow()` (which streams `RENDER_WIDTH` pixels into the chunked QSPI
+queue — `RENDER_WIDTH == RENDER_HEIGHT` on this panel, so the existing
+emitter works as-is). Bresenham horizontal replication then fills the
+remaining panel rows that this source column spans, exactly mirroring the
+vertical replication in the row-major path.
 
-The renderer in [`eye_functions.cpp`](../../../eye_functions.cpp) is unchanged:
-`setAddrWindow(0, 0, RENDER_WIDTH, RENDER_HEIGHT)` and the row-by-row chunked
-QSPI writes both flow through the library's MADCTL-aware addressing. The
-asynchronous QSPI pusher in
-[`display_async.cpp`](../../../display_async.cpp) writes raw `cmd=0x32
-addr=0x003C00` (CO5300 RAMWR) — this is the same RAMWR command Arduino_GFX
-itself uses, so it inherits whatever orientation MADCTL was configured with at
-`begin()` time. No changes needed in `display_async`.
+The unrotated `drawEye()`, `drawEyeRow()`, and `expandRow()` are kept
+verbatim under `#else` for the `DISPLAY_ROTATE_CCW90 = 0` regression
+baseline. `emitRow()`, `emitRowFlushTail()`, and the chunk buffer are
+shared between both paths.
+
+Buffer sizing: the rotated path reuses `line_src` (sized to
+`EYE_GALLERY_MAX_SCREEN_W` in
+[the sketch](../../../ESP32-uncanny-eyes-halloween-skull.ino)) to hold one
+source column. A `static_assert(EYE_GALLERY_MAX_SCREEN_H <= EYE_GALLERY_MAX_SCREEN_W)`
+guards this assumption so a future asset with `H > W` fails to compile
+loudly rather than overflowing the buffer.
 
 ### Touch side (software coord transform)
 
@@ -160,12 +190,17 @@ rotation — it aligns the touch sensor to the panel's native orientation
 ## Data Flow
 
 ```
-Display path:
+Display path (DISPLAY_ROTATE_CCW90 = 1):
+  drawEyeColumn → expandColumn → emitRow → display_pixelsQueueChunk
+    → setAddrWindow(0,0,466,466) → CO5300 RAMWR (native orientation)
+      → physical pixel (rotation handled by stream order)
+
+Display path (DISPLAY_ROTATE_CCW90 = 0):
   drawEyeRow → expandRow → emitRow → display_pixelsQueueChunk
     → setAddrWindow(0,0,466,466) → CO5300 RAMWR
-      → MADCTL-rotated framebuffer → physical pixel
+      → physical pixel
 
-Touch path:
+Touch path (both flag values; the helper is a no-op when flag = 0):
   CST9217 hardware → setMirrorXY(true,true) → tp.getPoint(0) →
   rotate_touch_ccw90 → gesture state machine → eye_gallery_next/prev /
   display_setBrightness
@@ -173,36 +208,43 @@ Touch path:
 
 ## Risks and Edge Cases
 
-### 6px column-offset stripe (the one real risk)
+### 6px column-offset stripe — **not a concern under software rotation**
 
-[`display.ino`](../../../display.ino) sets `CO5300_COL_OFFSET1 = 6`. The
-comment there explains: "col_offset1=6 is required on this panel; omitting
-it leaves a 6px horizontal garbage strip on the left edge."
+`CO5300_COL_OFFSET1 = 6` is preserved unchanged because the chip stays in
+its native orientation. No edge of the framebuffer maps to a different
+physical edge of the silicon, so the existing offset still hides the
+factory garbage strip on its native edge. (This *was* a concern under
+Approach A, where MADCTL would have moved the strip to a different image
+edge — see the 2026-05-01 update at the top of the spec for that history.)
 
-That garbage strip lives on a specific physical edge of the silicon; after a
-90° CCW MADCTL rotation it now lives on a different edge of the *image*.
-Arduino_CO5300 uses `OFFSET2` for rotated cases (currently both `0`), so we
-may need to set `CO5300_COL_OFFSET2` and/or `CO5300_ROW_OFFSET2` to mask
-the same physical strip post-rotation.
+### Performance — the new real risk
 
-**Mitigation:** flash and look. If a 6px stripe of garbage shows up on any
-edge of the rotated image, derive the correct `OFFSET2` empirically (most
-likely `CO5300_ROW_OFFSET2 = 6`, `CO5300_COL_OFFSET2 = 0` for 90° CCW).
-This is a one-flash diagnosis — we do **not** speculatively change the
-offsets up front.
+PROGMEM access in `drawEyeColumn` is strided into row-major eye assets:
+each source pixel touches a different cache line. The ESP32-S3's flash
+cache will hit a lot less often than in `drawEyeRow`. Per-pixel work also
+includes the iris polar-coordinate transform, the iris/sclera fallback,
+and lid-mask sampling, which are compute-bound, so the slowdown might be
+modest. **Required test:** read the FPS log line on hardware. The
+acceptance bar is "still feels alive" — not a hard FPS number. If the
+animation visibly stutters or drops below the row-major baseline by more
+than ~30%, escalate to Approach C (PSRAM framebuffer).
 
 ### `DISPLAY_ROTATE_CCW90 = 0` regression baseline
 
 When the flag is `0`:
 
-- The constructor receives `rotation = 0` (today's literal value).
-- The `#if DISPLAY_ROTATE_CCW90` guard around the rotation transform body
+- [`display.ino`](../../../display.ino) is unchanged from pre-feature
+  state (`Arduino_CO5300(... 0 /* rotation */ ...)`).
+- The `#if DISPLAY_ROTATE_CCW90` guard in
+  [`eye_functions.cpp`](../../../eye_functions.cpp) selects the original
+  `drawEye` / `drawEyeRow` / `expandRow` path verbatim under `#else`.
+- The `#if DISPLAY_ROTATE_CCW90` guard around the touch transform body
   excludes the body, so `rotate_touch_ccw90()` is a no-op.
 
-Both rotated and unrotated builds compile from the same source. The unrotated
-build must remain pixel-identical and gesture-identical to the current
-behavior — this is the regression-safety guarantee for not-yet-rotated boards
-or rollback.
+Both rotated and unrotated builds compile from the same source. The
+unrotated build must remain pixel-identical and gesture-identical to the
+pre-feature behavior — this is the regression-safety guarantee for
+not-yet-rotated boards or rollback.
 
 ### Touch-disabled build
 
@@ -242,24 +284,27 @@ Hardware-bound; there's no Arduino-target unit test harness in this repo.
 2. **Rotated build, single board.** Set `DISPLAY_ROTATE_CCW90 = 1`, flash.
    Confirm:
    - Eye renders with eyelid "up" pointing to the **left** physical edge.
-     If "up" instead points to the **right** edge, Arduino_GFX's rotation
-     convention on this panel is inverted: change the constructor expression
-     from `... ? 3 : 0` to `... ? 1 : 0` and re-flash.
-   - **No** 6px garbage stripe on any edge. If a stripe appears, set
-     `CO5300_ROW_OFFSET2 = 6` (or whichever offset the visible edge requires)
-     and re-flash.
+     If "up" points the **wrong** way (right, top, or bottom), the
+     column-iteration direction or axis math is wrong — escalate (this
+     would mean the rotated `drawEye` math is off, not a hardware issue).
+   - **No** 6px garbage stripe on any edge — the chip stays in native
+     orientation, so the existing `CO5300_COL_OFFSET1 = 6` continues to
+     mask the strip. If a stripe appears, something else changed.
    - User-perceived horizontal swipe (along what was the panel's vertical
      axis) cycles styles next/prev.
    - User-perceived vertical swipe (along what was the panel's horizontal
      axis) brightens / dims.
-   - FPS log line in the same ballpark as the regression-baseline build —
-     MADCTL rotation should add no measurable cost.
+   - **FPS log line.** This is the *acceptance gate* for software rotation.
+     The rotated path does strided PROGMEM access and is expected to be
+     slower than baseline. Acceptance bar: "still feels alive" — not a
+     specific number. If FPS is more than ~30% below baseline, the
+     animation visibly stutters, or split() ramps feel sluggish, escalate
+     to Approach C (PSRAM framebuffer).
 
 3. **Both boards rotated.** Flash second board. Confirm:
    - Both eyes rotate consistently (skull mounting matches what we see).
    - Style sync (`eye_sync_broadcast_index`) and brightness sync still work
      across the pair.
 
-If steps 2 or 3 show issues that aren't the offset stripe, escalate before
-shipping — the rotation flag exists partly so we can fall back by setting it
-to `0`.
+If step 2 or 3 shows orientation/correctness issues, escalate — the
+rotation flag also exists as the fallback (set to `0` to ship native).

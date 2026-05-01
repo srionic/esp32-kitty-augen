@@ -46,9 +46,10 @@ static_assert(EYE_GALLERY_MAX_SCREEN_H <= RENDER_HEIGHT,
 
 // --- Display rotation -----------------------------------------------------
 // Compile-time display rotation. 1 = rotate output 90° CCW relative to
-// panel native orientation; 0 = panel native. Drives both the rendered
-// image (via CO5300 MADCTL) and the touch coord transform — never set
-// these independently.
+// panel native orientation; 0 = panel native. Drives the column-major
+// renderer in eye_functions.cpp AND the touch coord transform in
+// eye_gallery.cpp — never set these independently. (CO5300 MADCTL has no
+// row/col exchange bit, so rotation is software-only on this panel.)
 #define DISPLAY_ROTATE_CCW90 1
 
 // The 90° CCW touch transform (eye_gallery.cpp rotate_touch_ccw90) assumes
