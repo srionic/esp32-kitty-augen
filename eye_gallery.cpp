@@ -50,6 +50,20 @@ static bool s_pending_next = false;
 static bool s_pending_prev = false;
 static bool s_pending_brightness = false;
 
+// Rotate raw panel-native touch coords into image-space coords, so the
+// gesture state machine sees coordinates that match the user's view of
+// the rotated image. No-op when DISPLAY_ROTATE_CCW90 is 0. Square panel
+// (W == H == PANEL_WIDTH).
+static inline void rotate_touch_ccw90(int16_t& x, int16_t& y) {
+#if DISPLAY_ROTATE_CCW90
+  const int16_t rx = x, ry = y;
+  x = (PANEL_WIDTH - 1) - ry;
+  y = rx;
+#else
+  (void)x; (void)y;
+#endif
+}
+
 static void touch_poll_once(void) {
   if (!s_touch_ok) {
     return;
@@ -79,11 +93,14 @@ static void touch_poll_once(void) {
   }
 
   s_last_touch_ms     = now;
-  const TouchPoint& p = tp.getPoint(0);
+  const TouchPoint& raw = tp.getPoint(0);
+  int16_t px = raw.x;
+  int16_t py = raw.y;
+  rotate_touch_ccw90(px, py);
 
   if (s_gesture_state == GestureState::IDLE) {
-    s_touch_x0         = p.x;
-    s_touch_y0         = p.y;
+    s_touch_x0         = px;
+    s_touch_y0         = py;
     s_brightness_start = s_current_brightness;
     s_gesture_state    = GestureState::PENDING;
     return;
@@ -94,8 +111,8 @@ static void touch_poll_once(void) {
     return;
   }
 
-  const int16_t dx = p.x - s_touch_x0;
-  const int16_t dy = p.y - s_touch_y0;
+  const int16_t dx = px - s_touch_x0;
+  const int16_t dy = py - s_touch_y0;
 
 #if EYE_GALLERY_TOUCH_LOG
   static uint32_t s_last_trace_ms = 0;
