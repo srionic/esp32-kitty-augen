@@ -18,12 +18,16 @@ ROOT = Path(__file__).resolve().parent.parent
 # 1310720 B; a seventh overflows. Edit this list (smaller eyes first) or use
 # PartitionScheme=huge_app / LittleFS for more styles or default_large.
 SPECS: list[tuple[str, str]] = [
-    ("nauga", "data/naugaEye.h"),
-    ("owl", "data/owlEye.h"),
     ("cat", "data/catEye.h"),
+    ("default", "data/defaultEye.h"),
+    ("doe", "data/doeEye.h"),
+    ("dragon", "data/dragonEye.h"),
     ("goat", "data/goatEye.h"),
-    ("terminator", "data/terminatorEye.h"),
     ("newt", "data/newtEye.h"),
+    ("nauga", "data/naugaEye.h"),
+    ("nosclera", "data/noScleraEye.h"),
+    ("owl", "data/owlEye.h"),
+    ("terminator", "data/terminatorEye.h"),
 ]
 
 INT_DEFINES = [
