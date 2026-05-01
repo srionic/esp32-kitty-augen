@@ -38,8 +38,12 @@ void display_begin() {
       PIN_QSPI_D0, PIN_QSPI_D1, PIN_QSPI_D2, PIN_QSPI_D3,
       /*is_shared_interface=*/true);
 
+  // Arduino_GFX rotation: 0=native, 1=90°CW, 2=180°, 3=90°CCW (per library
+  // convention; verify on first flash that the chosen value visually matches
+  // 90° CCW on this panel — see plan Task 5).
+  const uint8_t rotation = DISPLAY_ROTATE_CCW90 ? 3 : 0;
   s_gfx = new Arduino_CO5300(
-      s_bus, PIN_LCD_RESET, 0 /* rotation */,
+      s_bus, PIN_LCD_RESET, rotation,
       PANEL_WIDTH, PANEL_HEIGHT,
       CO5300_COL_OFFSET1, CO5300_ROW_OFFSET1,
       CO5300_COL_OFFSET2, CO5300_ROW_OFFSET2);
