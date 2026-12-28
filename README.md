@@ -109,6 +109,7 @@ Shows both displays at true scale in the cat head they are built into. It compil
 | `l` | Radio link off/on (sync fallback, re-sync) |
 | `f` | Board speed / uncapped |
 | `s` | Save `sim/eyesim.bmp` |
+| `h` | Show / hide the help overlay |
 | `q` | Quit |
 
 Serial output of both boards appears in the terminal, prefixed `[L]` / `[R]`. Options go through `ARGS`, for example `make -C sim run ARGS="--fps 17"`. Scripted runs without a window:

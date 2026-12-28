@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "font5x7.h"
 #include "head_art.h"
 #include "head_geometry.h"
 #include "sim_shared.h"
@@ -51,6 +52,9 @@ static int     s_radio[2];
 static pid_t   s_pid[2];
 static int     s_view  = VIEW_HEAD;
 static int     s_light = LIGHT_ROOM;
+static bool     s_help       = false;  // help overlay visible
+static uint32_t s_hint_until = 0;      // show "h = help" until this tick
+static uint32_t s_capped_us  = 0;      // frame time at simulated board speed
 static bool    s_running = true;
 static std::string   s_shot;  // screenshot to take after the next draw
 static SDL_Renderer* s_ren;
@@ -265,6 +269,89 @@ static void draw() {
   }
 }
 
+// --- Help overlay ----------------------------------------------------------
+
+// The single list of controls, for the overlay and for the terminal.
+static const struct { const char *key, *text; } kControls[] = {
+    {"drag", "on a display: left/right = eye, up/down = brightness"},
+    {"v", "view (head, eyes, photo, panels, raw)"},
+    {"a", "ambient light (room, dusk, night)"},
+    {"n", "serial 'n' to the board under the mouse"},
+    {"1 2", "reset left / right board"},
+    {"l", "radio link on / off"},
+    {"f", "board speed / uncapped"},
+    {"s", "save eyesim.bmp"},
+    {"h", "show / hide this help"},
+    {"q", "quit"},
+};
+
+static void print_controls() {
+  for (const auto& c : kControls) printf("  %-5s %s\n", c.key, c.text);
+}
+
+struct TextLine { std::string key, text; };
+
+// Draws lines of text on a dark box at the lower edge, clear of the eyes. Works
+// in window pixels, so the font stays crisp.
+static void draw_box(const std::vector<TextLine>& lines) {
+  int w, h;
+  SDL_GetRendererOutputSize(s_ren, &w, &h);
+  size_t key_cols = 0, cols = 0;
+  for (const auto& l : lines) key_cols = SDL_max(key_cols, l.key.size());
+  if (key_cols) key_cols += 2;
+  for (const auto& l : lines) cols = SDL_max(cols, key_cols + l.text.size());
+
+  // Largest whole-pixel font size up to 2 canvas units per dot that fits.
+  const float scale = SDL_min(w / (float)kWinW, h / (float)kWinH);
+  const int   rows  = (int)lines.size();
+  int dot = SDL_max(1, (int)(2 * scale + 0.5f));
+  while (dot > 1 && (((int)cols * 6 + 16) * dot > w || (rows * 13 + 16) * dot > h)) dot--;
+  const int box_w = ((int)cols * 6 + 16) * dot, box_h = (rows * 13 + 12) * dot;
+  const int x0 = (w - box_w) / 2, y0 = h - box_h - 8 * dot;
+
+  SDL_RenderSetLogicalSize(s_ren, 0, 0);
+  SDL_SetRenderDrawBlendMode(s_ren, SDL_BLENDMODE_BLEND);
+  SDL_SetRenderDrawColor(s_ren, 12, 12, 14, 225);
+  const SDL_Rect box = {x0, y0, box_w, box_h};
+  SDL_RenderFillRect(s_ren, &box);
+  const auto text = [&](const std::string& str, int x, int y) {
+    for (size_t i = 0; i < str.size(); i++) {
+      if (str[i] < ' ' || str[i] > '~') continue;
+      for (int c = 0; c < 5; c++) {
+        for (int r = 0; r < 8; r++) {
+          if (!(kFont5x7[str[i] - ' '][c] >> r & 1)) continue;
+          const SDL_Rect px = {x + ((int)i * 6 + c) * dot, y + r * dot, dot, dot};
+          SDL_RenderFillRect(s_ren, &px);
+        }
+      }
+    }
+  };
+  for (int i = 0; i < rows; i++) {
+    const int y = y0 + (8 + i * 13) * dot;
+    SDL_SetRenderDrawColor(s_ren, 235, 190, 90, 255);
+    text(lines[i].key, x0 + 8 * dot, y);
+    SDL_SetRenderDrawColor(s_ren, 230, 230, 230, 255);
+    text(lines[i].text, x0 + (8 + (int)key_cols * 6) * dot, y);
+  }
+  SDL_SetRenderDrawBlendMode(s_ren, SDL_BLENDMODE_NONE);
+  SDL_RenderSetLogicalSize(s_ren, kWinW, kWinH);
+}
+
+static void draw_help(uint32_t now) {
+  if (!s_help) {
+    if (now < s_hint_until) draw_box({{"h", "help"}});
+    return;
+  }
+  std::vector<TextLine> lines;
+  for (const auto& c : kControls) lines.push_back({c.key, c.text});
+  lines.push_back({"", ""});
+  lines.push_back({"now", std::string("view ") + kViewNames[s_view] + ", light " +
+                              kLightNames[s_light] + ", link " +
+                              (s_shm->link_down ? "DOWN" : "up") + ", " +
+                              (s_shm->frame_us ? "board speed" : "uncapped")});
+  draw_box(lines);
+}
+
 static void screenshot(const std::string& path) {
   int w, h;
   SDL_GetRendererOutputSize(s_ren, &w, &h);
@@ -318,18 +405,22 @@ static bool canvas_to_touch(int side, int cx, int cy, int* vx, int* vy) {
 
 static void touch_up(int side) { s_shm->board[side].touch_down = false; }
 
-static void on_key(SDL_Keycode key, int hover_side, uint32_t capped_us) {
+static void on_key(SDL_Keycode key, int hover_side) {
   switch (key) {
     case SDLK_n: board_serial(hover_side, 'n'); break;
     case SDLK_l: link_set(s_shm->link_down); break;
     case SDLK_1: board_reset(EYE_SIDE_LEFT); break;
     case SDLK_2: board_reset(EYE_SIDE_RIGHT); break;
-    case SDLK_f: s_shm->frame_us = s_shm->frame_us ? 0 : capped_us; break;
+    case SDLK_f: s_shm->frame_us = s_shm->frame_us ? 0 : s_capped_us; break;
     case SDLK_v: s_view = (s_view + 1) % VIEW_COUNT; break;
     case SDLK_a: s_light = (s_light + 1) % LIGHT_COUNT; break;
     case SDLK_s: s_shot = "eyesim.bmp"; break;
-    case SDLK_q:
-    case SDLK_ESCAPE: s_running = false; break;
+    case SDLK_h: s_help = !s_help; break;
+    case SDLK_ESCAPE:
+      if (s_help) s_help = false;
+      else s_running = false;
+      break;
+    case SDLK_q: s_running = false; break;
     default: break;
   }
 }
@@ -387,6 +478,8 @@ static void script_tick(uint32_t now) {
     s_view = index_of(a, kViewNames, VIEW_COUNT);
   } else if (cmd == "light" && index_of(a, kLightNames, LIGHT_COUNT) >= 0) {
     s_light = index_of(a, kLightNames, LIGHT_COUNT);
+  } else if (cmd == "key" && a.size() == 1) {
+    on_key(a[0], EYE_SIDE_LEFT);
   } else if (cmd == "shot" && !a.empty()) {
     s_shot = a;
   } else if (cmd == "quit") {
@@ -405,14 +498,6 @@ static SimShm* map_shm(int fd) {
   return (SimShm*)p;
 }
 
-static const char* kHelp =
-    "Mouse drag on a display = touch: left/right changes the eye, up/down the brightness\n"
-    "  v  view: head, eyes close-up, photo, both panels, raw panel orientation\n"
-    "  a  ambient light: room, dusk, night\n"
-    "  n  serial 'n' to the board under the mouse   1/2  reset left/right board\n"
-    "  l  radio link on/off                         f    board speed / uncapped\n"
-    "  s  save eyesim.bmp                           q    quit\n";
-
 int main(int argc, char** argv) {
   if (argc == 5 && !strcmp(argv[1], "--board")) {
     board_run(atoi(argv[2]), map_shm(atoi(argv[3])), atoi(argv[4]));
@@ -426,15 +511,16 @@ int main(int argc, char** argv) {
       std::istringstream in(argv[++i]);
       for (std::string c; std::getline(in, c, ';');) s_script.push_back(c);
     } else {
-      printf("usage: eyesim [--fps N] [--exec \"cmd; cmd; ...\"]\n%s"
+      printf("usage: eyesim [--fps N] [--exec \"cmd; cmd; ...\"]\n"
              "--exec commands: wait MS | swipe L|R left|right|up|down | next L|R |\n"
              "  link on|off | reset L|R | view head|eyes|photo|panels|raw |\n"
-             "  light room|dusk|night | shot FILE.bmp | quit\n", kHelp);
+             "  light room|dusk|night | key X | shot FILE.bmp | quit\n\nControls:\n");
+      print_controls();
       return strcmp(argv[i], "--help") ? 1 : 0;
     }
   }
   setvbuf(stdout, nullptr, _IOLBF, 0);
-  const uint32_t capped_us = 1000000u / (uint32_t)fps;
+  s_capped_us = 1000000u / (uint32_t)fps;
 
   if (!realpath(argv[0], s_self)) die("realpath");
   char tmp[] = "/tmp/eyesim.XXXXXX";
@@ -442,7 +528,7 @@ int main(int argc, char** argv) {
   unlink(tmp);
   if (ftruncate(s_shm_fd, sizeof(SimShm)) < 0) die("ftruncate");
   s_shm           = map_shm(s_shm_fd);
-  s_shm->frame_us = capped_us;
+  s_shm->frame_us = s_capped_us;
   if (socketpair(AF_UNIX, SOCK_DGRAM, 0, s_radio) < 0) die("socketpair");
 
   if (SDL_Init(SDL_INIT_VIDEO) != 0) {
@@ -476,7 +562,8 @@ int main(int argc, char** argv) {
   }
   SDL_RenderSetLogicalSize(s_ren, kWinW, kWinH);  // also scales mouse coordinates
 
-  printf("%s", kHelp);
+  print_controls();
+  if (s_script.empty()) s_hint_until = SDL_GetTicks() + 6000;
   board_start(EYE_SIDE_LEFT);
   board_start(EYE_SIDE_RIGHT);
 
@@ -488,7 +575,8 @@ int main(int argc, char** argv) {
       if (e.type == SDL_QUIT) {
         s_running = false;
       } else if (e.type == SDL_KEYDOWN && !e.key.repeat) {
-        on_key(e.key.keysym.sym, hover, capped_us);
+        on_key(e.key.keysym.sym, hover);
+        s_hint_until = 0;
       } else if (e.type == SDL_MOUSEMOTION) {
         hover = e.motion.x < kWinW / 2 ? EYE_SIDE_LEFT : EYE_SIDE_RIGHT;
         if (drag >= 0) {
@@ -512,6 +600,7 @@ int main(int argc, char** argv) {
     boards_check_alive();
 
     draw();
+    draw_help(SDL_GetTicks());
     if (!s_shot.empty()) {
       screenshot(s_shot);
       s_shot.clear();
@@ -525,7 +614,7 @@ int main(int argc, char** argv) {
         if (f[side] < title_frames[side]) title_frames[side] = 0;  // was reset
       }
       char title[128];
-      snprintf(title, sizeof(title), "eyesim  |  %s, %s light  |  L %u fps  R %u fps  |  link %s",
+      snprintf(title, sizeof(title), "eyesim  |  %s, %s light  |  L %u fps  R %u fps  |  link %s  |  h = help",
                kViewNames[s_view], kLightNames[s_light], (f[0] - title_frames[0]) * 1000 / (now - title_at),
                (f[1] - title_frames[1]) * 1000 / (now - title_at),
                s_shm->link_down ? "DOWN" : "up");
