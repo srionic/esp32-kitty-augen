@@ -101,6 +101,7 @@ Shows both displays at true scale in the cat head they are built into. It compil
 
 | Input | Effect |
 |-------|--------|
+| `←` / `→` | Previous / next eye |
 | Mouse drag on a display | Touch swipe: left/right changes the eye, up/down the brightness |
 | `v` | View: head, eyes close-up, photo, both panels, raw panel orientation |
 | `a` | Ambient light: room, dusk, night |
