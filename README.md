@@ -187,6 +187,10 @@ Tap on either board produces `flag=tap` on the sender and an arrow log (`eye_gal
 
 Design: phase C `docs/superpowers/specs/2026-04-28-eye-sync-phase-c-design.md`, phase B `docs/superpowers/specs/2026-04-29-eye-sync-phase-b-design.md`. Plan: `docs/superpowers/plans/2026-04-29-eye-sync-phase-b.md`.
 
+## Archived branch: `feature/v2a-full-panel-render`
+
+An early v2a variant that scales to 466×466 directly inside `drawEye()`. It was superseded by the row-expander design (merge `5d6ef52`) and is kept for reference only — **do not merge it**. One idea from it is still untested: running the QSPI bus at 80 MHz (`main` uses 40 MHz, `QSPI_ASYNC_CLOCK_HZ` in `display_async.cpp`).
+
 ## Known limitations / ideas for later
 
 - **Nearest-neighbour upscale.** v2a fills the panel via integer-Bresenham NN duplication from the 240-baked asset; the scale factor (~1.94×) means obvious row/column repeats. A bilinear expander or a native-466 asset would look sharper. See `docs/superpowers/specs/2026-04-18-v2a-row-expand-design.md` "Future Work".
