@@ -132,7 +132,7 @@ Design: `docs/superpowers/specs/2026-04-20-adafruit-eye-gallery-design.md` — p
 ## Repository layout
 
 ```
-ESP32-uncanny-eyes-halloween-skull.ino   Arduino entry point (setup/loop)
+esp32-kitty-augen.ino                    Arduino entry point (setup/loop)
 config.h                                 Per-board config (EYE_SIDE, geometry, flags)
 display.ino                              Thin Arduino_GFX wrapper for CO5300 QSPI
 display_async.cpp / display_async.h      DMA QSPI pixel stream (second SPI device)

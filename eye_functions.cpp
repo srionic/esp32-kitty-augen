@@ -30,7 +30,7 @@ void eye_renderer_set_active(const EyeRuntime* e) {
 // major reaction of the eye plus the continuous smaller adjustments.
 uint16_t oldIris = 110, newIris = 110;
 
-// Row-expand line buffers (defined in ESP32-uncanny-eyes-halloween-skull.ino).
+// Row-expand line buffers (defined in esp32-kitty-augen.ino).
 extern uint16_t line_src[];
 extern uint16_t line_dst[];
 
