@@ -86,7 +86,8 @@ void updateEye(void) {
 }
 
 // Darkens a pixel near a lid edge: shadow below the upper lid, soft edge at the
-// lower one. upper/lower: lid map values, both above their thresholds.
+// lower one. upper/lower: lid map values, both above their thresholds. Not used
+// while the lids are fully open (uT = 0).
 static inline uint32_t shadeLid(uint32_t p, uint32_t upper, uint32_t lower,
                                 uint32_t uT, uint32_t lT) {
   const uint32_t shade = g_eye->lid_shade;
@@ -204,7 +205,7 @@ static void drawEyeColumn(uint32_t sx, uint32_t scleraYsave, uint32_t scleraX,
         p = g_eye->sclera ? pgm_read_word(g_eye->sclera + scleraY * g_eye->sclera_width + scleraX) : 0;
       }
     }
-    if (g_eye->lid_shade) p = shadeLid(p, upper, lower, uT, lT);
+    if (g_eye->lid_shade && uT) p = shadeLid(p, upper, lower, uT, lT);
     line_src[sy] = (uint16_t)p;
   }
 }
@@ -266,7 +267,7 @@ static void drawEyeRow(uint32_t sy, uint32_t scleraXsave, uint32_t scleraY,
         p = g_eye->sclera ? pgm_read_word(sclera_row + scleraX) : 0;
       }
     }
-    if (g_eye->lid_shade) p = shadeLid(p, upper, lower, uT, lT);
+    if (g_eye->lid_shade && uT) p = shadeLid(p, upper, lower, uT, lT);
     line_src[sx] = (uint16_t)p;
   }
 }
@@ -325,6 +326,19 @@ static const uint8_t ease[] = {
 uint32_t timeOfLastBlink = 0L, timeToNextBlink = 0L;
 #endif
 
+// Pupil size of full-disc eyes: the same on both boards while they are in sync,
+// otherwise the local one. Smoothed, so that switching between them never jumps.
+static uint16_t syncedPupil(uint16_t local, bool synced, uint32_t t) {
+  static int32_t smoothed = 0;  // iScale * 256
+  int32_t target = (int32_t)local * 256;
+  if (synced) {
+    target = g_eye->iris_min * 256 +
+             (g_eye->iris_max - g_eye->iris_min) * eye_anim_frame_pupil(t) / 4;
+  }
+  smoothed += (target - smoothed) / 4;
+  return constrain((smoothed + 128) / 256, g_eye->iris_min, g_eye->iris_max);
+}
+
 static void frame(uint16_t iScale) {
   // `split()` can call `frame()` many times before `loop()` returns — touch
   // and sync must be polled here, not only from `loop()`, or events are
@@ -354,6 +368,8 @@ static void frame(uint16_t iScale) {
 #else
   const bool use_sync_motion = false;
 #endif
+
+  if (g_eye->full_disc) iScale = syncedPupil(iScale, use_sync_motion, t);
 
   int32_t dt = t - eyeMoveStartTime;
   if (use_sync_motion) {
@@ -442,6 +458,7 @@ static void frame(uint16_t iScale) {
 #else
   uThreshold = lThreshold = 0;
 #endif
+  if (g_eye->full_disc) uThreshold = lThreshold = 0;
 
   if (eye.blink.state) {
     uint32_t s = (t - eye.blink.startTime);

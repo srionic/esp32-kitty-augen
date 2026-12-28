@@ -13,10 +13,14 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # (slug for C identifiers, path relative to ROOT)
 #
-# Flash: with PartitionScheme=huge_app (3 MB) this set uses 89%. `default_large.h`
+# Flash: with PartitionScheme=huge_app (3 MB) this set uses 98%. `default_large.h`
 # (~2.5MB source) needs more space than is left.
 SPECS: list[tuple[str, str]] = [
     # Photorealistic 240² eyes, see tools/render_eyes.py.
+    ("cheshire_full", "data/cheshireFullEye.h"),
+    ("amber_full", "data/amberFullEye.h"),
+    ("emerald_full", "data/emeraldFullEye.h"),
+    ("ember_full", "data/emberFullEye.h"),
     ("cheshire", "data/cheshireEye.h"),
     ("amber", "data/amberEye.h"),
     ("cat", "data/catEye.h"),
@@ -50,7 +54,7 @@ def parse_int_defines(text: str) -> dict[str, int]:
         ms = list(pat.finditer(text))
         if ms:
             defs[name] = int(ms[-1].group(1))
-    for name in ("IRIS_MIN", "IRIS_MAX", "LID_SHADE"):
+    for name in ("IRIS_MIN", "IRIS_MAX", "LID_SHADE", "FULL_DISC"):
         pat = re.compile(rf"^#define\s+{re.escape(name)}\s+(\d+)", re.MULTILINE)
         ms = list(pat.finditer(text))
         if ms:
@@ -132,7 +136,7 @@ def transform_asset(raw: str, slug: str) -> str:
     for k in INT_DEFINES:
         if k not in d:
             raise ValueError(f"{slug}: missing #define {k}")
-    t = strip_define_lines(t, INT_DEFINES + ["IRIS_MIN", "IRIS_MAX", "LID_SHADE"])
+    t = strip_define_lines(t, INT_DEFINES + ["IRIS_MIN", "IRIS_MAX", "LID_SHADE", "FULL_DISC"])
     t = expand_macro_brackets(t, d)
     t = rename_tables(t, slug)
     return t
@@ -216,6 +220,7 @@ constexpr unsigned EYE_GALLERY_MAX_SCREEN_H = {max_sh};
     .iris_min = {iris_min},
     .iris_max = {iris_max},
     .lid_shade = {d.get("LID_SHADE", 0)},
+    .full_disc = {"true" if d.get("FULL_DISC") else "false"},
     .sclera = {tables.get(pre + "sclera", "nullptr")},
     .iris = {tables.get(pre + "iris", "nullptr")},
     .upper = {tables.get(pre + "upper", "nullptr")},

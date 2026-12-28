@@ -31,16 +31,23 @@ from scipy.ndimage import gaussian_filter, map_coordinates
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FW_RES = 240             # firmware pixels across the display
-FW_IRIS = (512, 96)      # firmware iris texture: angle steps (max 512), depth steps
+FW_ANGLES = 512          # angle steps of the firmware iris texture (max 512)
 MASTER_IRIS = (3072, 512)
 MASTER_RES = 932         # 2x panel
 
-IRIS_R = 1.06            # iris radius; slightly larger than the display
-TRAVEL = 0.30            # how far the gaze moves the iris in each direction
-PUPIL = (0.11, 0.21)     # narrowest and widest pupil (q, see pupil_shape). Each board
-                         # picks its own size, so a wide range looks uneven.
 Q_REF = 0.15             # pupil at which iris texture and lighting are drawn
 LID_SHADE = 28           # depth of the shadow below the upper lid, in lid steps
+
+# Two kinds of eyes:
+#   grim  a complete eye inside the display, with a slanted lid
+#   full  the painted eye around the display is the eye, the display only its iris
+#         and pupil: filled to the edge, large pupil, lids only for blinking
+# iris_r: iris radius (display = 1). travel: how far the gaze moves the iris.
+# tall: half height of the thinnest pupil; grow: how its height grows with q.
+KINDS = {
+    "grim": dict(iris_r=1.06, travel=.30, tall=.60, grow=1, pupil=(.11, .21)),
+    "full": dict(iris_r=1.18, travel=.17, tall=.50, grow=2, pupil=(.34, .54)),
+}
 
 # --- Designs ----------------------------------------------------------------
 # Color ramps run from the pupil (0) to the rim (1), in sRGB. fiber: 0 = velvet,
@@ -70,19 +77,37 @@ COLORS = {
         ramp3=[(0, (255, 245, 180)), (1, (250, 225, 150))],
         split=[(0, (130, 190, 70)), (.25, (70, 190, 150)), (.6, (30, 140, 160)), (1, (8, 50, 70))]),
 }
-# design: (color, lids, pupil q)
-DESIGNS = {
-    "1_amber": ("amber", False, .12),
-    "2_cheshire": ("cheshire", False, .15),
-    "3_emerald_grim": ("emerald", True, .10),
-    "4_ember_grim": ("ember", True, .10),
-    "5_amber_night": ("amber", False, .42),
-    "6_twotone": ("twotone", False, .17),
-    "7_amber_grim": ("amber", True, .12),
-    "8_cheshire_grim": ("cheshire", True, .15),
+# Glow inside the pupil like the eyes of a cat at night: color at the edge, center.
+SHINE = {
+    "shine": dict(iris="amber", glow=[(0, (4, 14, 8)), (.3, (16, 60, 30)), (.7, (62, 140, 62)), (1, (96, 176, 78))]),
 }
-# data/<name>Eye.h: color. All have the grim lids.
-FIRMWARE = {"cheshire": "cheshire", "amber": "amber"}
+# design: (kind, color, lids, pupil q)
+DESIGNS = {
+    "01_amber": ("grim", "amber", False, .12),
+    "02_cheshire": ("grim", "cheshire", False, .15),
+    "03_emerald_grim": ("grim", "emerald", True, .10),
+    "04_ember_grim": ("grim", "ember", True, .10),
+    "05_amber_night": ("grim", "amber", False, .42),
+    "06_twotone": ("grim", "twotone", False, .17),
+    "07_amber_grim": ("grim", "amber", True, .12),
+    "08_cheshire_grim": ("grim", "cheshire", True, .15),
+    "09_cheshire_full": ("full", "cheshire", False, .46),
+    "10_amber_full": ("full", "amber", False, .46),
+    "11_emerald_full": ("full", "emerald", False, .46),
+    "12_ember_full": ("full", "ember", False, .46),
+    "13_twotone_full": ("full", "twotone", False, .46),
+    "14_shine_full": ("full", "shine", False, .52),
+}
+# data/<name>Eye.h: (kind, color, depth steps of the iris texture). Eyes with the
+# same color and steps share the texture, eyes of the same kind the geometry.
+FIRMWARE = {
+    "cheshireFull": ("full", "cheshire", 96),
+    "amberFull": ("full", "amber", 96),
+    "emeraldFull": ("full", "emerald", 64),
+    "emberFull": ("full", "ember", 64),
+    "cheshire": ("grim", "cheshire", 96),
+    "amber": ("grim", "amber", 96),
+}
 
 # --- Helpers ----------------------------------------------------------------
 
@@ -124,26 +149,27 @@ def to_srgb8(c):
 # The pupil family: q = 0 is a thin slit, q = 1 the circular iris rim. Every point
 # of the iris is given by q and an angle; both directions are cheap to compute.
 
-def pupil_shape(q):  # half height, half width
-    return .60 + .40 * q, .03 + .97 * q
+def pupil_shape(q, kind):  # half height, half width
+    w = .03 + .97 * q
+    return np.maximum(kind["tall"] + (1 - kind["tall"]) * q ** kind["grow"], w), w
 
-def half_width(y, q):  # of the pupil shape at height y: two arcs, pointed tips
-    h, w = pupil_shape(q)
+def half_width(y, q, kind):  # of the pupil shape at height y: two arcs, pointed tips
+    h, w = pupil_shape(q, kind)
     r = (h * h + w * w) / (2 * w)
     return np.sqrt(np.clip(r * r - y * y, 0, None)) - (r - w)
 
-def to_xy(q, ang):  # ang: 0..1, starting at the top, clockwise
-    y = -pupil_shape(q)[0] * np.cos(2 * np.pi * ang)
-    return np.where(ang < .5, 1, -1) * np.clip(half_width(y, q), 0, None), y
+def to_xy(q, ang, kind):  # ang: 0..1, starting at the top, clockwise
+    y = -pupil_shape(q, kind)[0] * np.cos(2 * np.pi * ang)
+    return np.where(ang < .5, 1, -1) * np.clip(half_width(y, q, kind), 0, None), y
 
-def from_xy(x, y):
+def from_xy(x, y, kind):
     lo, hi = np.zeros_like(x), np.ones_like(x)
     for _ in range(24):
         q = (lo + hi) / 2
-        inside = (abs(y) <= pupil_shape(q)[0]) & (abs(x) <= half_width(y, q))
+        inside = (abs(y) <= pupil_shape(q, kind)[0]) & (abs(x) <= half_width(y, q, kind))
         lo, hi = np.where(inside, lo, q), np.where(inside, q, hi)
     q = (lo + hi) / 2
-    a = np.arccos(np.clip(-y / pupil_shape(q)[0], -1, 1)) / (2 * np.pi)
+    a = np.arccos(np.clip(-y / pupil_shape(q, kind)[0], -1, 1)) / (2 * np.pi)
     return q, np.where(x >= 0, a, 1 - a) % 1
 
 # --- Iris texture -----------------------------------------------------------
@@ -152,7 +178,7 @@ def iris_texture(style, size):
     """Linear RGB. Rows: rim (0) to pupil edge (last), columns: angle."""
     w, h = size
     ang, t = np.meshgrid((np.arange(w) + .5) / w, 1 - np.arange(h) / (h - 1))  # t: 0 pupil, 1 rim
-    x, y = to_xy(Q_REF + (1 - Q_REF) * t, ang)
+    x, y = to_xy(Q_REF + (1 - Q_REF) * t, ang, KINDS["grim"])
     r = np.hypot(x, y)
     s, fiber = style["seed"], style["fiber"]
     warp = .35 * fbm(ang * 12, t * 2.2, s + 50, 3, 12)
@@ -199,6 +225,11 @@ def iris_texture(style, size):
     col *= (1 - .97 * limb)[..., None]
     return tone(col * style["gain"] * .80)
 
+def shine(glow, depth, ang):
+    """Light from inside the pupil. depth: 0 at its edge, as t in iris_texture."""
+    low = .72 - .28 * np.cos(2 * np.pi * ang)          # brighter towards the bottom
+    return tone(ramp(smooth(0, 1, depth / .62), glow) * low[..., None])
+
 def resize_iris(tex, size):
     """Area-averaged; the angle wraps around."""
     pad = tex.shape[1] // 16
@@ -209,8 +240,8 @@ def resize_iris(tex, size):
     return np.stack(out, -1)[:, round(pad * k):][:, :size[0]]
 
 # --- Lids -------------------------------------------------------------------
-# Each lid is a family of curves; a pixel stores the step (0..254) at which the
-# lid reaches it. At rest the firmware keeps the upper lid just above the pupil
+# Each lid is a family of curves; a pixel stores the step (1..254) at which the
+# lid reaches it, so at step 0 the eye is fully open. At rest the firmware keeps the upper lid just above the pupil
 # (about step 90) and the lower lid at 254 minus that.
 
 def lid_steps(x, y):
@@ -222,26 +253,28 @@ def lid_steps(x, y):
     s = 2 * (y - upper_open) / (b + np.sqrt(np.clip(b * b - 16 * slant * (y - upper_open), 0, None)))
     lower_open, lower_shut = 1.10 - .10 * x - .40 * x * x, .44 - .10 * x - .25 * x * x
     t = (lower_open - y) / (lower_open - lower_shut)
-    return np.clip(s * 254, 0, 254), np.clip(t * 254, 0, 254)
+    return np.clip(s * 254, 1, 254), np.clip(t * 254, 1, 254)
 
 def disc_grid(res, half=1.0):
     c = ((np.arange(res) + .5) / res * 2 - 1) * half
     return np.meshgrid(c, c)
 
-def render_eye(tex, res, lids, q_pupil):
+def render_eye(tex, res, kind, lids, q_pupil, glow=None, gaze=(0, 0)):
     """The finished eye, drawn like the firmware does but smooth."""
     ss = 2
     x, y = disc_grid(res * ss)
-    q, ang = from_xy(x / IRIS_R, y / IRIS_R)
+    ix, iy = (x - gaze[0]) / kind["iris_r"], (y - gaze[1]) / kind["iris_r"]
+    q, ang = from_xy(ix, iy, kind)
     t = (q - q_pupil) / (1 - q_pupil)
     h, w = tex.shape[:2]
     wrap = np.concatenate([tex[:, -4:], tex, tex[:, :4]], 1)
     at = [np.clip(1 - t, 0, 1) * (h - 1), ang * w - .5 + 4]
     col = np.stack([map_coordinates(wrap[..., c], at, order=1) for c in range(3)], -1)
-    col *= ((t > 0) & (np.hypot(x, y) < 1))[..., None]
+    col = np.where((t > 0)[..., None], col, shine(glow, -t, ang) if glow else 0)
+    col *= (np.hypot(x, y) < 1)[..., None]
     if lids:
         upper, lower = lid_steps(x, y)
-        rest = lid_steps(np.zeros(1), np.full(1, -IRIS_R / 2))[0][0]
+        rest = lid_steps(np.zeros(1), np.full(1, -kind["iris_r"] / 2))[0][0]
         k = np.clip((upper - rest) / LID_SHADE, 0, 1) * np.clip((lower - (254 - rest)) / (LID_SHADE / 4), 0, 1)
         col *= (k ** 2.2)[..., None]
     return col.reshape(res, ss, res, ss, 3).mean((1, 3))
@@ -254,12 +287,12 @@ def c_array(ctype, name, values):
     lines = (", ".join(fmt % n for n in v[i:i + 12]) for i in range(0, len(v), 12))
     return f"const {ctype} {name}[{len(v)}] PROGMEM = {{\n  " + ",\n  ".join(lines) + "\n};\n\n"
 
-def firmware_header(tex):
-    res, (iw, ih) = FW_RES, FW_IRIS
-    travel = round(TRAVEL * res / 2)
-    iris_res = 2 * round(IRIS_R * res / 2)
+def firmware_header(tex, kind, ih):
+    res, iw = FW_RES, FW_ANGLES
+    travel = round(kind["travel"] * res / 2)
+    iris_res = 2 * round(kind["iris_r"] * res / 2)
     x, y = disc_grid(iris_res)
-    q, ang = from_xy(x, y)
+    q, ang = from_xy(x, y, kind)
     depth = np.where(np.hypot(x, y) < 1, np.round((1 - q) * 127), 127).astype(int)
     # Depth 127 outside of the iris is never inside the iris texture: black.
     polar = (np.floor(ang * 512).astype(int) % 512) * 128 + depth
@@ -269,8 +302,9 @@ def firmware_header(tex):
     dither = np.random.default_rng(5).random(small.shape[:2])
     rgb = [np.minimum(np.floor(small[..., c] * m + dither), m).astype(int) for c, m in enumerate((31, 63, 31))]
     # The pupil edge sits at depth 128 * ih / iScale.
-    scale = [round(128 * ih / (127 * (1 - p))) for p in PUPIL]
+    scale = [round(128 * ih / (127 * (1 - p))) for p in kind["pupil"]]
     defines = [("IRIS_MIN", scale[0]), ("IRIS_MAX", scale[1]), ("LID_SHADE", LID_SHADE),
+               ("FULL_DISC", int(kind is KINDS["full"])),
                ("SCREEN_WIDTH", res), ("SCREEN_HEIGHT", res),
                ("SCLERA_WIDTH", res + 2 * travel), ("SCLERA_HEIGHT", res + 2 * travel),
                ("IRIS_MAP_WIDTH", iw), ("IRIS_MAP_HEIGHT", ih),
@@ -287,17 +321,20 @@ def main():
     fw_only = "--fw" in sys.argv
     out = ROOT / "assets" / "eyes"
     out.mkdir(parents=True, exist_ok=True)
-    needed = set(FIRMWARE.values()) if fw_only else set(COLORS)
-    tex = {n: iris_texture(COLORS[n], MASTER_IRIS) for n in COLORS if n in needed}
-    for name, color in FIRMWARE.items():
-        (ROOT / "data" / f"{name}Eye.h").write_text(firmware_header(tex[color]))
+    tex = {n: iris_texture(c, MASTER_IRIS) for n, c in COLORS.items()}
+    look = lambda color: (tex[SHINE[color]["iris"]], SHINE[color]["glow"]) if color in SHINE else (tex[color], None)
+    for name, (kind, color, steps) in FIRMWARE.items():
+        (ROOT / "data" / f"{name}Eye.h").write_text(firmware_header(tex[color], KINDS[kind], steps))
         print(f"wrote data/{name}Eye.h")
     if fw_only:
         return
     for name, t in tex.items():
         Image.fromarray(to_srgb8(t)).save(out / f"iris_{name}.png", optimize=True)
-    for name, (color, lids, q) in DESIGNS.items():
-        Image.fromarray(to_srgb8(render_eye(tex[color], MASTER_RES, lids, q))).save(out / f"eye_{name}.png", optimize=True)
+    for old in out.glob("eye_*.png"):
+        old.unlink()
+    for name, (kind, color, lids, q) in DESIGNS.items():
+        t, glow = look(color)
+        Image.fromarray(to_srgb8(render_eye(t, MASTER_RES, KINDS[kind], lids, q, glow))).save(out / f"eye_{name}.png", optimize=True)
     print(f"wrote {len(tex)} iris masters and {len(DESIGNS)} eyes to {out.relative_to(ROOT)}/")
 
 if __name__ == "__main__":

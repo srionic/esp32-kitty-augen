@@ -18,6 +18,8 @@ void eye_anim_on_pulse(uint32_t step);
 bool eye_anim_is_degraded(void);
 bool eye_anim_use_sync_motion(void);
 void eye_anim_frame_gaze(uint32_t t_micros, int16_t* out_eyeX, int16_t* out_eyeY);
+/** Pupil size, 0 (narrow) .. 1024 (wide); same on both boards. */
+int32_t eye_anim_frame_pupil(uint32_t t_micros);
 
 #else
 
@@ -38,6 +40,10 @@ static inline void eye_anim_frame_gaze(uint32_t t_micros, int16_t* out_eyeX,
   (void)t_micros;
   *out_eyeX = 512;
   *out_eyeY = 512;
+}
+static inline int32_t eye_anim_frame_pupil(uint32_t t_micros) {
+  (void)t_micros;
+  return 512;
 }
 
 #endif

@@ -67,6 +67,34 @@ static bool     s_follower_saw_pulse = false;
 static int32_t s_blink_wait_pulses = 12;
 #endif
 
+// Pupil size, 0 (narrow) .. 1024 (wide). Steps once per pulse towards a random
+// target; frames interpolate between the last two steps.
+static int32_t  s_pupil_target = 512, s_pupil_prev = 512, s_pupil = 512;
+static int32_t  s_pupil_pulses_left = 0;
+static uint32_t s_pupil_step_us     = 0;
+
+static void pupil_reset(void) {
+  s_pupil_target = s_pupil_prev = s_pupil = 512;
+  s_pupil_pulses_left = 0;
+  s_pupil_step_us     = micros();
+}
+
+static void pupil_pulse(uint32_t w) {
+  if (s_pupil_pulses_left-- <= 0) {
+    s_pupil_target      = span_umod(&w, 0, 1025);
+    s_pupil_pulses_left = span_umod(&w, 15, 61);  // 1.5-6 s
+  }
+  s_pupil_prev = s_pupil;
+  s_pupil += (s_pupil_target - s_pupil) / 5;
+  s_pupil_step_us = micros();
+}
+
+int32_t eye_anim_frame_pupil(uint32_t t) {
+  const int32_t period = EYE_SYNC_ANIM_PULSE_MS * 1000;
+  const int32_t dt     = constrain((int32_t)(t - s_pupil_step_us), 0, period);
+  return s_pupil_prev + (s_pupil - s_pupil_prev) * (dt / 100) / (period / 100);
+}
+
 void eye_anim_init(void) {
   s_lcg                = 1u;
   s_eye_in_motion      = false;
@@ -82,6 +110,7 @@ void eye_anim_init(void) {
   s_last_pulse_seen_ms = millis();
   s_epoch_wall_ms      = millis();
   s_follower_saw_pulse = (g_eye_side == EYE_SIDE_LEFT);
+  pupil_reset();
 #ifdef AUTOBLINK
   s_blink_wait_pulses = 12;
 #endif
@@ -106,6 +135,7 @@ void eye_anim_reset_epoch(uint32_t anim_seed) {
   s_last_pulse_seen_ms = millis();
   s_epoch_wall_ms      = millis();
   s_follower_saw_pulse = false;
+  pupil_reset();
 #ifdef AUTOBLINK
   s_blink_wait_pulses     = 12;
   timeOfLastBlink         = micros();
@@ -134,6 +164,7 @@ bool eye_anim_use_sync_motion(void) {
 
 static void pulse_fsm_one(void) {
   uint32_t w = anim_lcg_step();
+  pupil_pulse(mix32(w ^ 0x5BD1E995u));  // own numbers: gaze and blinks stay the same
 
   // Motion-end transition is pulse-counted (deterministic on both boards),
   // never wall-time. frame_gaze() never mutates FSM state.
