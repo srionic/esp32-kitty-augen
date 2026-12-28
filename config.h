@@ -16,7 +16,7 @@
 
 // STA MAC bytes (same order as Serial / WiFi): match → that eye; else fallback.
 #define EYE_SIDE_MAC_LEFT   0x44, 0x1B, 0xF6, 0x86, 0x23, 0x20
-#define EYE_SIDE_MAC_RIGHT  0x44, 0x1B, 0xF6, 0x86, 0x21, 0x80
+#define EYE_SIDE_MAC_RIGHT  0xA4, 0xCB, 0x8F, 0xD6, 0x46, 0x28
 #define EYE_SIDE_MAC_FALLBACK EYE_SIDE_RIGHT
 #define EYE_SIDE_MAC_LOG      1  // 1 = one boot line with resolved side + MAC
 
