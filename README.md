@@ -90,6 +90,44 @@ The eye fills the full 466×466 AMOLED (the panel's own round mask trims the cor
 
 > **Tip:** the Waveshare's USB serial port enumerates under different `/dev/cu.usbmodemXXXX` names across reboots; re-query `arduino-cli board list` if upload fails with "port busy or doesn't exist."
 
+## Simulator (both eyes on the desktop, no flashing)
+
+```bash
+brew install sdl2      # once
+make -C sim run
+```
+
+Shows both displays at true scale in the cat head they are built into. It compiles the **unmodified firmware sources** (renderer, animation, gallery, gestures, pair sync) against small Arduino/ESP-IDF stand-ins in `sim/shim/`, and runs each board as its own process with its own MAC, linked by a simulated ESP-NOW radio. After a code change, quit and run the command again; only changed files are rebuilt.
+
+| Input | Effect |
+|-------|--------|
+| Mouse drag on a display | Touch swipe: left/right changes the eye, up/down the brightness |
+| `v` | View: head, eyes close-up, photo, both panels, raw panel orientation |
+| `a` | Ambient light: room, dusk, night |
+| `n` | Serial `n` to the board under the mouse |
+| `1` / `2` | Reset left / right board |
+| `l` | Radio link off/on (sync fallback, re-sync) |
+| `f` | Board speed / uncapped |
+| `s` | Save `sim/eyesim.bmp` |
+| `q` | Quit |
+
+Serial output of both boards appears in the terminal, prefixed `[L]` / `[R]`. Options go through `ARGS`, for example `make -C sim run ARGS="--fps 17"`. Scripted runs without a window:
+
+```bash
+SDL_VIDEODRIVER=dummy make -C sim run ARGS='--exec "wait 1500; swipe L right; light night; shot /tmp/eyes.bmp; quit"'
+```
+
+`make -C sim run SAN=1` adds address/UB sanitizers, which catch out-of-bounds reads in eye assets.
+
+**The head:** both head views use the same frontal geometry, traced from a photo and corrected for perspective.
+
+- `head` / `eyes`: drawn at run time (`sim/head_art.cpp`), sharp at any size. The mirror mosaic reflects a made-up neutral room and follows the ambient light.
+- `photo`: `sim/assets/head_photo.bmp`, the photo rectified, with lighting and most reflections removed.
+
+`python3 sim/assets/make_head.py PHOTO.jpg` regenerates `sim/head_geometry.h` and the photo from the outlines and camera angles stored in that script. `kLitRatio` in `sim/main.cpp` (lit area / glass diameter) assumes a 47 mm glass and should be corrected once measured. Paint colors are averages from the photo and the ambient light levels are chosen by eye. Display light is added on top of the glass, and panel pixels are averaged in linear light as they blend at viewing distance.
+
+**Still needs real hardware:** `display.ino` and `display_async.cpp` (QSPI/DMA) are replaced, the real touch controller and radio are not modelled, and the frame rate is a fixed setting (default 22 FPS), so the simulator says nothing about performance, flash size or RAM. If the firmware starts using a new Arduino or ESP-IDF function, the simulator build fails until it is added to `sim/shim/`.
+
 ## Picking left vs. right eye
 
 Edit `config.h`:
@@ -147,6 +185,7 @@ eye_sync.cpp / eye_sync.h                Pair-board sync (phase C gallery + phas
 eye_anim.cpp / eye_anim.h                 Phase B: pulse-locked gaze + autoblink PRNG
 flash_board1.sh, flash_board2.sh         Flash + monitor first / second ESP32 in board list
 
+sim/                                     Desktop simulator for both eyes (SDL2)
 tools/hello_amoled/                      Standalone RGB smoke test for the panel
 tools/gen_eye_gallery_bundles.py         Builds eye_gallery_bundles.cpp + limits header
 docs/hardware-notes.md                   Waveshare pin map + init notes
