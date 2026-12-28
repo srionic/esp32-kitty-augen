@@ -85,6 +85,20 @@ void updateEye(void) {
   oldIris = newIris;
 }
 
+// Darkens a pixel near a lid edge: shadow below the upper lid, soft edge at the
+// lower one. upper/lower: lid map values, both above their thresholds.
+static inline uint32_t shadeLid(uint32_t p, uint32_t upper, uint32_t lower,
+                                uint32_t uT, uint32_t lT) {
+  const uint32_t shade = g_eye->lid_shade;
+  const uint32_t du = upper - uT, dl = (lower - lT) * 4;
+  const uint32_t d = du < dl ? du : dl;
+  if (d >= shade) return p;
+  const uint32_t k = d * 32 / shade;
+  // Rounded per channel; truncating would tint dark orange green.
+  return ((((p & 0xF81F) * k + 0x8010) >> 5) & 0xF81F) |
+         ((((p & 0x07E0) * k + 0x0200) >> 5) & 0x07E0);
+}
+
 #if DISPLAY_ROTATE_CCW90
 // 90° CCW rotation: feed the chip's row-major framebuffer with image
 // columns read right-to-left. Panel row 0 = image column W-1 (rightmost);
@@ -173,11 +187,13 @@ static void drawEyeColumn(uint32_t sx, uint32_t scleraYsave, uint32_t scleraX,
   for (uint32_t sy = 0; sy < g_eye->screen_h;
        sy++, scleraY++, irisY++) {
     uint32_t p, a, d;
-    if ((pgm_read_byte(g_eye->lower + sy * g_eye->screen_w + lidX) <= lT) ||
-        (pgm_read_byte(g_eye->upper + sy * g_eye->screen_w + lidX) <= uT)) {
-      p = 0;
+    const uint32_t lower = pgm_read_byte(g_eye->lower + sy * g_eye->screen_w + lidX);
+    const uint32_t upper = pgm_read_byte(g_eye->upper + sy * g_eye->screen_w + lidX);
+    if (lower <= lT || upper <= uT) {
+      line_src[sy] = 0;
+      continue;
     } else if (!irisXok || (irisY < 0) || (irisY >= g_eye->iris_height)) {
-      p = pgm_read_word(g_eye->sclera + scleraY * g_eye->sclera_width + scleraX);
+      p = g_eye->sclera ? pgm_read_word(g_eye->sclera + scleraY * g_eye->sclera_width + scleraX) : 0;
     } else {
       p = pgm_read_word(g_eye->polar + irisY * g_eye->iris_width + irisX);
       d = (iScale * (p & 0x7F)) / 128;
@@ -185,9 +201,10 @@ static void drawEyeColumn(uint32_t sx, uint32_t scleraYsave, uint32_t scleraX,
         a = (g_eye->iris_map_width * (p >> 7)) / 512;
         p = pgm_read_word(g_eye->iris + d * g_eye->iris_map_width + a);
       } else {
-        p = pgm_read_word(g_eye->sclera + scleraY * g_eye->sclera_width + scleraX);
+        p = g_eye->sclera ? pgm_read_word(g_eye->sclera + scleraY * g_eye->sclera_width + scleraX) : 0;
       }
     }
+    if (g_eye->lid_shade) p = shadeLid(p, upper, lower, uT, lT);
     line_src[sy] = (uint16_t)p;
   }
 }
@@ -232,11 +249,13 @@ static void drawEyeRow(uint32_t sy, uint32_t scleraXsave, uint32_t scleraY,
   for (uint32_t sx = 0; sx < g_eye->screen_w;
        sx++, scleraX++, irisX++, lidX += lidX_step) {
     uint32_t p, a, d;
-    if ((pgm_read_byte(lower_row + lidX) <= lT) ||
-        (pgm_read_byte(upper_row + lidX) <= uT)) {
-      p = 0;
+    const uint32_t lower = pgm_read_byte(lower_row + lidX);
+    const uint32_t upper = pgm_read_byte(upper_row + lidX);
+    if (lower <= lT || upper <= uT) {
+      line_src[sx] = 0;
+      continue;
     } else if (!irisYok || (irisX < 0) || (irisX >= g_eye->iris_width)) {
-      p = pgm_read_word(sclera_row + scleraX);
+      p = g_eye->sclera ? pgm_read_word(sclera_row + scleraX) : 0;
     } else {
       p = pgm_read_word(polar_row + irisX);
       d = (iScale * (p & 0x7F)) / 128;
@@ -244,9 +263,10 @@ static void drawEyeRow(uint32_t sy, uint32_t scleraXsave, uint32_t scleraY,
         a = (g_eye->iris_map_width * (p >> 7)) / 512;
         p = pgm_read_word(g_eye->iris + d * g_eye->iris_map_width + a);
       } else {
-        p = pgm_read_word(sclera_row + scleraX);
+        p = g_eye->sclera ? pgm_read_word(sclera_row + scleraX) : 0;
       }
     }
+    if (g_eye->lid_shade) p = shadeLid(p, upper, lower, uT, lT);
     line_src[sx] = (uint16_t)p;
   }
 }

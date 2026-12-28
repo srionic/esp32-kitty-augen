@@ -10,7 +10,7 @@ This repository previously targeted two 1.28" GC9A01 TFTs driven by an ESP32-WRO
 
 - Renders **one eye** (left or right, selected at compile time) full-panel 466×466 on the AMOLED, NN-stretched from the 240-baked asset via a row expander. Per-pixel iris / sclera / eyelid logic still runs at source resolution (57.6K ops/frame); horizontal + vertical nearest-neighbour duplication happens at render resolution.
 - Autonomous eye motion, autoblink, eyelid tracking, autonomous iris scaling — all preserved from the original.
-- **Runtime eye gallery:** six 128² styles baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`); **tap** the panel (CST9217) or send **`n`** / newline on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
+- **Runtime eye gallery:** two photorealistic 240² cat eyes and ten classic 128² styles baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`); **tap** the panel (CST9217) or send **`n`** / newline on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
 - **v2b:** Pixels leave the MCU through a **second `spi_device_handle_t`** on `SPI2_HOST` (DMA queue + ping-pong buffers in `display_async.cpp`), while `Arduino_CO5300` / `Arduino_ESP32QSPI` keep the cold path (`setAddrWindow`, init, `fillScreen`, brightness). The library bus is opened for sharing (`is_shared_interface=true`). See `docs/superpowers/specs/2026-04-19-v2b-async-qspi-design.md`.
 - **Measured FPS (same board, `default_large.h`, serial `FPS=`):** v2a baseline **~10 FPS** (QSPI-bound, synchronous `writePixels`). v2b **~17 FPS** after bring-up — a clear gain, still **below** the v2b spec stretch floor of 20 FPS; further CPU/DMA tuning is explicitly deferred (see *Ideas for later*).
 
@@ -148,13 +148,29 @@ Both boards must use the same value.
 
 ## Eye gallery (runtime, default firmware)
 
-The main sketch links **six** 128² styles at once (PROGMEM tables renamed by the generator). Order and membership are **`SPECS`** in `tools/gen_eye_gallery_bundles.py` (default: nauga, owl, cat, goat, terminator, newt). Regenerate after edits:
+The main sketch links all styles listed in **`SPECS`** in `tools/gen_eye_gallery_bundles.py`, in that order; the first one is shown at startup. Tables that several styles have in common are stored once. Regenerate after edits:
 
 ```bash
 python3 tools/gen_eye_gallery_bundles.py
 ```
 
-Then `arduino-cli compile` as usual. On the default app partition, **six** is near the flash ceiling (~94%); a seventh style typically overflows — use a larger app partition or trim `SPECS`.
+Then `arduino-cli compile` as usual. With the `huge_app` partition the default set uses 89% of the flash. Another photorealistic color costs about 100 KB, because it shares lids and geometry with the others.
+
+### Photorealistic cat eyes (`cheshire`, `amber`)
+
+`tools/render_eyes.py` computes these eyes, including the slanted "grim" upper lid. There are no painted reflections, because the glass of the displays has real ones.
+
+```bash
+uv run tools/render_eyes.py                  # masters + data/*Eye.h
+python3 tools/gen_eye_gallery_bundles.py     # link them
+```
+
+- `assets/eyes/iris_*.png`: high-resolution masters (3072×512) of all five iris colors, unrolled around the pupil.
+- `assets/eyes/eye_*.png`: all eight designs as finished 932×932 images, also the ones not in the firmware yet.
+- **To add a design:** enter its color in `FIRMWARE` in the script, then add the new header to `SPECS`. All firmware eyes currently get the grim lid. `twotone` additionally needs one iris table per side.
+- **To change the resolution:** set `FW_RES` (240 now, the panel has 466). Above about 256 the 16-bit polar table gets too coarse and needs a larger format in the renderer. Higher resolution costs flash and frame rate.
+
+These eyes use two renderer options in `EyeRuntime`: `sclera = nullptr` (black around the iris and in the pupil) and `lid_shade` (soft shadow below the upper lid).
 
 **Cycle styles:** short **tap** on the glass (release to advance) or serial **`n`**, **`N`**, **CR/LF**. Debounce ~400 ms between touch advances.
 
@@ -162,7 +178,8 @@ Then `arduino-cli compile` as usual. On the default app partition, **six** is ne
 
 | Style (default runtime set) | File |
 |----------------------------|------|
-| nauga, owl, cat, goat, terminator, newt | `data/*Eye.h` |
+| cheshire, amber | `data/cheshireEye.h`, `data/amberEye.h` (generated, 240²) |
+| cat, default, doe, dragon, goat, newt, nauga, nosclera, owl, terminator | `data/*Eye.h` (128²) |
 
 **Owl:** with `owl` in the rotation, Adafruit recommends disabling `#define TRACKING` in `config.h` if eyelid tracking looks wrong.
 
@@ -188,6 +205,8 @@ flash_board1.sh, flash_board2.sh         Flash + monitor first / second ESP32 in
 
 sim/                                     Desktop simulator for both eyes (SDL2)
 tools/hello_amoled/                      Standalone RGB smoke test for the panel
+tools/render_eyes.py                     Renders the photorealistic eyes (assets/eyes, data)
+assets/eyes/                             High-resolution masters of those eyes
 tools/gen_eye_gallery_bundles.py         Builds eye_gallery_bundles.cpp + limits header
 docs/hardware-notes.md                   Waveshare pin map + init notes
 docs/superpowers/specs/                  Design specs (v2a row-expand, v2b async QSPI, …)

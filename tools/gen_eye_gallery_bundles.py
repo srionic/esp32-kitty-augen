@@ -13,11 +13,12 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # (slug for C identifiers, path relative to ROOT)
 #
-# Flash: `default_large.h` (~2.5MB source) does not fit the default app partition.
-# Empirically on FQBN …PartitionScheme=default: **six** 128² classics ≈94% of
-# 1310720 B; a seventh overflows. Edit this list (smaller eyes first) or use
-# PartitionScheme=huge_app / LittleFS for more styles or default_large.
+# Flash: with PartitionScheme=huge_app (3 MB) this set uses 89%. `default_large.h`
+# (~2.5MB source) needs more space than is left.
 SPECS: list[tuple[str, str]] = [
+    # Photorealistic 240² eyes, see tools/render_eyes.py.
+    ("cheshire", "data/cheshireEye.h"),
+    ("amber", "data/amberEye.h"),
     ("cat", "data/catEye.h"),
     ("default", "data/defaultEye.h"),
     ("doe", "data/doeEye.h"),
@@ -49,7 +50,7 @@ def parse_int_defines(text: str) -> dict[str, int]:
         ms = list(pat.finditer(text))
         if ms:
             defs[name] = int(ms[-1].group(1))
-    for name in ("IRIS_MIN", "IRIS_MAX"):
+    for name in ("IRIS_MIN", "IRIS_MAX", "LID_SHADE"):
         pat = re.compile(rf"^#define\s+{re.escape(name)}\s+(\d+)", re.MULTILINE)
         ms = list(pat.finditer(text))
         if ms:
@@ -131,10 +132,24 @@ def transform_asset(raw: str, slug: str) -> str:
     for k in INT_DEFINES:
         if k not in d:
             raise ValueError(f"{slug}: missing #define {k}")
-    t = strip_define_lines(t, INT_DEFINES + ["IRIS_MIN", "IRIS_MAX"])
+    t = strip_define_lines(t, INT_DEFINES + ["IRIS_MIN", "IRIS_MAX", "LID_SHADE"])
     t = expand_macro_brackets(t, d)
     t = rename_tables(t, slug)
     return t
+
+
+def share_equal_tables(text: str, seen: dict[str, str]) -> tuple[str, dict[str, str]]:
+    """Drop tables that an earlier eye already has. Returns the text and, for
+    every table of this eye, the name of the table to use."""
+    names: dict[str, str] = {}
+
+    def visit(m: re.Match[str]) -> str:
+        name = m.group(2)
+        names[name] = seen.setdefault(m.group(1) + m.group(3), name)
+        return m.group(0) if names[name] == name else f"// {name}: same as {names[name]}\n"
+
+    text = re.sub(r"const (uint\w+) (\w+)\[[^\]]*\] PROGMEM\s*=\s*(\{.*?\});\n?", visit, text, flags=re.DOTALL)
+    return text, names
 
 
 def main() -> int:
@@ -173,10 +188,11 @@ constexpr unsigned EYE_GALLERY_MAX_SCREEN_H = {max_sh};
     ]
 
     inits: list[str] = []
+    seen: dict[str, str] = {}
 
     for slug, rel, d in rows:
         raw = (ROOT / rel).read_text(encoding="utf-8", errors="replace")
-        body = transform_asset(raw, slug)
+        body, tables = share_equal_tables(transform_asset(raw, slug), seen)
         cpp_parts.append(f"// --- begin {slug} ({rel}) ---\n")
         cpp_parts.append(body)
         if not cpp_parts[-1].endswith("\n"):
@@ -199,11 +215,12 @@ constexpr unsigned EYE_GALLERY_MAX_SCREEN_H = {max_sh};
     .iris_map_height = {d["IRIS_MAP_HEIGHT"]},
     .iris_min = {iris_min},
     .iris_max = {iris_max},
-    .sclera = {pre}sclera,
-    .iris = {pre}iris,
-    .upper = {pre}upper,
-    .lower = {pre}lower,
-    .polar = {pre}polar,
+    .lid_shade = {d.get("LID_SHADE", 0)},
+    .sclera = {tables.get(pre + "sclera", "nullptr")},
+    .iris = {tables.get(pre + "iris", "nullptr")},
+    .upper = {tables.get(pre + "upper", "nullptr")},
+    .lower = {tables.get(pre + "lower", "nullptr")},
+    .polar = {tables.get(pre + "polar", "nullptr")},
   }}"""
         )
 
