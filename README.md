@@ -160,7 +160,7 @@ Then `arduino-cli compile` as usual. With the `huge_app` partition the default s
 
 `tools/render_eyes.py` computes these eyes. There are no painted reflections, because the glass of the displays has real ones. There are two kinds:
 
-- **Full** (`cheshire_full`, `amber_full`, `emerald_full`, `ember_full`): the painted shape on the head is the eye, the display shows only its iris and pupil. Filled to the edge, large pupil, lids only for blinking. The pupil size is synchronized between the boards.
+- **Full** (`cheshire_full`, `amber_full`, `emerald_full`, `ember_full`): the painted shape on the head is the eye, the display shows only its iris and pupil. Filled to the edge, with a slit pupil that slowly narrows and widens; lids only for blinking. The pupil size is synchronized between the boards.
 - **Grim** (`cheshire`, `amber`): a complete eye inside the display, with a slanted upper lid.
 
 ```bash

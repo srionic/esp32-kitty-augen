@@ -41,12 +41,12 @@ LID_SHADE = 28           # depth of the shadow below the upper lid, in lid steps
 # Two kinds of eyes:
 #   grim  a complete eye inside the display, with a slanted lid
 #   full  the painted eye around the display is the eye, the display only its iris
-#         and pupil: filled to the edge, large pupil, lids only for blinking
+#         and pupil: filled to the edge, slit pupil, lids only for blinking
 # iris_r: iris radius (display = 1). travel: how far the gaze moves the iris.
 # tall: half height of the thinnest pupil; grow: how its height grows with q.
 KINDS = {
     "grim": dict(iris_r=1.06, travel=.30, tall=.60, grow=1, pupil=(.11, .21)),
-    "full": dict(iris_r=1.18, travel=.17, tall=.50, grow=2, pupil=(.34, .54)),
+    "full": dict(iris_r=1.18, travel=.17, tall=.62, grow=1.3, pupil=(.10, .34)),
 }
 
 # --- Designs ----------------------------------------------------------------
@@ -91,11 +91,11 @@ DESIGNS = {
     "06_twotone": ("grim", "twotone", False, .17),
     "07_amber_grim": ("grim", "amber", True, .12),
     "08_cheshire_grim": ("grim", "cheshire", True, .15),
-    "09_cheshire_full": ("full", "cheshire", False, .46),
-    "10_amber_full": ("full", "amber", False, .46),
-    "11_emerald_full": ("full", "emerald", False, .46),
-    "12_ember_full": ("full", "ember", False, .46),
-    "13_twotone_full": ("full", "twotone", False, .46),
+    "09_cheshire_full": ("full", "cheshire", False, .20),
+    "10_amber_full": ("full", "amber", False, .20),
+    "11_emerald_full": ("full", "emerald", False, .20),
+    "12_ember_full": ("full", "ember", False, .20),
+    "13_twotone_full": ("full", "twotone", False, .20),
     "14_shine_full": ("full", "shine", False, .52),
 }
 # data/<name>Eye.h: (kind, color, depth steps of the iris texture). Eyes with the
