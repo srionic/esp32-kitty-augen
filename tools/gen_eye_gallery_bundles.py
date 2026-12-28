@@ -13,30 +13,31 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # (slug for C identifiers, path relative to ROOT)
 #
-# Flash: with PartitionScheme=huge_app (3 MB) this set uses 98%. `default_large.h`
-# (~2.5MB source) needs more space than is left.
+# Flash: with PartitionScheme=huge_app (3 MB) this set uses 73%. `default_large.h`
+# (not listed) would take about 570 KB.
 SPECS: list[tuple[str, str]] = [
     # Photorealistic 240² eyes, see tools/render_eyes.py.
     ("cheshire_almond", "data/cheshireAlmondEye.h"),
     ("amber_almond", "data/amberAlmondEye.h"),
     ("emerald_almond", "data/emeraldAlmondEye.h"),
     ("ember_almond", "data/emberAlmondEye.h"),
-    ("cheshire_full", "data/cheshireFullEye.h"),
-    ("amber_full", "data/amberFullEye.h"),
-    ("emerald_full", "data/emeraldFullEye.h"),
-    ("ember_full", "data/emberFullEye.h"),
     ("cheshire", "data/cheshireEye.h"),
     ("amber", "data/amberEye.h"),
     ("cat", "data/catEye.h"),
-    ("default", "data/defaultEye.h"),
-    ("doe", "data/doeEye.h"),
     ("dragon", "data/dragonEye.h"),
-    ("goat", "data/goatEye.h"),
-    ("newt", "data/newtEye.h"),
     ("nauga", "data/naugaEye.h"),
-    ("nosclera", "data/noScleraEye.h"),
-    ("owl", "data/owlEye.h"),
     ("terminator", "data/terminatorEye.h"),
+    # Not in the firmware; uncomment to add.
+    # ("cheshire_full", "data/cheshireFullEye.h"),
+    # ("amber_full", "data/amberFullEye.h"),
+    # ("emerald_full", "data/emeraldFullEye.h"),
+    # ("ember_full", "data/emberFullEye.h"),
+    # ("default", "data/defaultEye.h"),
+    # ("doe", "data/doeEye.h"),
+    # ("goat", "data/goatEye.h"),
+    # ("newt", "data/newtEye.h"),
+    # ("nosclera", "data/noScleraEye.h"),
+    # ("owl", "data/owlEye.h"),
 ]
 
 INT_DEFINES = [

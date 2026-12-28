@@ -149,13 +149,13 @@ Both boards must use the same value.
 
 ## Eye gallery (runtime, default firmware)
 
-The main sketch links all styles listed in **`SPECS`** in `tools/gen_eye_gallery_bundles.py`, in that order; the first one is shown at startup. Tables that several styles have in common are stored once. Regenerate after edits:
+The main sketch links the styles listed in **`SPECS`** in `tools/gen_eye_gallery_bundles.py`, in that order; the first one is shown at startup. Styles that are not in the firmware are listed there commented out. After a change, flash both boards: they synchronize the style by its position in the list. Tables that several styles have in common are stored once. Regenerate after edits:
 
 ```bash
 python3 tools/gen_eye_gallery_bundles.py
 ```
 
-Then `arduino-cli compile` as usual. With the `huge_app` partition the default set uses **98% of the flash** (about 40 KB left). Another photorealistic color costs 65–100 KB, so remove a style from `SPECS` first or switch to a larger app partition; the board has 16 MB of flash.
+Then `arduino-cli compile` as usual. With the `huge_app` partition the default set uses **73% of the app partition** (about 815 KB of 3 MB left). Another photorealistic color costs 65–100 KB, a classic style 130–190 KB. If that gets too tight, switch to a larger app partition; the board has 16 MB of flash.
 
 ### Photorealistic cat eyes
 
@@ -185,9 +185,10 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 | Style (default runtime set) | File |
 |----------------------------|------|
 | cheshire_almond, amber_almond, emerald_almond, ember_almond | `data/*AlmondEye.h` (generated, 240²) |
-| cheshire_full, amber_full, emerald_full, ember_full | `data/*FullEye.h` (generated, 240²) |
 | cheshire, amber | `data/cheshireEye.h`, `data/amberEye.h` (generated, 240²) |
-| cat, default, doe, dragon, goat, newt, nauga, nosclera, owl, terminator | `data/*Eye.h` (128²) |
+| cat, dragon, nauga, terminator | `data/*Eye.h` (128²) |
+
+Not in the firmware, but ready to use: cheshire_full, amber_full, emerald_full, ember_full (generated, 240²) and default, doe, goat, newt, nosclera, owl (128²).
 
 **Owl:** with `owl` in the rotation, Adafruit recommends disabling `#define TRACKING` in `config.h` if eyelid tracking looks wrong.
 
