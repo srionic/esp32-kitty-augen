@@ -40,10 +40,28 @@ extern uint16_t line_dst[];
 static uint16_t s_chunk_buf[QSPI_ASYNC_CHUNK_PX];
 static uint32_t s_chunk_fill = 0;
 
+#if DISPLAY_ROTATE_CCW90
+// Software 90° CCW rotation: the CO5300 panel cannot rotate in hardware
+// (Arduino_CO5300.cpp:43, no MV bit in MADCTL), so we render the eye in
+// column-major source order and stream the result into the chip's normal
+// row-major framebuffer. Each rendered+expanded source column becomes one
+// or more panel rows. line_src is reused to hold a source column instead
+// of a source row; that requires it to be at least as long along the H
+// axis as it is along W.
+static_assert(EYE_GALLERY_MAX_SCREEN_H <= EYE_GALLERY_MAX_SCREEN_W,
+              "DISPLAY_ROTATE_CCW90 reuses line_src (sized to "
+              "EYE_GALLERY_MAX_SCREEN_W) to hold one source column; "
+              "MAX_SCREEN_H must not exceed MAX_SCREEN_W");
+static void drawEyeColumn(uint32_t sx, uint32_t scleraYsave, uint32_t scleraX,
+                          int32_t irisX, uint32_t iScale,
+                          uint32_t uT, uint32_t lT);
+static void expandColumn(const uint16_t* src, uint16_t* dst, uint16_t screen_h);
+#else
 static void drawEyeRow(uint32_t sy, uint32_t scleraXsave, uint32_t scleraY,
                        int32_t irisY, uint32_t iScale,
                        uint32_t uT, uint32_t lT);
 static void expandRow(const uint16_t* src, uint16_t* dst, uint16_t screen_w);
+#endif
 static void emitRow(const uint16_t* dst);
 static void emitRowFlushTail();
 static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
@@ -67,6 +85,43 @@ void updateEye(void) {
   oldIris = newIris;
 }
 
+#if DISPLAY_ROTATE_CCW90
+// 90° CCW rotation: feed the chip's row-major framebuffer with image
+// columns read right-to-left. Panel row 0 = image column W-1 (rightmost);
+// panel row W-1 = image column 0 (leftmost). Within each panel row, panel
+// pixel px = image row iy = px (top-to-bottom of the source column).
+static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
+                    uint32_t uT, uint32_t lT) {
+  display_setAddrWindow(0, 0, RENDER_WIDTH, RENDER_HEIGHT);
+
+  display_pixelsBegin();
+
+  const uint32_t scleraYsave = scleraY;
+  const int32_t  irisXsave   = (int32_t)scleraX -
+                               (g_eye->sclera_width - g_eye->iris_width) / 2;
+
+  // Source columns iterate right-to-left. Each rendered+expanded source
+  // column produces one panel row; Bresenham horizontal replication fills
+  // the remaining panel rows that this source column spans (mirrors the
+  // vertical replication in the row-major path).
+  int32_t hAccum = 0;
+  for (int32_t sx = (int32_t)g_eye->screen_w - 1; sx >= 0; sx--) {
+    eye_gallery_check_fast_touch();
+    drawEyeColumn((uint32_t)sx, scleraYsave, scleraX + (uint32_t)sx,
+                  irisXsave + sx, iScale, uT, lT);
+    expandColumn(line_src, line_dst, g_eye->screen_h);
+    emitRow(line_dst);
+    hAccum += (int32_t)RENDER_WIDTH - (int32_t)g_eye->screen_w;
+    while (hAccum >= (int32_t)g_eye->screen_w) {
+      hAccum -= (int32_t)g_eye->screen_w;
+      emitRow(line_dst);
+    }
+  }
+
+  emitRowFlushTail();
+  display_pixelsEnd();
+}
+#else
 static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
                     uint32_t uT, uint32_t lT) {
   display_setAddrWindow(0, 0, RENDER_WIDTH, RENDER_HEIGHT);
@@ -94,7 +149,62 @@ static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
   emitRowFlushTail();
   display_pixelsEnd();
 }
+#endif
 
+#if DISPLAY_ROTATE_CCW90
+// Per-column dual of drawEyeRow: scleraX, irisX, lidX are constant for the
+// column; scleraY, irisY, lidY (= sy) vary. Identical pixel formula, just
+// transposed iteration order. Strided PROGMEM access into row-major eye
+// assets — measurably slower than the row-major path (cache misses), but
+// the only way to rotate without a full framebuffer.
+static void drawEyeColumn(uint32_t sx, uint32_t scleraYsave, uint32_t scleraX,
+                          int32_t irisX, uint32_t iScale,
+                          uint32_t uT, uint32_t lT) {
+  const uint16_t lidX = (g_eye_side == EYE_SIDE_LEFT)
+                          ? (g_eye->screen_w - 1 - sx)
+                          : sx;
+  const int32_t  irisYstart = (int32_t)scleraYsave -
+                              (g_eye->sclera_height - g_eye->iris_height) / 2;
+  const bool     irisXok    = (irisX >= 0) && (irisX < g_eye->iris_width);
+
+  uint32_t scleraY = scleraYsave;
+  int32_t  irisY   = irisYstart;
+
+  for (uint32_t sy = 0; sy < g_eye->screen_h;
+       sy++, scleraY++, irisY++) {
+    uint32_t p, a, d;
+    if ((pgm_read_byte(g_eye->lower + sy * g_eye->screen_w + lidX) <= lT) ||
+        (pgm_read_byte(g_eye->upper + sy * g_eye->screen_w + lidX) <= uT)) {
+      p = 0;
+    } else if (!irisXok || (irisY < 0) || (irisY >= g_eye->iris_height)) {
+      p = pgm_read_word(g_eye->sclera + scleraY * g_eye->sclera_width + scleraX);
+    } else {
+      p = pgm_read_word(g_eye->polar + irisY * g_eye->iris_width + irisX);
+      d = (iScale * (p & 0x7F)) / 128;
+      if (d < g_eye->iris_map_height) {
+        a = (g_eye->iris_map_width * (p >> 7)) / 512;
+        p = pgm_read_word(g_eye->iris + d * g_eye->iris_map_width + a);
+      } else {
+        p = pgm_read_word(g_eye->sclera + scleraY * g_eye->sclera_width + scleraX);
+      }
+    }
+    line_src[sy] = (uint16_t)p;
+  }
+}
+
+static void expandColumn(const uint16_t* src, uint16_t* dst, uint16_t screen_h) {
+  uint16_t sy     = 0;
+  int32_t  vAccum = 0;
+  for (uint16_t ry = 0; ry < RENDER_HEIGHT; ry++) {
+    dst[ry] = src[sy];
+    vAccum += screen_h;
+    while (vAccum >= (int32_t)RENDER_HEIGHT) {
+      vAccum -= RENDER_HEIGHT;
+      sy++;
+    }
+  }
+}
+#else
 static void drawEyeRow(uint32_t sy, uint32_t scleraXsave, uint32_t scleraY,
                        int32_t irisY, uint32_t iScale,
                        uint32_t uT, uint32_t lT) {
@@ -153,6 +263,7 @@ static void expandRow(const uint16_t* src, uint16_t* dst, uint16_t screen_w) {
     }
   }
 }
+#endif
 
 static void emitRow(const uint16_t* dst) {
   for (uint32_t i = 0; i < RENDER_WIDTH; i++) {

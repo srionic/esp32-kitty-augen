@@ -38,6 +38,10 @@ void display_begin() {
       PIN_QSPI_D0, PIN_QSPI_D1, PIN_QSPI_D2, PIN_QSPI_D3,
       /*is_shared_interface=*/true);
 
+  // CO5300 cannot rotate (Arduino_CO5300.cpp:43 "CO5300 does not support
+  // rotation"; only X/Y axis flips are wired in MADCTL — no row/column swap
+  // bit). 90° rotation is done in software in eye_functions.cpp under
+  // #if DISPLAY_ROTATE_CCW90. We always pass rotation=0 here.
   s_gfx = new Arduino_CO5300(
       s_bus, PIN_LCD_RESET, 0 /* rotation */,
       PANEL_WIDTH, PANEL_HEIGHT,

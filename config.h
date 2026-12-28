@@ -16,7 +16,7 @@
 
 // STA MAC bytes (same order as Serial / WiFi): match → that eye; else fallback.
 #define EYE_SIDE_MAC_LEFT   0x44, 0x1B, 0xF6, 0x86, 0x23, 0x20
-#define EYE_SIDE_MAC_RIGHT  0x44, 0x1B, 0xF6, 0x86, 0x21, 0x80
+#define EYE_SIDE_MAC_RIGHT  0xA4, 0xCB, 0x8F, 0xD6, 0x46, 0x28
 #define EYE_SIDE_MAC_FALLBACK EYE_SIDE_RIGHT
 #define EYE_SIDE_MAC_LOG      1  // 1 = one boot line with resolved side + MAC
 
@@ -43,6 +43,20 @@ static_assert(EYE_GALLERY_MAX_SCREEN_H <= RENDER_HEIGHT,
 
 // Serial diagnostics for CST9217 (down/up, coordinates). Comment out to silence.
 #define EYE_GALLERY_TOUCH_LOG 0
+
+// --- Display rotation -----------------------------------------------------
+// Compile-time display rotation. 1 = rotate output 90° CCW relative to
+// panel native orientation; 0 = panel native. Drives the column-major
+// renderer in eye_functions.cpp AND the touch coord transform in
+// eye_gallery.cpp — never set these independently. (CO5300 MADCTL has no
+// row/col exchange bit, so rotation is software-only on this panel.)
+#define DISPLAY_ROTATE_CCW90 1
+
+// The 90° CCW touch transform (eye_gallery.cpp rotate_touch_ccw90) assumes
+// a square panel so it can use PANEL_WIDTH for both axes. If a future panel
+// has W != H this needs revisiting.
+static_assert(PANEL_WIDTH == PANEL_HEIGHT,
+              "DISPLAY_ROTATE_CCW90 touch transform assumes a square panel");
 
 #define TRACKING
 #define AUTOBLINK
