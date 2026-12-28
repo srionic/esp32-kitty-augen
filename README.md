@@ -158,8 +158,9 @@ Then `arduino-cli compile` as usual. With the `huge_app` partition the default s
 
 ### Photorealistic cat eyes
 
-`tools/render_eyes.py` computes these eyes. There are no painted reflections, because the glass of the displays has real ones. There are two kinds:
+`tools/render_eyes.py` computes these eyes. There are no painted reflections, because the glass of the displays has real ones. There are three kinds:
 
+- **Almond** (`cheshire_almond`, `amber_almond`, `emerald_almond`, `ember_almond`): like full, but the lids continue the outline painted on the head, separately for the left and the right eye. The upper lid moves parallel to it and sinks when the cat looks down. The outline comes from `sim/head_geometry.h`, so it only fits if the displays sit straight.
 - **Full** (`cheshire_full`, `amber_full`, `emerald_full`, `ember_full`): the painted shape on the head is the eye, the display shows only its iris and pupil. Filled to the edge, with a slit pupil that slowly narrows and widens; lids only for blinking. The pupil size is synchronized between the boards.
 - **Grim** (`cheshire`, `amber`): a complete eye inside the display, with a slanted upper lid.
 
@@ -169,12 +170,12 @@ python3 tools/gen_eye_gallery_bundles.py     # link them
 ```
 
 - `assets/eyes/iris_*.png`: high-resolution masters (3072×512) of the five iris colors, unrolled around the pupil.
-- `assets/eyes/eye_*.png`: all 14 designs as finished 932×932 images, also the ones not in the firmware.
+- `assets/eyes/eye_*.png`: all 18 designs as finished 932×932 images, also the ones not in the firmware.
 - **To add a design:** enter kind and color in `FIRMWARE` in the script, then add the new header to `SPECS`. `twotone` additionally needs one iris table per side; the glowing pupil of `shine` exists only as an image so far.
 - **To change the pupil:** `pupil` in `KINDS` sets the narrowest and widest size.
 - **To change the resolution:** set `FW_RES` (240 now, the panel has 466). Above about 256 the 16-bit polar table gets too coarse and needs a larger format in the renderer. Higher resolution costs flash and frame rate.
 
-These eyes use three renderer options in `EyeRuntime`: `sclera = nullptr` (black around the iris and in the pupil), `lid_shade` (soft shadow below the upper lid) and `full_disc` (the "full" kind).
+These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black around the iris and in the pupil), `lid_shade` (soft shadow below the upper lid), `full_disc` (lid maps only for blinking, synchronized pupil) and `lid_curves` (lid edges per column and side instead of lid maps, only 2 KB).
 
 **Cycle styles:** short **tap** on the glass (release to advance) or serial **`n`**, **`N`**, **CR/LF**. Debounce ~400 ms between touch advances.
 
@@ -182,6 +183,7 @@ These eyes use three renderer options in `EyeRuntime`: `sclera = nullptr` (black
 
 | Style (default runtime set) | File |
 |----------------------------|------|
+| cheshire_almond, amber_almond, emerald_almond, ember_almond | `data/*AlmondEye.h` (generated, 240²) |
 | cheshire_full, amber_full, emerald_full, ember_full | `data/*FullEye.h` (generated, 240²) |
 | cheshire, amber | `data/cheshireEye.h`, `data/amberEye.h` (generated, 240²) |
 | cat, default, doe, dragon, goat, newt, nauga, nosclera, owl, terminator | `data/*Eye.h` (128²) |

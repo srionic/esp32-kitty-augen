@@ -23,6 +23,7 @@ Coordinates: the display is the unit disc, y down. Lids are drawn for the right
 display (nose on the left); the firmware mirrors them for the other one.
 """
 import pathlib
+import re
 import sys
 
 import numpy as np
@@ -37,17 +38,24 @@ MASTER_RES = 932         # 2x panel
 
 Q_REF = 0.15             # pupil at which iris texture and lighting are drawn
 LID_SHADE = 28           # depth of the shadow below the upper lid, in lid steps
+OUTLINE_SHADE = 19       # the same for almond eyes, in firmware pixels
+OUTLINE_DROP = (.03, .42)  # almond: gap to the painted outline looking up / down
+LIT_RADIUS = 34 * 43.8 / 47  # lit area of a display in units of sim/head_geometry.h;
+                         # the glass size is an estimate, see kLitRatio in sim/main.cpp
 
-# Two kinds of eyes:
+# Kinds of eyes:
 #   grim  a complete eye inside the display, with a slanted lid
 #   full  the painted eye around the display is the eye, the display only its iris
 #         and pupil: filled to the edge, slit pupil, lids only for blinking
+#   almond  in between: like full, but the lids continue the outline that is
+#         painted on the head. Left and right differ, like the painting.
 # iris_r: iris radius (display = 1). travel: how far the gaze moves the iris.
 # tall: half height of the thinnest pupil; grow: how its height grows with q.
 KINDS = {
     "grim": dict(iris_r=1.06, travel=.30, tall=.60, grow=1, pupil=(.11, .21)),
     "full": dict(iris_r=1.18, travel=.17, tall=.62, grow=1.3, pupil=(.10, .34)),
 }
+KINDS["almond"] = KINDS["full"]
 
 # --- Designs ----------------------------------------------------------------
 # Color ramps run from the pupil (0) to the rim (1), in sRGB. fiber: 0 = velvet,
@@ -97,10 +105,18 @@ DESIGNS = {
     "12_ember_full": ("full", "ember", False, .20),
     "13_twotone_full": ("full", "twotone", False, .20),
     "14_shine_full": ("full", "shine", False, .52),
+    "15_cheshire_almond": ("almond", "cheshire", "outline", .18),
+    "16_amber_almond": ("almond", "amber", "outline", .18),
+    "17_emerald_almond": ("almond", "emerald", "outline", .18),
+    "18_ember_almond": ("almond", "ember", "outline", .18),
 }
 # data/<name>Eye.h: (kind, color, depth steps of the iris texture). Eyes with the
 # same color and steps share the texture, eyes of the same kind the geometry.
 FIRMWARE = {
+    "cheshireAlmond": ("almond", "cheshire", 96),
+    "amberAlmond": ("almond", "amber", 96),
+    "emeraldAlmond": ("almond", "emerald", 64),
+    "emberAlmond": ("almond", "ember", 64),
     "cheshireFull": ("full", "cheshire", 96),
     "amberFull": ("full", "amber", 96),
     "emeraldFull": ("full", "emerald", 64),
@@ -255,6 +271,31 @@ def lid_steps(x, y):
     t = (lower_open - y) / (lower_open - lower_shut)
     return np.clip(s * 254, 1, 254), np.clip(t * 254, 1, 254)
 
+def painted_outline(side, x):
+    """Upper and lower edge of the painted eye across a display (0 left, 1 right)."""
+    text = (ROOT / "sim" / "head_geometry.h").read_text()
+
+    def points(name):
+        body = re.search(name + r"\[\w*\] = \{(.*?)\n\};", text, re.S).group(1)
+        return np.array(re.findall(r"\{([\d.]+)f, ([\d.]+)f\}", body), float)
+
+    p = (points(["kGoldLeft", "kGoldRight"][side]) - points("kGlassCenter")[side]) / LIT_RADIUS
+    top, bottom = np.full(x.shape, np.inf), np.full(x.shape, -np.inf)
+    for a, b in zip(p, np.roll(p, -1, 0)):
+        if a[0] == b[0]:
+            continue
+        hit = (x >= min(a[0], b[0])) & (x <= max(a[0], b[0]))
+        y = a[1] + (x - a[0]) * (b[1] - a[1]) / (b[0] - a[0])
+        top, bottom = np.where(hit, np.minimum(top, y), top), np.where(hit, np.maximum(bottom, y), bottom)
+    return top, bottom
+
+def lid_outlines(x):
+    """Lid edges [side][upper, lower]. The left eye is painted higher, mostly above
+    the display; its upper lid is lowered so that both eyes open equally wide."""
+    c = np.array([painted_outline(side, x) for side in (0, 1)])
+    c[0, 0] += c[1, 0].mean() - c[0, 0].mean()
+    return c
+
 def disc_grid(res, half=1.0):
     c = ((np.arange(res) + .5) / res * 2 - 1) * half
     return np.meshgrid(c, c)
@@ -272,7 +313,12 @@ def render_eye(tex, res, kind, lids, q_pupil, glow=None, gaze=(0, 0)):
     col = np.stack([map_coordinates(wrap[..., c], at, order=1) for c in range(3)], -1)
     col = np.where((t > 0)[..., None], col, shine(glow, -t, ang) if glow else 0)
     col *= (np.hypot(x, y) < 1)[..., None]
-    if lids:
+    if lids == "outline":
+        top, bottom = lid_outlines(x[0])[1]
+        shade = OUTLINE_SHADE / (FW_RES / 2)
+        k = np.clip((y - top - sum(OUTLINE_DROP) / 2) / shade, 0, 1) * np.clip((bottom - y) * 4 / shade, 0, 1)
+        col *= (k ** 2.2)[..., None]
+    elif lids:
         upper, lower = lid_steps(x, y)
         rest = lid_steps(np.zeros(1), np.full(1, -kind["iris_r"] / 2))[0][0]
         k = np.clip((upper - rest) / LID_SHADE, 0, 1) * np.clip((lower - (254 - rest)) / (LID_SHADE / 4), 0, 1)
@@ -283,11 +329,12 @@ def render_eye(tex, res, kind, lids, q_pupil, glow=None, gaze=(0, 0)):
 
 def c_array(ctype, name, values):
     v = values.ravel().tolist()
-    fmt = "0x%04X" if ctype == "uint16_t" else "0x%02X"
+    fmt = {"uint16_t": "0x%04X", "uint8_t": "0x%02X", "int16_t": "%d"}[ctype]
     lines = (", ".join(fmt % n for n in v[i:i + 12]) for i in range(0, len(v), 12))
     return f"const {ctype} {name}[{len(v)}] PROGMEM = {{\n  " + ",\n  ".join(lines) + "\n};\n\n"
 
-def firmware_header(tex, kind, ih):
+def firmware_header(tex, kind_name, ih):
+    kind, almond = KINDS[kind_name], kind_name == "almond"
     res, iw = FW_RES, FW_ANGLES
     travel = round(kind["travel"] * res / 2)
     iris_res = 2 * round(kind["iris_r"] * res / 2)
@@ -297,14 +344,18 @@ def firmware_header(tex, kind, ih):
     # Depth 127 outside of the iris is never inside the iris texture: black.
     polar = (np.floor(ang * 512).astype(int) % 512) * 128 + depth
     upper, lower = lid_steps(*disc_grid(res))
+    column = (np.arange(res) + .5) / res * 2 - 1
+    lids = c_array("int16_t", "lid_curves", np.round((lid_outlines(column) + 1) * res / 2 * 16).astype(int)) if almond else \
+        c_array("uint8_t", "upper", np.round(upper).astype(int)) + c_array("uint8_t", "lower", np.round(lower).astype(int))
 
     small = np.clip(resize_iris(tex, (iw, ih)), 0, 1) ** (1 / 2.2)
     dither = np.random.default_rng(5).random(small.shape[:2])
     rgb = [np.minimum(np.floor(small[..., c] * m + dither), m).astype(int) for c, m in enumerate((31, 63, 31))]
     # The pupil edge sits at depth 128 * ih / iScale.
     scale = [round(128 * ih / (127 * (1 - p))) for p in kind["pupil"]]
-    defines = [("IRIS_MIN", scale[0]), ("IRIS_MAX", scale[1]), ("LID_SHADE", LID_SHADE),
-               ("FULL_DISC", int(kind is KINDS["full"])),
+    defines = [("IRIS_MIN", scale[0]), ("IRIS_MAX", scale[1]), ("LID_SHADE", OUTLINE_SHADE if almond else LID_SHADE),
+               *([("LID_DROP_MIN", round(OUTLINE_DROP[0] * res / 2)), ("LID_DROP_MAX", round(OUTLINE_DROP[1] * res / 2))] if almond else []),
+               ("FULL_DISC", int(kind_name != "grim")),
                ("SCREEN_WIDTH", res), ("SCREEN_HEIGHT", res),
                ("SCLERA_WIDTH", res + 2 * travel), ("SCLERA_HEIGHT", res + 2 * travel),
                ("IRIS_MAP_WIDTH", iw), ("IRIS_MAP_HEIGHT", ih),
@@ -313,8 +364,7 @@ def firmware_header(tex, kind, ih):
             "// No sclera table: pupil and surroundings of the iris are black.\n"
             + "".join(f"#define {k} {v}\n" for k, v in defines) + "\n"
             + c_array("uint16_t", "iris", (rgb[0] << 11) | (rgb[1] << 5) | rgb[2])
-            + c_array("uint8_t", "upper", np.round(upper).astype(int))
-            + c_array("uint8_t", "lower", np.round(lower).astype(int))
+            + lids
             + c_array("uint16_t", "polar", polar))
 
 def main():
@@ -324,7 +374,7 @@ def main():
     tex = {n: iris_texture(c, MASTER_IRIS) for n, c in COLORS.items()}
     look = lambda color: (tex[SHINE[color]["iris"]], SHINE[color]["glow"]) if color in SHINE else (tex[color], None)
     for name, (kind, color, steps) in FIRMWARE.items():
-        (ROOT / "data" / f"{name}Eye.h").write_text(firmware_header(tex[color], KINDS[kind], steps))
+        (ROOT / "data" / f"{name}Eye.h").write_text(firmware_header(tex[color], kind, steps))
         print(f"wrote data/{name}Eye.h")
     if fw_only:
         return

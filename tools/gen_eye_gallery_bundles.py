@@ -17,6 +17,10 @@ ROOT = Path(__file__).resolve().parent.parent
 # (~2.5MB source) needs more space than is left.
 SPECS: list[tuple[str, str]] = [
     # Photorealistic 240² eyes, see tools/render_eyes.py.
+    ("cheshire_almond", "data/cheshireAlmondEye.h"),
+    ("amber_almond", "data/amberAlmondEye.h"),
+    ("emerald_almond", "data/emeraldAlmondEye.h"),
+    ("ember_almond", "data/emberAlmondEye.h"),
     ("cheshire_full", "data/cheshireFullEye.h"),
     ("amber_full", "data/amberFullEye.h"),
     ("emerald_full", "data/emeraldFullEye.h"),
@@ -54,7 +58,7 @@ def parse_int_defines(text: str) -> dict[str, int]:
         ms = list(pat.finditer(text))
         if ms:
             defs[name] = int(ms[-1].group(1))
-    for name in ("IRIS_MIN", "IRIS_MAX", "LID_SHADE", "FULL_DISC"):
+    for name in ("IRIS_MIN", "IRIS_MAX", "LID_SHADE", "LID_DROP_MIN", "LID_DROP_MAX", "FULL_DISC"):
         pat = re.compile(rf"^#define\s+{re.escape(name)}\s+(\d+)", re.MULTILINE)
         ms = list(pat.finditer(text))
         if ms:
@@ -127,6 +131,7 @@ def rename_tables(text: str, slug: str) -> str:
     text = text.replace("const uint8_t upper[", f"const uint8_t {pre}upper[")
     text = text.replace("const uint8_t lower[", f"const uint8_t {pre}lower[")
     text = text.replace("const uint16_t polar[", f"const uint16_t {pre}polar[")
+    text = text.replace("const int16_t lid_curves[", f"const int16_t {pre}lid_curves[")
     return text
 
 
@@ -136,7 +141,7 @@ def transform_asset(raw: str, slug: str) -> str:
     for k in INT_DEFINES:
         if k not in d:
             raise ValueError(f"{slug}: missing #define {k}")
-    t = strip_define_lines(t, INT_DEFINES + ["IRIS_MIN", "IRIS_MAX", "LID_SHADE", "FULL_DISC"])
+    t = strip_define_lines(t, INT_DEFINES + ["IRIS_MIN", "IRIS_MAX", "LID_SHADE", "LID_DROP_MIN", "LID_DROP_MAX", "FULL_DISC"])
     t = expand_macro_brackets(t, d)
     t = rename_tables(t, slug)
     return t
@@ -152,7 +157,7 @@ def share_equal_tables(text: str, seen: dict[str, str]) -> tuple[str, dict[str, 
         names[name] = seen.setdefault(m.group(1) + m.group(3), name)
         return m.group(0) if names[name] == name else f"// {name}: same as {names[name]}\n"
 
-    text = re.sub(r"const (uint\w+) (\w+)\[[^\]]*\] PROGMEM\s*=\s*(\{.*?\});\n?", visit, text, flags=re.DOTALL)
+    text = re.sub(r"const (u?int\w+) (\w+)\[[^\]]*\] PROGMEM\s*=\s*(\{.*?\});\n?", visit, text, flags=re.DOTALL)
     return text, names
 
 
@@ -220,11 +225,14 @@ constexpr unsigned EYE_GALLERY_MAX_SCREEN_H = {max_sh};
     .iris_min = {iris_min},
     .iris_max = {iris_max},
     .lid_shade = {d.get("LID_SHADE", 0)},
+    .lid_drop_min = {d.get("LID_DROP_MIN", 0)},
+    .lid_drop_max = {d.get("LID_DROP_MAX", 0)},
     .full_disc = {"true" if d.get("FULL_DISC") else "false"},
     .sclera = {tables.get(pre + "sclera", "nullptr")},
     .iris = {tables.get(pre + "iris", "nullptr")},
     .upper = {tables.get(pre + "upper", "nullptr")},
     .lower = {tables.get(pre + "lower", "nullptr")},
+    .lid_curves = {tables.get(pre + "lid_curves", "nullptr")},
     .polar = {tables.get(pre + "polar", "nullptr")},
   }}"""
         )
