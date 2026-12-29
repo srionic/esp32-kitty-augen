@@ -937,9 +937,10 @@ static inline uint16_t acid_px(const Px& p) {
 }
 
 // --- Sticker ---------------------------------------------------------------
-// The whole logo on glitter foil, or on black with only the grin glittering. It turns
-// once to the left, winks, turns once to the right, winks with the other eye. The pupils
-// follow the shared gaze, the lids blink, and stars flare up on the glitter.
+// The whole logo on glitter foil, or on black with only the grin glittering. It turns up
+// to about three times to either side, stops upright, sideways, upside down or anywhere,
+// winks once and goes on. The pupils follow the shared gaze, the lids blink, and stars
+// flare up on the glitter.
 
 static struct {
   bool    ready;          // s_mem.sticker, top and bottom
@@ -952,6 +953,44 @@ static struct {
   int32_t sn, cs;
   uint8_t root[64];       // sqrt * 16
 } s_st;
+
+// Everything about stop number n is random, but the same on both displays.
+static uint32_t sticker_stop_time(uint32_t n) {
+  return n * 5400 + (n ? (uint32_t)(rnd(n * 8 + 1) * 2400) : 0);
+}
+static float sticker_stop_angle(uint32_t n) {  // turns
+  const float kind = rnd(n * 8 + 2);
+  if (kind < 0.35f) return 0;                        // upright
+  if (kind < 0.55f) return 0.5f;                     // upside down
+  if (kind < 0.75f) return kind < 0.65f ? 0.25f : 0.75f;  // sideways
+  return rnd(n * 8 + 3);
+}
+
+struct StickerPose {
+  float turns;    // > 0: to the left
+  float shut;     // winking eye: 0 = open, 1 = closed
+  bool  other;    // which one winks
+};
+static StickerPose sticker_pose(uint32_t t) {
+  uint32_t n = t / 5400;
+  if (t < sticker_stop_time(n)) n--;
+  const uint32_t in   = t - sticker_stop_time(n);
+  const uint32_t len  = sticker_stop_time(n + 1) - sticker_stop_time(n);  // 3.0 .. 7.8 s
+  const uint32_t rest = 1400;
+  const float    from = sticker_stop_angle(n), dir = rnd(n * 8 + 4) < 0.5f ? -1 : 1;
+
+  float way = (sticker_stop_angle(n + 1) - from) * dir;
+  way -= floorf(way);
+  // Whole turns on top, as many as the time allows.
+  way += min(3.0f, floorf(rnd(n * 8 + 5) * ((len - rest) * 0.00065f + 0.7f)));
+  if (way < 0.2f) way += 1;
+
+  StickerPose p;
+  p.turns = from + dir * way * smooth(rest, len, in);
+  p.shut  = smooth(400, 550, in) * (1 - smooth(950, 1150, in));
+  p.other = rnd(n * 8 + 6) < 0.5f;
+  return p;
+}
 
 static void sticker_begin(const FxFrame& f, bool black) {
   if (!s_st.ready) {
@@ -969,21 +1008,19 @@ static void sticker_begin(const FxFrame& f, bool black) {
     }
     for (int i = 0; i < 64; i++) s_st.root[i] = (uint8_t)lroundf(sqrtf(i) * 16);
   }
-  // 6 s: rest and wink, then one turn. Every other time to the right.
-  const uint32_t in    = f.t % 6000;
-  const bool     right = f.t / 6000 % 2;
-  const float    turns = smooth(1700, 5900, in) * (right ? -1 : 1);  // > 0: to the left
+  // The two displays mirror each other.
+  const StickerPose pose  = sticker_pose(f.t);
+  const float       turns = pose.turns * -s_side;
   s_st.sn = (int32_t)lroundf(sinf(turns * 2 * kPi) * 16384);  // the table would jerk
   s_st.cs = (int32_t)lroundf(cosf(turns * 2 * kPi) * 16384);
   glitter_begin(turns + cycle(f.t, 5200), f.t);
   if (black) memset(s_gt.foil, 0, sizeof(s_gt.foil));
 
-  // Both eyes blink together, but wink one at a time; the displays mirror each other.
-  const float shut  = smooth(450, 600, in) * (1 - smooth(1050, 1250, in));
-  const int   winks = (s_side < 0) != right ? 0 : 1;
+  // Both eyes blink together, but wink one at a time.
+  const int winks = (s_side < 0) != pose.other ? 0 : 1;
   for (int sx = 0; sx < FX_SIZE; sx++) {
     if (s_st.top[sx] == 255) continue;
-    const float open = f.open / 256.0f * ((sx < HALF ? 0 : 1) == winks ? 1 - shut : 1);
+    const float open = f.open / 256.0f * ((sx < HALF ? 0 : 1) == winks ? 1 - pose.shut : 1);
     const float top = s_st.top[sx] - 2, bottom = s_st.bottom[sx] + 1;
     s_st.lid[sx] = (int16_t)((bottom + (top - bottom) * open) * 16);
   }

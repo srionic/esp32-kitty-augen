@@ -196,7 +196,7 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 | `kaleido` | Kaleidoscope with twelve mirrored wedges |
 | `vinyl` | Record at 33 rpm with the Grinsekatze sticker as its label: the logo on glitter foil; sometimes someone scratches |
 | `acid` | Flowing acid colors |
-| `sticker` | The whole Grinsekatze logo on glitter foil: turns once to the left, winks, turns once to the right, winks with the other eye; the pupils follow the shared gaze |
+| `sticker` | The whole Grinsekatze logo on glitter foil: turns up to about three times to either side, stops upright, sideways, upside down or at any angle, winks once and goes on |
 | `sticker_black` | The same on black, only the grin glitters |
 
 Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that both boards share. **To add a design:** write a begin function (once per frame) and a pixel function (integers and table lookups only, it runs about 45,000 times per frame), add an `FxId`, a `case` in `fx_begin_frame()` and an entry in `k_designs`, and add a line to `FX` in `tools/gen_eye_gallery_bundles.py`.
@@ -319,6 +319,7 @@ The computed eyes (`fx_eyes.cpp`), measured on the left board for 5 seconds each
 | `kaleido` | 29.5 | **29.5** | 34.5 ms | 10.8 ms | 5.9 ms |
 | `vinyl` | 37.9 | **36.1** | 28.2 ms | - | - |
 | `acid` | 14.9 | **32.2** | 31.4 ms | 8.0 ms | 5.8 ms |
+| `sticker` | - | **31.8** | 33.9 ms | - | - |
 
 The glitter label of `vinyl` is newer, only its frame rate was measured. Selecting `glitch`, `symbols` or `vinyl` takes one slow frame (about 90, 130 and 75 ms), because their tables are computed then. `glitch` keeps its iris in PSRAM (173 KB). About 98 KB of internal heap stay free with WiFi running.
 
