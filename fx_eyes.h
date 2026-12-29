@@ -22,6 +22,7 @@ enum FxId : uint8_t {
   FX_STICKER,
   FX_STICKER_BLACK,
   FX_GLITCH_ALMOND,
+  FX_TRIPPY,
 };
 
 // Source resolution; the row expander scales it up like the baked eyes.
@@ -38,10 +39,11 @@ struct FxFrame {
 /** Prepare one frame. Call before the lines of that frame. */
 void fx_begin_frame(uint8_t fx, const FxFrame& f);
 
-/** True for designs that a vertical swipe can spin. */
+/** True for designs that react to a vertical swipe. */
 bool fx_can_spin(uint8_t fx);
 
-/** Spin the design on top of its own movement, slowing down over a few seconds.
+/** Spin the design on top of its own movement, slowing down over a few seconds;
+ *  FX_TRIPPY swirls and melts instead.
  *  turns: whole turns, > 0 = clockwise on the display that was touched, at most
  *  FX_MAX_TURNS either way. start_ms: shared clock. remote: the other display was
  *  touched. The same push twice counts once. */

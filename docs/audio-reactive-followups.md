@@ -74,6 +74,7 @@ effect first:
 | `tunnel` | Flight speed follows the bass; the shape changes on a beat |
 | `symbols` | Flips on the beat, the symbol pulses with the kick |
 | `sticker`, `sticker_black` | Glitter follows the hi-hats; turns start and winks land on a beat |
+| `trippy` | Melting follows the bass; the swirl comes at a drop |
 | `vinyl` | Scratches at breaks, glitter follows the hi-hats |
 | `kaleido`, `acid` | Only subtle: color and flow speed follow the energy |
 

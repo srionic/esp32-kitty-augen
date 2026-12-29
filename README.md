@@ -102,7 +102,7 @@ Shows both displays at true scale in the cat head they are built into. It compil
 | Input | Effect |
 |-------|--------|
 | `←` / `→` | Previous / next eye |
-| Mouse drag on a display | Touch swipe: left/right changes the eye, up/down pushes `vinyl` and `sticker` |
+| Mouse drag on a display | Touch swipe: left/right changes the eye, up/down pushes `vinyl` and `sticker` and stirs `trippy` |
 | `↑` / `↓` | Fast vertical swipe on the right half of the display under the mouse |
 | `v` | View: head, eyes close-up, photo, both panels, raw panel orientation |
 | `a` | Ambient light: room, dusk, night |
@@ -183,7 +183,7 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 
 ### Computed eyes
 
-`fx_eyes.cpp` computes these designs live instead of reading baked images, so each costs only a few KB of flash. They come after the baked eyes: swipe back once from the first eye to get to the last one, `sticker`.
+`fx_eyes.cpp` computes these designs live instead of reading baked images, so each costs only a few KB of flash. They come after the baked eyes: swipe back once from the first eye to get to the last one, `trippy`.
 
 | Name | What it does |
 |------|--------------|
@@ -200,12 +200,13 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 | `acid` | Flowing acid colors |
 | `sticker` | The whole Grinsekatze logo on glitter foil: turns up to about three times to either side, stops upright, sideways, upside down or at any angle, winks once and goes on; each turn is random anew: both displays the same way, or mirrored; can be pushed |
 | `sticker_black` | The same on black, only the grin glitters (not in the firmware, commented out in `FX`) |
+| `trippy` | The logo as a neon sign in changing colors: it melts and ripples, the outline echoes outward, the pupils change shape (slit, star, disk, heart, X). Every 12 seconds something bigger, in turn: a swirl, or the cat fades until only eyes and grin are left. A vertical swipe stirs it |
 
 Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that both boards share. **To add a design:** write a begin function (once per frame) and a pixel function (integers and table lookups only, it runs about 45,000 times per frame), add an `FxId`, a `case` in `fx_begin_frame()` and an entry in `k_designs`, and add a line to `FX` in `tools/gen_eye_gallery_bundles.py`.
 
-**Pushing:** a vertical swipe on `vinyl`, `sticker` or `sticker_black` spins the picture like a disk that turns around its middle: down on the right half or up on the left half is clockwise. The faster the swipe, the more turns (1 to 6); more swipes add up. The other display joins in: the record turns the same way, the cat mirrored. On all other eyes a vertical swipe does nothing. The gesture is in `finish_push()` in `eye_gallery.cpp`. A new design takes part if `fx_can_spin()` names it and it adds `pushed()` to its angle.
+**Pushing:** a vertical swipe on `vinyl`, `sticker` or `sticker_black` spins the picture like a disk that turns around its middle: down on the right half or up on the left half is clockwise. The faster the swipe, the more turns (1 to 6); more swipes add up. The other display joins in: the record turns the same way, the cat mirrored. `trippy` does not spin: it swirls and melts, first in the direction of the swipe, then swings back and forth until it rests; the faster the swipe, the stronger. On all other eyes a vertical swipe does nothing. The gesture is in `finish_push()` in `eye_gallery.cpp`. A new design takes part if `fx_can_spin()` names it and it adds `pushed()` to its angle or uses `pushed_wobble()`.
 
-**The logo** in `vinyl` and `sticker` comes from `assets/logo/grinsekatze.jpg`. `uv run tools/make_logo.py` turns it into `data/logo.h` (110 KB).
+**The logo** in `vinyl`, `sticker` and `trippy` comes from `assets/logo/grinsekatze.jpg`. `uv run tools/make_logo.py` turns it into `data/logo.h` (170 KB). For `trippy` that is a map with the distance to the next line instead of a picture, so that colors can run along the shape.
 
 **Flashing light:** no design changes the brightness of the whole eye more than three times per second, because faster flashing can trigger seizures in people with photosensitive epilepsy. Keep it that way for new designs.
 
@@ -217,7 +218,7 @@ Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that
 |----------------------------|------|
 | cheshire_almond, amber_almond, emerald_almond, ember_almond | `data/*AlmondEye.h` (generated, 240²) |
 | cheshire, amber | `data/cheshireEye.h`, `data/amberEye.h` (generated, 240²) |
-| glitch, glitch_almond, disco, laser, tunnel, hypno, symbols, kaleido, vinyl, acid, sticker | `fx_eyes.cpp` (computed, see above) |
+| glitch, glitch_almond, disco, laser, tunnel, hypno, symbols, kaleido, vinyl, acid, sticker, trippy | `fx_eyes.cpp` (computed, see above) |
 
 Not in the firmware, but ready to use: cheshire_full, amber_full, emerald_full, ember_full (generated, 240²) and cat, default, doe, dragon, goat, nauga, newt, nosclera, owl, terminator (128²).
 
@@ -248,7 +249,7 @@ sim/                                     Desktop simulator for both eyes (SDL2)
 tools/hello_amoled/                      Standalone RGB smoke test for the panel
 tools/render_eyes.py                     Renders the photorealistic eyes (assets/eyes, data)
 assets/eyes/                             High-resolution masters of those eyes
-tools/make_logo.py                       Turns assets/logo into data/logo.h for vinyl and sticker
+tools/make_logo.py                       Turns assets/logo into data/logo.h for vinyl, sticker and trippy
 tools/gen_eye_gallery_bundles.py         Builds eye_gallery_bundles.cpp + limits header
 docs/hardware-notes.md                   Waveshare pin map + init notes
 docs/superpowers/specs/                  Design specs (v2a row-expand, v2b async QSPI, …)
@@ -325,7 +326,7 @@ The computed eyes (`fx_eyes.cpp`), measured on the left board for 5 seconds each
 | `acid` | 14.9 | **32.2** | 31.4 ms | 8.0 ms | 5.8 ms |
 | `sticker` | - | **31.8** | 33.9 ms | - | - |
 
-The glitter label of `vinyl` is newer, only its frame rate was measured. Selecting `glitch`, `symbols` or `vinyl` takes one slow frame (about 90, 130 and 75 ms), because their tables are computed then. `glitch` keeps its iris in PSRAM (173 KB). `glitch_almond` does too (161 KB) and has not been measured yet. About 98 KB of internal heap stay free with WiFi running.
+`trippy` has not been measured on a board yet; on a Mac it takes about 5% longer than `sticker`. The glitter label of `vinyl` is newer, only its frame rate was measured. Selecting `glitch`, `symbols` or `vinyl` takes one slow frame (about 90, 130 and 75 ms), because their tables are computed then. `glitch` keeps its iris in PSRAM (173 KB). `glitch_almond` does too (161 KB) and has not been measured yet. About 98 KB of internal heap stay free with WiFi running.
 
 Where the time goes with `cheshire_almond`, in ms per frame:
 

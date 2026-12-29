@@ -169,6 +169,28 @@ static float pushed(uint32_t t, bool mirrored) {
   return sum;
 }
 
+// The same pushes for designs that wobble instead of spinning, like jelly: swing goes
+// first in the direction of the swipe (> 0 = clockwise), then back and forth until it
+// rests; energy (0 .. 1) only fades. Both are 0 before and after a push.
+struct Wobble {
+  float swing, energy;
+};
+static Wobble pushed_wobble(uint32_t t, bool mirrored) {
+  Wobble w = {0, 0};
+  for (const Push& p : s_push) {
+    const int32_t age = (int32_t)(t - p.start);
+    if (!p.turns || age <= 0 || age >= push_ms(p)) continue;
+    const float left  = 1 - (float)age / push_ms(p);
+    const float force = (0.35f + 0.65f * abs(p.turns) / FX_MAX_TURNS) * smooth(0, 180, age) * left * left;
+    w.swing += ((p.turns < 0) != (mirrored && p.remote) ? -force : force) * fsin(age / 1500.0f);
+    w.energy += force;
+  }
+  // Several pushes at once: no further than one strong one can go.
+  w.swing  = max(-1.0f, min(1.0f, w.swing));
+  w.energy = min(1.0f, w.energy);
+  return w;
+}
+
 static void make_tables(void) {
   static bool done = false;
   if (done) return;
@@ -1348,12 +1370,229 @@ static inline uint16_t sticker_px(const Px& p) {
   return c;
 }
 
+// --- Trippy sticker --------------------------------------------------------
+// The logo as a neon sign that melts, ripples and twists. logo_neon says for every
+// pixel how far the next line is, so colors can run along the shape of the cat, and a
+// table with one entry per material and distance is all that has to be computed per
+// frame. Now and then the cat fades until only eyes and grin are left. A vertical swipe
+// stirs it: the faster, the more it swirls and melts.
+
+enum NeonMaterial { NEON_BODY_LINE = LOGO_GRIN + 1, NEON_FACE_LINE, NEON_NOSE };
+
+struct Neon {
+  uint8_t hue, tint, light;  // tint: 0 = saturated .. 7 = almost white; light: 0 .. 32
+};
+static struct {
+  bool     ready;                 // s_mem.sticker: logo_neon, top row first
+  uint16_t color[8][256];         // [tint][hue]
+  float    away[32];              // step -> distance in pixels
+  Neon     neon[256];
+  int16_t  sn[256], cs[256];      // turn and size, by r / 4
+  int16_t  bend_x[2][FX_SIZE], bend_y[2][FX_SIZE];  // 1/16 pixels, straight and diagonal
+  uint8_t  hue_x[FX_SIZE], hue_y[FX_SIZE];
+  uint8_t  top[FX_SIZE], bottom[FX_SIZE];           // as in s_st
+  int16_t  lid[FX_SIZE];
+  uint8_t  shape[5][256];         // pupil_shape() * 128, by angle
+  uint16_t pupil[256];            // 65536 / radius, by angle
+  int32_t  px[2], py;             // 1/16 pixels
+  uint8_t  eye_hue;
+} s_tr;
+
+// Radius of pupil shape n in direction a (turns), about 1.
+static float pupil_shape(int n, float a) {
+  const float c = fabsf(fcos(a)), s = fsin(a);
+  if (n == 0) return 1 / sqrtf(c * c * 6.5f + s * s * 0.72f);  // slit
+  if (n == 2) return 0.92f;                                    // disk
+  // The shapes of `symbols`: walk outward until the edge is reached.
+  const int symbol = n == 1 ? 2 : n == 3 ? 0 : 1;  // star, heart, X
+  float l = 0.05f;
+  while (l < 1.2f && symbol_distance(symbol, c * l, s * l) < 0) l += 0.01f;
+  return l * 1.35f;
+}
+
+static float neon_distance(int step) { return step * 0.5f + step * step * 0.04f; }  // NEON_STEPS
+
+static void trippy_prepare(void) {
+  static_assert(LOGO_STICKER_SIZE == FX_SIZE, "tools/make_logo.py: STICKER_SIZE");
+  s_tr.ready = true;
+  memset(s_tr.top, 255, sizeof(s_tr.top));
+  for (int sy = 0; sy < FX_SIZE; sy++) {
+    memcpy(s_mem.sticker[sy], logo_neon[FX_SIZE - 1 - sy], FX_SIZE);
+    for (int sx = 0; sx < FX_SIZE; sx++) {
+      if (s_mem.sticker[sy][sx] >> 5 != LOGO_EYE) continue;
+      if (s_tr.top[sx] == 255) s_tr.top[sx] = (uint8_t)sy;
+      s_tr.bottom[sx] = (uint8_t)sy;
+    }
+  }
+  for (int i = 0; i < 32; i++) s_tr.away[i] = neon_distance(i);
+  for (int n = 0; n < 5; n++) {
+    for (int i = 0; i < 256; i++) s_tr.shape[n][i] = (uint8_t)min(255.0f, pupil_shape(n, i / 256.0f) * 128);
+  }
+  // Neon colors, closer together than on a color wheel where that one turns brown when dark.
+  static const uint8_t stop[8][3] = {{255, 20, 140}, {255, 0, 255}, {130, 20, 255}, {20, 90, 255},
+                                     {0, 255, 255}, {0, 255, 110}, {190, 255, 0}, {255, 110, 10}};
+  for (int i = 0; i < 256; i++) {
+    const uint8_t *a = stop[i >> 5], *b = stop[((i >> 5) + 1) & 7];
+    int32_t c[3];
+    for (int k = 0; k < 3; k++) c[k] = a[k] + (b[k] - a[k]) * (i & 31) / 32;
+    for (int tint = 0; tint < 8; tint++) {
+      s_tr.color[tint][i] = rgb(c[0] + (255 - c[0]) * tint / 8, c[1] + (255 - c[1]) * tint / 8,
+                                c[2] + (255 - c[2]) * tint / 8);
+    }
+  }
+}
+
+static void trippy_begin(const FxFrame& f) {
+  if (!s_tr.ready) trippy_prepare();
+  const uint32_t t = f.t;
+
+  // Shape: sways, twists around the middle and ripples; the displays mirror each other.
+  const float sway  = 0.035f * fsin(cycle(t, 7300)) + 0.02f * fsin(cycle(t, 11900));
+  // Every 12 s something bigger happens, in turn: a twist, or only the grin is left.
+  const bool  fades = t / 12000 & 1;
+  const float big   = event(t, 12000, 6000, 71);
+  const float twist = fades ? -1 : big, gone = fades ? big : -1;
+  // Winds up to one turn in the middle and back; the edge hardly moves.
+  const float wind  = twist < 0 ? 0 : smooth(0, 0.5f, twist) * (1 - smooth(0.5f, 1, twist));
+  const float curl  = 0.05f * fsin(cycle(t, 9700));
+  const Wobble push = pushed_wobble(t, true);
+  const float melt  = 0.25f + 0.75f * wander(t, 4700, 301) + 1.5f * push.energy;
+  const float breath = 1 + 0.035f * fsin(cycle(t, 4300));
+  const float wave  = cycle(t, 2900);
+  for (int i = 0; i < 256; i++) {
+    const float r = i / 255.0f, in = (1 - r) * (1 - r);
+    float a = (sway + curl * (1 - 2 * r) + wind * in) * -s_side - push.swing * (1.1f * in + 0.10f);
+    a *= 2 * kPi;
+    const float size = breath + 0.055f * melt * fsin(r * 1.6f - wave);
+    s_tr.sn[i] = (int16_t)lroundf(sinf(a) * size * 16384);
+    s_tr.cs[i] = (int16_t)lroundf(cosf(a) * size * 16384);
+  }
+  // Melting: waves that run through the picture in four directions.
+  const float x0 = cycle(t, 5300), x1 = cycle(t, 3700), y0 = cycle(t, 6100), y1 = cycle(t, 4100);
+  const float h0 = cycle(t, 8900), h1 = cycle(t, 7700);
+  const float far = 16 * 5.5f * melt, near = 16 * 3.5f * melt;
+  for (int i = 0; i < FX_SIZE; i++) {
+    const float p = i / (float)FX_SIZE;
+    s_tr.bend_x[0][i] = (int16_t)(far * fsin(p * 1.7f + x0));
+    s_tr.bend_x[1][i] = (int16_t)(near * fsin(p * 3.1f - x1));
+    s_tr.bend_y[0][i] = (int16_t)(far * fsin(p * 1.9f - y0));
+    s_tr.bend_y[1][i] = (int16_t)(near * fsin(p * 2.7f + y1));
+    s_tr.hue_x[i]     = (uint8_t)(int)(128 + 38 * fsin(p * 0.8f + h0));
+    s_tr.hue_y[i]     = (uint8_t)(int)(128 + 38 * fsin(p * 0.9f - h1));
+  }
+
+  // Colors. Everything runs through the color wheel, the parts at a distance to each other.
+  const float hue  = cycle(t, 12000) + 0.3f * push.energy;
+  const float body = gone < 0 ? 1 : 1 - smooth(0.05f, 0.35f, gone) * (1 - smooth(0.7f, 1, gone));
+  const float run  = cycle(t, 1900);
+  for (int i = 0; i < 256; i++) {
+    const float d = s_tr.away[i & 31];
+    float h = hue, tint = 0, light = 0;
+    switch (i >> 5) {
+      case LOGO_FOIL: {  // echoes of the outline that move outward
+        const float wave = 0.5f + 0.5f * fsin(d / 13 - run);
+        h += 0.45f + d * 0.011f;
+        light = body * (0.75f * smooth(5, 0, d) + 0.80f * wave * wave * smooth(62, 8, d));
+        break;
+      }
+      case LOGO_FUR: {
+        const float wave = 0.5f + 0.5f * fsin(d / 9 + run);
+        h += 0.72f + d * 0.013f;
+        light = body * (0.20f + 0.62f * wave * wave + 0.3f * smooth(4, 0, d));
+        break;
+      }
+      case LOGO_EAR: {
+        const float wave = 0.5f + 0.5f * fsin(d / 7 - run);
+        h += 0.20f + d * 0.03f;
+        light = body * (0.35f + 0.6f * wave);
+        break;
+      }
+      case LOGO_GRIN:  // dark next to the lines and between the teeth
+        h += 0.10f + d * 0.012f;
+        tint  = 3;
+        light = 0.10f + 0.90f * smooth(0.6f, 2.6f, d);
+        break;
+      case NEON_BODY_LINE:
+        h += 0.45f;
+        tint  = 6 * smooth(1.3f, 0.2f, d);
+        light = body;
+        break;
+      case NEON_FACE_LINE:
+        h += 0.95f;
+        tint  = 5 * smooth(1.3f, 0.2f, d);
+        light = 1;
+        break;
+      case NEON_NOSE:
+        h += 0.55f;
+        light = body;
+        break;
+    }
+    s_tr.neon[i] = {(uint8_t)(int)((h - floorf(h)) * 256), (uint8_t)clampi((int)(tint + 0.5f), 0, 7),
+                    (uint8_t)clampi((int)(light * 32 + 0.5f), 0, 32)};
+  }
+
+  // Pupils: one shape melts into the next.
+  const uint32_t shape_ms = 3400, n = t / shape_ms;
+  const int   from = (int)(n % 5), to = (int)((n + 1) % 5);
+  const float part = smooth(0.55f, 1, cycle(t, shape_ms));
+  const float size = 8.2f * (0.88f + 0.24f * f.pupil / 1024) * 16;
+  for (int i = 0; i < 256; i++) {
+    s_tr.pupil[i] = (uint16_t)(65536 * 128 / (size * (s_tr.shape[from][i] * (1 - part) + s_tr.shape[to][i] * part)));
+  }
+  const float gx = -(f.gazeX - 512) * 4.0f / 512, gy = -(f.gazeY - 512) * 1.5f / 512;
+  const float ex = HALF + (LOGO_PUPIL_X + 1.5f - HALF) * LOGO_NEON_SCALE;
+  const float ey = HALF + (LOGO_PUPIL_Y - 5.0f - HALF) * LOGO_NEON_SCALE;
+  const float mirror = HALF + (LOGO_MIRROR - LOGO_PUPIL_X - 1.5f - HALF) * LOGO_NEON_SCALE;
+  s_tr.px[0]   = (int32_t)((ex + gx) * 16);
+  s_tr.px[1]   = (int32_t)((mirror + gx) * 16);
+  s_tr.py      = (int32_t)((ey + gy) * 16);
+  s_tr.eye_hue = (uint8_t)(int)((cycle(t, 2300) + hue) * 256);
+
+  for (int sx = 0; sx < FX_SIZE; sx++) {
+    if (s_tr.top[sx] == 255) continue;
+    const float top = s_tr.top[sx] - 2, bottom = s_tr.bottom[sx] + 1;
+    s_tr.lid[sx] = (int16_t)((bottom + (top - bottom) * f.open / 256.0f) * 16);
+  }
+}
+
+static inline uint16_t trippy_px(const Px& p) {
+  const int32_t sn = s_tr.sn[p.r >> 2], cs = s_tr.cs[p.r >> 2];
+  const int     down = (p.sx + p.sy) >> 1, up = (p.sx + FX_SIZE - 1 - p.sy) >> 1;
+  // Position on the logo, 1/16 pixels from the top left.
+  const int32_t x = FX_SIZE * 8 + ((p.x * cs + p.y * sn) >> 11) + s_tr.bend_x[0][p.sy] + s_tr.bend_x[1][down];
+  const int32_t y = FX_SIZE * 8 - ((p.y * cs - p.x * sn) >> 11) + s_tr.bend_y[0][p.sx] + s_tr.bend_y[1][up];
+  const int     sx = clampi(x >> 4, 0, FX_SIZE - 1), sy = clampi(y >> 4, 0, FX_SIZE - 1);
+  uint32_t      m = s_mem.sticker[sy][sx];
+  const int32_t shift = s_tr.hue_x[p.sx] + s_tr.hue_y[p.sy];
+  const int32_t over  = abs(x - 8 - sx * 16) + abs(y - 8 - sy * 16);
+  if (over > 32) {  // outside the table, where only background is: go on counting
+    m += over >> 5;
+    if (m > 31) m = 31;
+  }
+  if (m >> 5 == LOGO_EYE) {
+    const int32_t below = y - s_tr.lid[sx];
+    if (below >= 0) {
+      if (below < 24) return s_tr.color[4][(s_tr.neon[NEON_FACE_LINE * 32].hue + shift) & 255];  // edge of the lid
+      const int32_t dx = (x - s_tr.px[sx >= HALF]) >> 1, dy = (s_tr.py - y) >> 1;
+      int32_t r, a;
+      to_polar(dx, dy, &r, &a);  // r: 1024 = 240 * 1/8 pixels
+      const int32_t q = (r * 15 * s_tr.pupil[a >> 4]) >> 13;  // 256 = edge of the pupil
+      if (q < 256) return 0;
+      // Rings in the shape of the pupil that run outward.
+      return s_tr.color[q < 330 ? 5 : 0][((q >> 1) - s_tr.eye_hue) & 255];
+    }
+    m = LOGO_FUR * 32 + 6;  // closed
+  }
+  const Neon& n = s_tr.neon[m];
+  return dim(s_tr.color[n.tint][(n.hue + shift) & 255], n.light);
+}
+
 // --- Lines -----------------------------------------------------------------
 
 static uint8_t s_fx = FX_NONE;
 
 bool fx_can_spin(uint8_t fx) {
-  return fx == FX_VINYL || fx == FX_STICKER || fx == FX_STICKER_BLACK;
+  return fx == FX_VINYL || fx == FX_STICKER || fx == FX_STICKER_BLACK || fx == FX_TRIPPY;
 }
 
 void fx_begin_frame(uint8_t fx, const FxFrame& f) {
@@ -1363,7 +1602,7 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
     s_fx        = fx;
     // s_mem belongs to someone else now.
     s_sy.loaded = s_sy.next = -1;
-    s_vi.label_ready = s_st.ready = false;
+    s_vi.label_ready = s_st.ready = s_tr.ready = false;
   }
   switch (fx) {
     case FX_GLITCH:  glitch_begin(f);  break;
@@ -1379,6 +1618,7 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
     case FX_ACID:    acid_begin(f);    break;
     case FX_STICKER: sticker_begin(f, false); break;
     case FX_STICKER_BLACK: sticker_begin(f, true); break;
+    case FX_TRIPPY:  trippy_begin(f);  break;
   }
 }
 
@@ -1434,8 +1674,9 @@ static const Design k_designs[] = {
     FX_PIXEL(sticker_px),
     FX_PIXEL(sticker_px),  // FX_STICKER_BLACK
     {almond_column, render_row<almond_px>},
+    FX_PIXEL(trippy_px),
 };
-static_assert(sizeof(k_designs) / sizeof(k_designs[0]) == FX_GLITCH_ALMOND + 1, "one entry per FxId");
+static_assert(sizeof(k_designs) / sizeof(k_designs[0]) == FX_TRIPPY + 1, "one entry per FxId");
 
 void fx_render_line(bool column, uint16_t index, uint16_t* out) {
   // The part of the line that is inside the round glass. The table is symmetric.
