@@ -10,7 +10,7 @@ This repository previously targeted two 1.28" GC9A01 TFTs driven by an ESP32-WRO
 
 - Renders **one eye** (left or right, selected at compile time) full-panel 466×466 on the AMOLED, NN-stretched from the 240-baked asset via a row expander. Per-pixel iris / sclera / eyelid logic still runs at source resolution (57.6K ops/frame); horizontal + vertical nearest-neighbour duplication happens at render resolution.
 - Autonomous eye motion, autoblink, eyelid tracking, autonomous iris scaling — all preserved from the original.
-- **Runtime eye gallery:** six photorealistic 240² cat eyes and ten classic 128² styles baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`); **tap** the panel (CST9217) or send **`n`** / newline on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
+- **Runtime eye gallery:** six photorealistic 240² cat eyes baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`) and ten computed designs (`fx_eyes.cpp`); **tap** the panel (CST9217) or send **`n`** / newline on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
 - **v2b:** Pixels leave the MCU through a **second `spi_device_handle_t`** on `SPI2_HOST` (DMA queue + ping-pong buffers in `display_async.cpp`), while `Arduino_CO5300` / `Arduino_ESP32QSPI` keep the cold path (`setAddrWindow`, init, `fillScreen`, brightness). The library bus is opened for sharing (`is_shared_interface=true`). See `docs/superpowers/specs/2026-04-19-v2b-async-qspi-design.md`.
 - **Frame rate:** 34-35 FPS with the almond eyes, 28-40 with the others, see [Performance](#performance).
 
@@ -75,7 +75,7 @@ Expected serial output at 115200:
 ```
 uncanny-eyes: boot
 initEyes: runtime gallery v1
-eye_gallery: start nauga
+eye_gallery: start cheshire_almond
 uncanny-eyes: display_begin()
 qspi_async: init ok
 eye_gallery: touch ok CST9217
@@ -157,7 +157,7 @@ The main sketch links the styles listed in **`SPECS`** in `tools/gen_eye_gallery
 python3 tools/gen_eye_gallery_bundles.py
 ```
 
-Then `arduino-cli compile` as usual. With the `huge_app` partition the default set uses **74% of the app partition** (about 800 KB of 3 MB left). Another photorealistic color costs 65–100 KB, a classic style 130–190 KB. If that gets too tight, switch to a larger app partition; the board has 16 MB of flash.
+Then `arduino-cli compile` as usual. With the `huge_app` partition the default set uses **56% of the app partition** (about 1.3 MB of 3 MB left). Another photorealistic color costs 65–100 KB, a classic style 130–190 KB. If that gets too tight, switch to a larger app partition; the board has 16 MB of flash.
 
 ### Photorealistic cat eyes
 
@@ -194,10 +194,12 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 | `grin` | Cheshire grin: the fur stripes fade away, now and then it laughs |
 | `symbols` | Heart, X, star, smiley, flipping like a coin |
 | `kaleido` | Kaleidoscope with twelve mirrored wedges |
-| `vinyl` | Record at 33 rpm with a cat on the label; sometimes someone scratches |
+| `vinyl` | Record at 33 rpm with the Grinsekatze sticker as its label: the logo on glitter foil; sometimes someone scratches |
 | `acid` | Flowing acid colors |
 
-Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that both boards share. **To add a design:** write a begin function (once per frame) and a pixel function (integers and table lookups only, it runs about 45,000 times per frame), add an `FxId`, extend the two `switch` statements, and add a line to `FX` in `tools/gen_eye_gallery_bundles.py`.
+Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that both boards share. **To add a design:** write a begin function (once per frame) and a pixel function (integers and table lookups only, it runs about 45,000 times per frame), add an `FxId`, a `case` in `fx_begin_frame()` and an entry in `k_designs`, and add a line to `FX` in `tools/gen_eye_gallery_bundles.py`.
+
+**The logo** on the record comes from `assets/logo/grinsekatze.jpg`. `uv run tools/make_logo.py` turns it into `data/logo.h` (53 KB).
 
 **Flashing light:** no design changes the brightness of the whole eye more than three times per second, because faster flashing can trigger seizures in people with photosensitive epilepsy. Keep it that way for new designs.
 
@@ -209,10 +211,9 @@ Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that
 |----------------------------|------|
 | cheshire_almond, amber_almond, emerald_almond, ember_almond | `data/*AlmondEye.h` (generated, 240²) |
 | cheshire, amber | `data/cheshireEye.h`, `data/amberEye.h` (generated, 240²) |
-| cat, dragon, nauga, terminator | `data/*Eye.h` (128²) |
 | glitch, disco, laser, tunnel, hypno, grin, symbols, kaleido, vinyl, acid | `fx_eyes.cpp` (computed, see above) |
 
-Not in the firmware, but ready to use: cheshire_full, amber_full, emerald_full, ember_full (generated, 240²) and default, doe, goat, newt, nosclera, owl (128²).
+Not in the firmware, but ready to use: cheshire_full, amber_full, emerald_full, ember_full (generated, 240²) and cat, default, doe, dragon, goat, nauga, newt, nosclera, owl, terminator (128²).
 
 **Owl:** with `owl` in the rotation, Adafruit recommends disabling `#define TRACKING` in `config.h` if eyelid tracking looks wrong.
 
@@ -241,6 +242,7 @@ sim/                                     Desktop simulator for both eyes (SDL2)
 tools/hello_amoled/                      Standalone RGB smoke test for the panel
 tools/render_eyes.py                     Renders the photorealistic eyes (assets/eyes, data)
 assets/eyes/                             High-resolution masters of those eyes
+tools/make_logo.py                       Turns assets/logo into data/logo.h for the vinyl label
 tools/gen_eye_gallery_bundles.py         Builds eye_gallery_bundles.cpp + limits header
 docs/hardware-notes.md                   Waveshare pin map + init notes
 docs/superpowers/specs/                  Design specs (v2a row-expand, v2b async QSPI, …)
@@ -299,7 +301,24 @@ Measured on the left board with `RENDER_PROFILE` 1, about 15 seconds per eye, at
 | `nauga` | 17.0 | **40.5** | 25.7 ms |
 | `terminator` | 14.4 | **31.4** | 33.7 ms |
 
-The computed eyes (`fx_eyes.cpp`) have not been measured on the board yet.
+The last four are no longer in the firmware.
+
+The computed eyes (`fx_eyes.cpp`), measured on the left board for 5 seconds each or longer. "Prepare" is the work once per frame, "render" the pixel functions. "Before" is commit `67c18b6`, measured on the right board.
+
+| Eye | Before | Now | Slowest frame | Prepare | Render |
+|-----|-------:|----:|--------------:|--------:|-------:|
+| `glitch` | 15.8 FPS | **32.0 FPS** | 33.4 ms | 0.6 ms | 21.8 ms |
+| `disco` | 37.9 | **40.1** | 26.7 ms | 1.8 ms | 8.9 ms |
+| `laser` | 22.9 | **26.4** | 38.7 ms | 0.4 ms | 29.0 ms |
+| `tunnel` | 35.7 | **39.0** | 26.2 ms | 1.2 ms | 14.4 ms |
+| `hypno` | 29.5 | **34.6** | 29.4 ms | 0.5 ms | 19.5 ms |
+| `grin` | 36.1 | **38.1** | 26.9 ms | 1.1 ms | 15.7 ms |
+| `symbols` | 35.9 | **41.7** | 27.6 ms | 0.8 ms | 9.1 ms |
+| `kaleido` | 29.5 | **29.5** | 34.5 ms | 10.8 ms | 5.9 ms |
+| `vinyl` | 37.9 | **36.1** | 28.2 ms | - | - |
+| `acid` | 14.9 | **32.2** | 31.4 ms | 8.0 ms | 5.8 ms |
+
+The glitter label of `vinyl` is newer, only its frame rate was measured. Selecting `glitch`, `symbols` or `vinyl` takes one slow frame (about 90, 130 and 75 ms), because their tables are computed then. `glitch` keeps its iris in PSRAM (173 KB). About 98 KB of internal heap stay free with WiFi running.
 
 Where the time goes with `cheshire_almond`, in ms per frame:
 

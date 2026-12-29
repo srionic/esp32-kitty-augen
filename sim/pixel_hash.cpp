@@ -123,7 +123,9 @@ int main() {
       // The real animation at about 30 FPS with sync pulses every 100 ms.
       s_now_us = 1000000;
       eye_anim_init();
-      eye_anim_reset_epoch(1234 + e);
+      uint32_t seed = 1234;  // from the name: independent of the order of the eyes
+      for (const char* c = g_eye->name; *c; c++) seed = seed * 31 + (uint8_t)*c;
+      eye_anim_reset_epoch(seed);
       eye.blink.state = NOBLINK;
       uint32_t step   = 0;
       for (n = 0; n < 600; n++) {

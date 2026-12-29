@@ -16,6 +16,7 @@
 
 #include "eye_side.h"
 #include "config.h"
+#include "data/logo.h"
 #include "fx_eyes.h"
 
 // The Arduino core builds with -Os; the pixel loops need speed.
@@ -38,9 +39,10 @@ static uint16_t s_hue[256];           // color wheel
 
 // Working memory of the active design.
 static union {
-  int8_t   sdf[HALF][FX_SIZE];
+  int8_t   sdf[2][HALF][FX_SIZE];  // the symbol on show and the next one
   uint16_t wedge[64][128];
   int16_t  field[HALF + 1][HALF + 1];
+  uint8_t  label[LOGO_SIZE][LOGO_SIZE];
 } s_mem;
 
 struct Px {
@@ -165,6 +167,7 @@ static int s_side;  // -1 = left, 1 = right eye; for designs that mirror
 
 static struct {
   uint16_t fiber[1024];
+  uint16_t bright[1024];  // 52 .. 256
   uint8_t  col[3][129];
   bool     ready;
   int32_t  cx, cy;
@@ -176,7 +179,23 @@ static struct {
   uint8_t  light[FX_SIZE];
   uint8_t  mode[FX_SIZE];  // 1 = swapped channels, 2 = noise
   uint32_t noise;
+  // The iris without pupil, [channel][column][row], in PSRAM. nullptr = no memory.
+  uint8_t* iris;
+  // Per row: y * y * ky and the row of the iris.
+  int32_t  yy[FX_SIZE];
+  uint8_t  iy[FX_SIZE];
 } s_gl;
+
+static inline int32_t iris_color(int32_t x, int32_t y, int ch) {
+  int32_t r, a;
+  to_polar(x, y, &r, &a);
+  return s_gl.col[ch][r >= 1024 ? 128 : r >> 3] * s_gl.bright[(s_gl.fiber[a >> 2] + r) & 1023] >> 8;
+}
+
+// Position in the stored iris, 0 .. FX_SIZE - 1, for a coordinate as in to_polar().
+static inline int iris_index(int32_t v) {
+  return clampi(v < 0 ? HALF - 1 - ((-v) >> 1) : HALF + (v >> 1), 0, FX_SIZE - 1);
+}
 
 static void glitch_begin(const FxFrame& f) {
   if (!s_gl.ready) {
@@ -184,12 +203,18 @@ static void glitch_begin(const FxFrame& f) {
     for (int i = 0; i < 1024; i++) {
       s_gl.fiber[i] = (uint16_t)((i * 40 + (s_sin[(i * 13) & 1023] * 489 >> 14) +
                                   (s_sin[(i * 29 + 200) & 1023] * 230 >> 14)) & 1023);
+      s_gl.bright[i] = (uint16_t)(154 + (s_sin[i] * 102 >> 14));
     }
     for (int i = 0; i <= 128; i++) {
       const float m   = smooth(0.25f, 0.85f, i / 128.0f);
       s_gl.col[0][i] = (uint8_t)(255 * (1 - m) + 15 * m);
       s_gl.col[1][i] = (uint8_t)(13 * (1 - m) + 255 * m);
       s_gl.col[2][i] = (uint8_t)(160 * (1 - m) + 195 * m);
+    }
+    s_gl.iris = (uint8_t*)ps_malloc(3 * FX_SIZE * FX_SIZE);
+    for (int i = 0; s_gl.iris && i < 3 * FX_SIZE * FX_SIZE; i++) {
+      const int col = i / FX_SIZE % FX_SIZE, row = i % FX_SIZE;
+      s_gl.iris[i] = (uint8_t)iris_color(2 * col - (FX_SIZE - 1), 2 * row - (FX_SIZE - 1), i / FX_SIZE / FX_SIZE);
     }
   }
   s_gl.cx = -(f.gazeX - 512) * 28 / 512 - 8 * s_side;
@@ -200,6 +225,11 @@ static void glitch_begin(const FxFrame& f) {
   s_gl.blink = f.open < 250;
   s_gl.half  = f.open * 250 / 256;
   s_gl.noise = f.t / 40;
+  for (int sy = 0; sy < FX_SIZE; sy++) {
+    const int32_t y = (FX_SIZE - 1 - 2 * sy) * 7 / 8 - s_gl.cy;
+    s_gl.yy[sy]     = y * y * s_gl.ky;
+    s_gl.iy[sy]     = (uint8_t)iris_index(y);
+  }
 
   const float burst = event(f.t, 3200, 750, 11);
   const uint32_t step = f.t / 85;
@@ -230,16 +260,18 @@ static void glitch_begin(const FxFrame& f) {
 }
 
 static inline int32_t glitch_channel(int32_t x, int32_t y, int ch) {
-  int32_t r, a;
-  to_polar(x, y, &r, &a);
   const int32_t d2   = x * x * s_gl.kx + y * y * s_gl.ky;
   const int32_t mask = (d2 - 946000) >> 10;
   if (mask <= 0) return 0;
-  const int32_t fib = 154 + (s_sin[(s_gl.fiber[a >> 2] + r) & 1023] * 102 >> 14);
-  const int32_t c   = s_gl.col[ch][r >= 1024 ? 128 : r >> 3] * fib >> 8;
+  const int32_t c = iris_color(x, y, ch);
   return mask < 256 ? c * mask >> 8 : c;
 }
 
+static inline uint32_t glitch_noise(int sx, int sy) {
+  return hash32((uint32_t)(sx / 4 * 977 + sy / 2) + s_gl.noise * 7919) & 255;
+}
+
+// One pixel at a time, for rows. glitch_column() draws the same picture faster.
 static inline uint16_t glitch_px(const Px& p) {
   const int32_t ay = p.y < 0 ? -p.y : p.y;
   if (s_gl.blink) {  // blinks like an old TV being switched off
@@ -250,7 +282,7 @@ static inline uint16_t glitch_px(const Px& p) {
   const int32_t y = p.y * 7 / 8 - s_gl.cy;
   const int32_t k = s_gl.split[p.sy];
   if (s_gl.mode[p.sy] == 2) {
-    const int32_t n = hash32((uint32_t)(p.sx / 4 * 977 + p.sy / 2) + s_gl.noise * 7919) & 255;
+    const int32_t n = glitch_noise(p.sx, p.sy);
     return rgb(n >> 1, n >> 2, n >> 1);
   }
   int32_t r = glitch_channel(x + k, y, 0);
@@ -264,6 +296,69 @@ static inline uint16_t glitch_px(const Px& p) {
   }
   const int32_t l = s_gl.light[p.sy];
   return rgb(r * l >> 8, g * l >> 8, b * l >> 8);
+}
+
+// glitch_channel() for the rows from .. to - 1 of one column, where x is constant.
+static void glitch_run(int32_t x, int from, int to, int ch, uint8_t* out) {
+  const uint8_t* iris = s_gl.iris + (ch * FX_SIZE + iris_index(x)) * FX_SIZE;
+  const int32_t  xx   = x * x * s_gl.kx - 946000;
+  for (int sy = from; sy < to; sy++) {
+    const int32_t mask = (xx + s_gl.yy[sy]) >> 10;
+    if (mask >= 256) out[sy] = iris[s_gl.iy[sy]];
+    else out[sy] = mask <= 0 ? 0 : (uint8_t)(iris[s_gl.iy[sy]] * mask >> 8);
+  }
+}
+
+template <uint16_t (*pixel)(const Px&)>
+static void render_column(int sx, int from, int to, uint16_t* out);
+
+static void glitch_column(int sx, int from, int to, uint16_t* out) {
+  if (!s_gl.iris) {
+    render_column<glitch_px>(sx, from, to, out);
+    return;
+  }
+  static uint8_t rgb_[3][FX_SIZE];
+  if (s_gl.blink) {
+    // Rows with |y| <= half + 5; the rest is closed.
+    const int hidden = clampi((FX_SIZE - 1 - (s_gl.half + 5) + 1) >> 1, 0, HALF);
+    for (int sy = from; sy < to; sy++) out[sy] = 0;
+    from = max(from, hidden);
+    to   = min(to, FX_SIZE - hidden);
+  }
+  const int32_t x0 = (2 * sx - (FX_SIZE - 1)) * 7 / 8 - s_gl.cx;
+  for (int sy = from; sy < to;) {
+    // Rows of one band share shift, split and mode.
+    int end = sy + 1;
+    while (end < to && s_gl.shift[end] == s_gl.shift[sy] && s_gl.split[end] == s_gl.split[sy] &&
+           s_gl.mode[end] == s_gl.mode[sy]) {
+      end++;
+    }
+    const int mode = s_gl.mode[sy];
+    if (mode == 2) {
+      for (; sy < end; sy++) {
+        const int32_t n = glitch_noise(sx, sy);
+        out[sy]         = rgb(n >> 1, n >> 2, n >> 1);
+      }
+      continue;
+    }
+    const int32_t x = x0 + s_gl.shift[sy], k = s_gl.split[sy];
+    glitch_run(x + k, sy, end, 0, rgb_[0]);
+    glitch_run(x, sy, end, 1, rgb_[1]);
+    glitch_run(x - k, sy, end, 2, rgb_[2]);
+    const uint8_t* const r = rgb_[mode ? 1 : 0];
+    const uint8_t* const g = rgb_[mode ? 2 : 1];
+    const uint8_t* const b = rgb_[mode ? 0 : 2];
+    for (; sy < end; sy++) {
+      const uint32_t l = s_gl.light[sy];  // * 256, the packing drops the rest
+      out[sy] = (uint16_t)((r[sy] * l & 0xF800) | ((g[sy] >> mode) * l >> 5 & 0x07E0) |
+                           (b[sy] * l >> 11));
+    }
+  }
+  if (s_gl.blink) {
+    for (int sy = from; sy < to; sy++) {
+      if (abs(FX_SIZE - 1 - 2 * sy) > s_gl.half - 5) out[sy] = 0xCFFF;
+    }
+  }
 }
 
 // --- Disco ball ------------------------------------------------------------
@@ -541,11 +636,14 @@ static inline uint16_t grin_px(const Px& p) {
 // Heart, X, star, smiley. Changes by flipping over like a coin.
 
 static struct {
-  int      loaded;
+  int      loaded;    // symbol in s_mem.sdf[show]
+  int      show;
+  int      next;      // symbol in the other one ...
+  int      next_cols; // ... and how many of its columns are done
   int32_t  ix, iy;  // 1 / size, * 1024
   uint16_t color;
   int32_t  ripple;
-} s_sy = {-1, 0, 0, 0, 0};
+} s_sy = {-1, 0, -1, 0, 0, 0, 0, 0};
 
 static float symbol_distance(int n, float x, float y) {  // x >= 0; < 0 is inside
   const float l = sqrtf(x * x + y * y);
@@ -569,6 +667,21 @@ static float symbol_distance(int n, float x, float y) {  // x >= 0; < 0 is insid
   return max(l - 0.86f, -min(eye, smile));
 }
 
+// Computes up to `count` more columns of symbol n into the buffer that is not on show.
+static void symbols_prepare(int n, int count) {
+  if (s_sy.next != n) {
+    s_sy.next      = n;
+    s_sy.next_cols = 0;
+  }
+  for (; count > 0 && s_sy.next_cols < HALF; count--, s_sy.next_cols++) {
+    int8_t* out = s_mem.sdf[!s_sy.show][s_sy.next_cols];
+    for (int sy = 0; sy < FX_SIZE; sy++) {
+      const float d = symbol_distance(n, (2 * s_sy.next_cols + 1) / 239.0f, (239 - 2 * sy) / 239.0f);
+      out[sy]       = (int8_t)clampi(lroundf(d * 200), -127, 127);
+    }
+  }
+}
+
 static void symbols_begin(const FxFrame& f) {
   static const uint16_t colors[] = {0xF80B, 0x1F1F, 0xFBC1, 0xFF20};
   const uint32_t slot = 3200;
@@ -577,14 +690,11 @@ static void symbols_begin(const FxFrame& f) {
   const float flip = smooth(0.80f, 1, in);
   const int   n    = (int)((f.t / slot + (flip >= 0.5f ? 1 : 0)) % 4);
   if (s_sy.loaded != n) {
+    symbols_prepare(n, HALF);  // usually done already
+    s_sy.show   = !s_sy.show;
     s_sy.loaded = n;
-    for (int x = 0; x < HALF; x++) {
-      for (int sy = 0; sy < FX_SIZE; sy++) {
-        const float d = symbol_distance(n, (2 * x + 1) / 239.0f, (239 - 2 * sy) / 239.0f);
-        s_mem.sdf[x][sy] = (int8_t)clampi(lroundf(d * 200), -127, 127);
-      }
-    }
   }
+  symbols_prepare((n + 1) % 4, 4);  // a few columns per frame, so that no frame is slow
   const float pulse = 0.86f + 0.06f * fsin(cycle(f.t, 1600));
   const float wide  = max(0.03f, fabsf(fcos(flip * 0.5f)));
   s_sy.ix     = (int32_t)(1024 / (pulse * wide));
@@ -596,7 +706,7 @@ static void symbols_begin(const FxFrame& f) {
 static inline uint16_t symbols_px(const Px& p) {
   const int32_t ax = (p.x < 0 ? -p.x : p.x) * s_sy.ix >> 11;
   const int32_t sy = HALF - ((p.y * s_sy.iy + 1024) >> 11);
-  const int32_t d  = s_mem.sdf[ax < HALF ? ax : HALF - 1][clampi(sy, 0, FX_SIZE - 1)];
+  const int32_t d  = s_mem.sdf[s_sy.show][ax < HALF ? ax : HALF - 1][clampi(sy, 0, FX_SIZE - 1)];
   if (d <= -2) return s_sy.color;
   if (d < 3) return dim(s_sy.color, (3 - d) * 6);
   // Rings running outwards.
@@ -653,26 +763,67 @@ static inline uint16_t kaleido_px(const Px& p) {
 }
 
 // --- Vinyl record ----------------------------------------------------------
-// Turns at 33 rpm, with a cat on the label. Every few seconds someone scratches.
+// Turns at 33 rpm. The label is the Grinsekatze sticker: the logo (data/logo.h, made by
+// tools/make_logo.py) on glitter foil. Every few seconds someone scratches.
 
 static struct {
   uint8_t  groove[1024];
   bool     ready;
   uint16_t sheen[1024];
-  uint16_t label, ink, rim;
+  uint16_t rim;
   int32_t  sn, cs;
+  bool     label_ready;  // s_mem.label: a copy of the logo, flash is slower
+  // Glitter: every flake has one of 256 random tilts, which decides when it lights up.
+  uint8_t  flake[64][64];
+  uint8_t  shift[64];     // per row of flakes, so that they do not line up
+  uint16_t foil[256], grin[256];
 } s_vi;
+
+enum LogoMaterial { LOGO_FOIL, LOGO_FUR, LOGO_EAR, LOGO_EYE, LOGO_GRIN };
+static constexpr int kLogoHalf = LOGO_SIZE / 2;
+static constexpr int kLabelR   = kLogoHalf * 1024 / FX_SIZE;  // as Px::r
+
+// angle: of the record, in turns
+static void glitter_begin(float angle, uint32_t t) {
+  const float drift = cycle(t, 11000);
+  for (int i = 0; i < 256; i++) {
+    const uint32_t h = hash32(i + 900);
+    const float tilt = (h & 255) / 256.0f, hue = ((h >> 8) & 255) / 256.0f, gray = ((h >> 16) & 255) / 256.0f;
+    // Lights up twice per turn; the drift lets it twinkle even without a turn.
+    float p = tilt + angle * 2 + drift;
+    p       = fabsf(p - floorf(p) - 0.5f) * 2;      // 1 = facing the light
+    const float glint = smooth(0.86f, 0.97f, p);
+    // The color runs through the rainbow while the flake passes the light.
+    const Color lit  = hsv(hue + p * 1.5f, 0.70f - 0.45f * glint * (gray > 0.7f), 1);
+    const auto  shade = [&](float base, float saturation, float contrast) {
+      const Color dull = hsv(0.45f + 0.35f * hue + 0.15f * p, saturation, 1);
+      const float d    = base * (1 + contrast * (gray - 0.5f)) * (1 - glint);
+      return rgb(Color{d * dull.r + glint * lit.r, d * dull.g + glint * lit.g, d * dull.b + glint * lit.b});
+    };
+    s_vi.foil[i] = shade(0.34f, 0.35f, 1);
+    // Brighter and calmer: the smile and its teeth have to be seen from afar.
+    s_vi.grin[i] = shade(0.82f, 0.20f, 0.4f);
+  }
+}
 
 static void vinyl_begin(const FxFrame& f) {
   if (!s_vi.ready) {
     s_vi.ready = true;
     for (int r = 0; r < 1024; r++) {
       float g = 0.62f + 0.38f * sinf(r * 0.30f);
-      for (int gap : {520, 655, 810}) {  // between the tracks
+      for (int gap : {590, 710, 850}) {  // between the tracks
         if (abs(r - gap) < 9) g = 0.12f;
       }
       s_vi.groove[r] = (uint8_t)(32 * g);
     }
+    for (int i = 0; i < 64; i++) {
+      s_vi.shift[i] = (uint8_t)(hash32(i + 70) & 3);
+      for (int j = 0; j < 64; j++) s_vi.flake[i][j] = (uint8_t)hash32(i * 64 + j + 5000);
+    }
+  }
+  if (!s_vi.label_ready) {
+    s_vi.label_ready = true;
+    memcpy(s_mem.label, logo_label, sizeof(s_mem.label));
   }
   float angle = cycle(f.t, 1800);
   const float scratch = event(f.t, 9000, 2600, 23);
@@ -680,6 +831,7 @@ static void vinyl_begin(const FxFrame& f) {
     const float env = smooth(0, 0.15f, scratch) * (1 - smooth(0.8f, 1, scratch));
     angle += env * 0.17f * fsin(scratch * 6);
   }
+  glitter_begin(angle, f.t);
   s_vi.sn = (int32_t)(fsin(-angle) * 16384);  // clockwise
   s_vi.cs = (int32_t)(fcos(-angle) * 16384);
 
@@ -693,31 +845,30 @@ static void vinyl_begin(const FxFrame& f) {
     const float l = 0.12f + 0.88f * s + 0.55f * u;
     s_vi.sheen[i] = rgb(hsv(hue + 0.9f * a + 0.3f * u, 0.65f, min(1.0f, l)));
   }
-  s_vi.label = rgb(hsv(hue + 0.9f, 0.92f, 1));
-  s_vi.ink   = rgb(20, 0, 30);
   s_vi.rim   = rgb(hsv(hue + 0.45f, 0.9f, 0.8f));
 }
 
 static inline uint16_t vinyl_px(const Px& p) {
-  if (p.r >= 430) {
+  if (p.r >= kLabelR) {
     if (p.r > 990) return s_vi.rim;
     return dim(s_vi.sheen[p.a >> 2], s_vi.groove[p.r]);
   }
-  if (p.r < 26) return 0;  // spindle hole, also the nose
-  if (p.r > 412) return s_vi.ink;
-  const int32_t u  = (p.x * s_vi.cs - p.y * s_vi.sn) >> 14;
-  const int32_t v  = (p.x * s_vi.sn + p.y * s_vi.cs) >> 14;
-  const int32_t au = u < 0 ? -u : u;
-  // Cat: round head, two ears, eyes cut out.
-  const int32_t head = u * u * 3 / 4 + (v + 4) * (v + 4);
-  const bool    ear  = v > 10 && v < 78 && au > 10 + (v - 10) / 2 && au < 62 - (v - 10) / 7;
-  if (head < 48 * 48 || ear) {
-    const int32_t eu = au - 24, ev = v - 8;
-    if (eu * eu + ev * ev * 3 < 100) return 0xFFE0;
-    if (v < -14 && v > -26 + au * au / 90 - 4 && v < -18 + au * au / 90 && au < 24) return 0xFFE0;
-    return s_vi.ink;
+  if (p.r > kLabelR - 12) return 0;
+  const int32_t u = ((p.x * s_vi.cs - p.y * s_vi.sn) >> 14) + kLogoHalf;
+  const int32_t v = ((p.x * s_vi.sn + p.y * s_vi.cs) >> 14) + kLogoHalf;
+  const uint32_t t = s_mem.label[v][u];
+  uint16_t c;
+  switch (t >> 5) {
+    case LOGO_FUR: c = 0xB29F; break;
+    case LOGO_EAR: c = 0xFA9E; break;
+    case LOGO_EYE: c = 0xF749; break;
+    default: {
+      const int     row   = v >> 2;
+      const uint8_t flake = s_vi.flake[row][(u + s_vi.shift[row]) >> 2];
+      c = (t >> 5) == LOGO_GRIN ? s_vi.grin[flake] : s_vi.foil[flake];
+    }
   }
-  return s_vi.label;
+  return dim(c, 32 - (t & 31));
 }
 
 // --- Acid plasma -----------------------------------------------------------
@@ -742,24 +893,26 @@ static void acid_begin(const FxFrame& f) {
       s_ac.palette[i] = rgb(c);
     }
   }
-  float px[4], py[4];
+  // Integers: 65536 = 1.0, table angles have 1024 steps per turn.
+  int32_t px[4], py[4];
   for (int i = 0; i < 4; i++) {
-    px[i] = cycle(f.t, 9000 + 1400 * i) + 0.159f * (i + 1);
-    py[i] = cycle(f.t, 13000 - 1100 * i) + (s_side > 0 ? 0.5f : 0);
+    px[i] = (int32_t)((cycle(f.t, 9000 + 1400 * i) + 0.159f * (i + 1)) * 1024);
+    py[i] = (int32_t)((cycle(f.t, 13000 - 1100 * i) + (s_side > 0 ? 0.5f : 0)) * 1024) + 256;
   }
-  static const float amp[4] = {0.55f, 0.275f, 0.183f, 0.1375f};
-  const float drift = cycle(f.t, 8000);
+  static const int32_t amp[4]  = {36045, 18022, 11993, 9011};  // 0.55 / (k + 1)
+  static const int32_t freq[4] = {1304, 2608, 3911, 5215};     // (k + 1) / pi * 4096
+  const int32_t drift = (int32_t)(cycle(f.t, 8000) * 1024);
   for (int i = 0; i <= HALF; i++) {
+    const int32_t cx = i * 2 - HALF;
     for (int j = 0; j <= HALF; j++) {
-      const float x0 = (i * 2 - HALF) / (float)HALF, y0 = (HALF - j * 2) / (float)HALF;
-      if (x0 * x0 + y0 * y0 > 1.08f) continue;
-      float x = x0 * 1.5f, y = y0 * 1.5f;
+      const int32_t cy = HALF - j * 2;
+      if (cx * cx + cy * cy > HALF * HALF * 27 / 25) continue;
+      int32_t x = cx * (65536 * 3 / 2 / HALF), y = cy * (65536 * 3 / 2 / HALF);
       for (int k = 0; k < 4; k++) {
-        const float n = (k + 1) * 0.3183f;
-        x += amp[k] * fsin(y * n + px[k]);
-        y += amp[k] * fcos(x * n + py[k]);
+        x += amp[k] * s_sin[((y * freq[k] >> 18) + px[k]) & 1023] >> 14;
+        y += amp[k] * s_sin[((x * freq[k] >> 18) + py[k]) & 1023] >> 14;
       }
-      s_mem.field[i][j] = (int16_t)((x * 0.48f + y * 0.32f + drift) * 1024);
+      s_mem.field[i][j] = (int16_t)(((x * 983 + y * 655) >> 17) + drift);
     }
   }
 }
@@ -780,7 +933,9 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
   s_side = g_eye_side == EYE_SIDE_LEFT ? -1 : 1;
   if (fx != s_fx) {
     s_fx        = fx;
-    s_sy.loaded = -1;  // s_mem belongs to someone else now
+    // s_mem belongs to someone else now.
+    s_sy.loaded = s_sy.next = -1;
+    s_vi.label_ready = false;
   }
   switch (fx) {
     case FX_GLITCH:  glitch_begin(f);  break;
@@ -796,34 +951,66 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
   }
 }
 
+// Columns are the normal case (DISPLAY_ROTATE_CCW90).
 template <uint16_t (*pixel)(const Px&)>
-static void render(bool column, uint16_t index, uint16_t* out) {
+static void render_column(int sx, int from, int to, uint16_t* out) {
   Px p;
-  for (int i = 0; i < FX_SIZE; i++) {
-    p.sx = (uint16_t)(column ? index : i);
-    p.sy = (uint16_t)(column ? i : index);
-    p.x  = 2 * p.sx - (FX_SIZE - 1);
-    p.y  = (FX_SIZE - 1) - 2 * p.sy;
-    to_polar(p.x, p.y, &p.r, &p.a);
-    if (p.r >= 1024) {
-      out[i] = 0;  // outside the round glass
-      continue;
-    }
-    out[i] = pixel(p);
+  p.sx = (uint16_t)sx;
+  p.x  = 2 * sx - (FX_SIZE - 1);
+  const Polar* const pol = s_polar[(p.x < 0 ? -p.x : p.x) >> 1];
+  for (int sy = from; sy < to; sy++) {
+    p.sy = (uint16_t)sy;
+    p.y  = (FX_SIZE - 1) - 2 * sy;
+    const Polar& q = pol[sy < HALF ? HALF - 1 - sy : sy - HALF];
+    int32_t      a = p.x < 0 ? 2048 - q.a : q.a;
+    if (p.y < 0) a = -a;
+    p.r     = q.r;
+    p.a     = a & 4095;
+    out[sy] = pixel(p);
   }
 }
 
-void fx_render_line(bool column, uint16_t index, uint16_t* out) {
-  switch (s_fx) {
-    case FX_GLITCH:  render<glitch_px>(column, index, out);  break;
-    case FX_DISCO:   render<disco_px>(column, index, out);   break;
-    case FX_LASER:   render<laser_px>(column, index, out);   break;
-    case FX_TUNNEL:  render<tunnel_px>(column, index, out);  break;
-    case FX_HYPNO:   render<hypno_px>(column, index, out);   break;
-    case FX_GRIN:    render<grin_px>(column, index, out);    break;
-    case FX_SYMBOLS: render<symbols_px>(column, index, out); break;
-    case FX_KALEIDO: render<kaleido_px>(column, index, out); break;
-    case FX_VINYL:   render<vinyl_px>(column, index, out);   break;
-    case FX_ACID:    render<acid_px>(column, index, out);    break;
+template <uint16_t (*pixel)(const Px&)>
+static void render_row(int sy, int from, int to, uint16_t* out) {
+  Px p;
+  p.sy = (uint16_t)sy;
+  p.y  = (FX_SIZE - 1) - 2 * sy;
+  for (int sx = from; sx < to; sx++) {
+    p.sx = (uint16_t)sx;
+    p.x  = 2 * sx - (FX_SIZE - 1);
+    to_polar(p.x, p.y, &p.r, &p.a);
+    out[sx] = pixel(p);
   }
+}
+
+typedef void (*LineFn)(int index, int from, int to, uint16_t* out);
+struct Design {
+  LineFn column, row;
+};
+#define FX_PIXEL(px) {render_column<px>, render_row<px>}
+static const Design k_designs[] = {
+    {nullptr, nullptr},  // FX_NONE; the order is that of FxId
+    {glitch_column, render_row<glitch_px>},
+    FX_PIXEL(disco_px),
+    FX_PIXEL(laser_px),
+    FX_PIXEL(tunnel_px),
+    FX_PIXEL(hypno_px),
+    FX_PIXEL(grin_px),
+    FX_PIXEL(symbols_px),
+    FX_PIXEL(kaleido_px),
+    FX_PIXEL(vinyl_px),
+    FX_PIXEL(acid_px),
+};
+static_assert(sizeof(k_designs) / sizeof(k_designs[0]) == FX_ACID + 1, "one entry per FxId");
+
+void fx_render_line(bool column, uint16_t index, uint16_t* out) {
+  // The part of the line that is inside the round glass. The table is symmetric.
+  const Polar* const pol = s_polar[index < HALF ? HALF - 1 - index : index - HALF];
+  int n = HALF;
+  while (n > 0 && pol[n - 1].r >= 1024) n--;
+  const int from = HALF - n, to = HALF + n;
+  memset(out, 0, from * sizeof(*out));
+  memset(out + to, 0, from * sizeof(*out));
+  const Design& d = k_designs[s_fx];
+  (column ? d.column : d.row)(index, from, to, out);
 }
