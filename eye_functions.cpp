@@ -18,6 +18,7 @@
 #include "eye_side.h"
 #include "eye_sync.h"
 #include "eye_anim.h"
+#include "render_perf.h"
 
 // Active asset (runtime gallery index); set before first render.
 static const EyeRuntime* g_eye = nullptr;
@@ -143,6 +144,7 @@ static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
   display_setAddrWindow(0, 0, RENDER_WIDTH, RENDER_HEIGHT);
 
   display_pixelsBegin();
+  PERF_LAP(PERF_OTHER);
 
   const uint32_t scleraYsave = scleraY;
   const int32_t  irisXsave   = (int32_t)scleraX -
@@ -155,9 +157,12 @@ static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
   int32_t hAccum = 0;
   for (int32_t sx = (int32_t)g_eye->screen_w - 1; sx >= 0; sx--) {
     eye_gallery_check_fast_touch();
+    PERF_LAP(PERF_TOUCH);
     drawEyeColumn((uint32_t)sx, scleraYsave, scleraX + (uint32_t)sx,
                   irisXsave + sx, iScale, uT, lT);
+    PERF_LAP(PERF_RENDER);
     expandColumn(line_src, line_dst, g_eye->screen_h);
+    PERF_LAP(PERF_EXPAND);
     emitRow(line_dst);
     hAccum += (int32_t)RENDER_WIDTH - (int32_t)g_eye->screen_w;
     while (hAccum >= (int32_t)g_eye->screen_w) {
@@ -175,6 +180,7 @@ static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
   display_setAddrWindow(0, 0, RENDER_WIDTH, RENDER_HEIGHT);
 
   display_pixelsBegin();
+  PERF_LAP(PERF_OTHER);
 
   const uint32_t scleraXsave = scleraX;
   int32_t        irisY       = (int32_t)scleraY -
@@ -183,9 +189,12 @@ static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
   int32_t vAccum = 0;
   for (uint32_t sy = 0; sy < g_eye->screen_h; sy++) {
     eye_gallery_check_fast_touch();
+    PERF_LAP(PERF_TOUCH);
     drawEyeRow(sy, scleraXsave, scleraY + sy, irisY + (int32_t)sy,
                iScale, uT, lT);
+    PERF_LAP(PERF_RENDER);
     expandRow(line_src, line_dst, g_eye->screen_w);
+    PERF_LAP(PERF_EXPAND);
     emitRow(line_dst);
     vAccum += (int32_t)RENDER_HEIGHT - (int32_t)g_eye->screen_h;
     while (vAccum >= (int32_t)g_eye->screen_h) {
@@ -317,10 +326,12 @@ static void emitRow(const uint16_t* dst) {
   for (uint32_t i = 0; i < RENDER_WIDTH; i++) {
     s_chunk_buf[s_chunk_fill++] = dst[i];
     if (s_chunk_fill == QSPI_ASYNC_CHUNK_PX) {
+      PERF_LAP(PERF_EMIT);
       display_pixelsQueueChunk(s_chunk_buf, s_chunk_fill);
       s_chunk_fill = 0;
     }
   }
+  PERF_LAP(PERF_EMIT);
 }
 
 static void emitRowFlushTail() {
@@ -370,20 +381,17 @@ static void frame(uint16_t iScale) {
   // `split()` can call `frame()` many times before `loop()` returns — touch
   // and sync must be polled here, not only from `loop()`, or events are
   // missed and RX latency balloons (split runs for up to ~10 s per call).
+#if RENDER_PROFILE
+  eye_gallery_poll();  // serial 'n' takes effect at once instead of after ~10 s
+#else
   eye_gallery_poll_touch_during_render();
+#endif
   eye_sync_tick();
 
-  static uint32_t frames = 0;
-  int16_t         eyeX, eyeY;
-  uint32_t        t = micros();
+  render_perf_frame(g_eye->name);
 
-  if (!(++frames & 255)) {
-    float elapsed = (millis() - startTime) / 1000.0f;
-    if (elapsed > 0) {
-      Serial.print("FPS=");
-      Serial.println((uint16_t)(frames / elapsed));
-    }
-  }
+  int16_t  eyeX, eyeY;
+  uint32_t t = micros();
 
   static bool     eyeInMotion      = false;
   static int16_t  eyeOldX = 512, eyeOldY = 512, eyeNewX = 512, eyeNewY = 512;

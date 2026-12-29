@@ -58,6 +58,14 @@ static_assert(EYE_GALLERY_MAX_SCREEN_H <= RENDER_HEIGHT,
 static_assert(PANEL_WIDTH == PANEL_HEIGHT,
               "DISPLAY_ROTATE_CCW90 touch transform assumes a square panel");
 
+// --- Performance log -------------------------------------------------------
+// Serial line with the frame rate of the last interval. RENDER_PROFILE 1 adds the
+// time per phase and lets serial 'n' switch eyes at once; it costs a little speed.
+#define RENDER_PERF_INTERVAL_MS 5000
+#ifndef RENDER_PROFILE
+#define RENDER_PROFILE 0
+#endif
+
 #define TRACKING
 #define AUTOBLINK
 #define IRIS_SMOOTH

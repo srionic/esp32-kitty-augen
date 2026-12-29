@@ -17,6 +17,7 @@
 
 // config.h pulls generated limits + sketch defines; include after <Arduino.h>.
 #include "config.h"
+#include "render_perf.h"
 
 // Pin map duplicated from display.ino -- kept local here so this file is
 // self-contained for future extraction. See docs/hardware-notes.md.
@@ -111,6 +112,7 @@ void display_pixelsQueueChunk(const uint16_t *px, uint32_t len) {
     (void)rc; (void)done;   // portMAX_DELAY + our own driver => effectively cannot fail.
     s_inflight[slot] = false;
   }
+  PERF_LAP(PERF_WAIT);
 
   // CPU byte-swap host->BE RGB565 into the DMA-capable slot buffer.
   uint16_t *dst = s_dma_buf[slot];
@@ -118,6 +120,7 @@ void display_pixelsQueueChunk(const uint16_t *px, uint32_t len) {
     const uint16_t p = px[i];
     dst[i] = (uint16_t)((p << 8) | (p >> 8));
   }
+  PERF_LAP(PERF_SWAP);
 
   // Transcribed from Arduino_ESP32QSPI.cpp writePixels() at lines 333-344
   // of the installed library. Keep in sync with the library if upgraded.
@@ -147,6 +150,7 @@ void display_pixelsQueueChunk(const uint16_t *px, uint32_t len) {
   s_inflight[slot] = true;
   s_first_chunk    = false;
   s_buf_idx       ^= 1;
+  PERF_LAP(PERF_QUEUE);
 }
 
 void display_pixelsEnd(void) {
@@ -157,6 +161,7 @@ void display_pixelsEnd(void) {
       s_inflight[slot] = false;
     }
   }
+  PERF_LAP(PERF_WAIT);
   cs_high();
   spi_device_release_bus(s_handle);
 }

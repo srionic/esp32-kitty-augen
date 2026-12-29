@@ -20,8 +20,6 @@ uint16_t line_dst[RENDER_WIDTH];
 
 EyeState eye;
 
-uint32_t startTime;  // For FPS indicator; set in setup().
-
 void setup() {
   Serial.begin(115200);
   delay(200);
@@ -39,7 +37,6 @@ void setup() {
 
   eye_sync_init();
 
-  startTime = millis();
   Serial.println("uncanny-eyes: running");
 }
 
