@@ -20,4 +20,6 @@ struct EyeRuntime {
   // lid edges per column of the picture in 1/16 pixels.
   const int16_t* lid_curves;
   const uint16_t* polar;
+  // FxId from fx_eyes.h: computed design without baked images. 0 = baked.
+  uint8_t fx;
 };

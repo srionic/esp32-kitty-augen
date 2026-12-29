@@ -19,6 +19,7 @@
 #define EYE_SYNC_TYPE_ANIM_SEED  2u
 #define EYE_SYNC_TYPE_ANIM_PULSE 3u
 #define EYE_SYNC_TYPE_BRIGHTNESS 4u
+#define EYE_SYNC_TYPE_CLOCK      5u
 
 #define EYE_SYNC_WIRE_MAX        12u
 
@@ -52,6 +53,14 @@ struct __attribute__((packed)) EyeSyncMsgAnimPulse {
 };
 static_assert(sizeof(EyeSyncMsgAnimPulse) == 12, "EyeSyncMsgAnimPulse");
 
+struct __attribute__((packed)) EyeSyncMsgClock {
+  uint8_t  magic[4];
+  uint8_t  msg_type;   // EYE_SYNC_TYPE_CLOCK
+  uint8_t  reserved[3];
+  uint32_t clock_ms;   // LE, eye_sync_clock_ms() of the left eye
+};
+static_assert(sizeof(EyeSyncMsgClock) == 12, "EyeSyncMsgClock");
+
 // --- Public API ------------------------------------------------------------
 // All functions are no-ops when EYE_SYNC_ENABLE == 0.
 
@@ -75,6 +84,10 @@ void eye_sync_broadcast_index(uint8_t idx);
 /** Broadcast a display brightness change. Call from the touch swipe
  *  handler when adjusting brightness locally. */
 void eye_sync_broadcast_brightness(uint8_t brightness);
+
+/** Milliseconds that run in step on both boards (a few ms apart): the left eye's
+ *  millis(). Just millis() until the right eye has heard from the left one. */
+uint32_t eye_sync_clock_ms(void);
 
 #ifdef __cplusplus
 }

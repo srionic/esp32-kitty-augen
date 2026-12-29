@@ -157,7 +157,7 @@ The main sketch links the styles listed in **`SPECS`** in `tools/gen_eye_gallery
 python3 tools/gen_eye_gallery_bundles.py
 ```
 
-Then `arduino-cli compile` as usual. With the `huge_app` partition the default set uses **73% of the app partition** (about 815 KB of 3 MB left). Another photorealistic color costs 65–100 KB, a classic style 130–190 KB. If that gets too tight, switch to a larger app partition; the board has 16 MB of flash.
+Then `arduino-cli compile` as usual. With the `huge_app` partition the default set uses **74% of the app partition** (about 800 KB of 3 MB left). Another photorealistic color costs 65–100 KB, a classic style 130–190 KB. If that gets too tight, switch to a larger app partition; the board has 16 MB of flash.
 
 ### Photorealistic cat eyes
 
@@ -180,6 +180,27 @@ python3 tools/gen_eye_gallery_bundles.py     # link them
 
 These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black around the iris and in the pupil), `lid_shade` (soft shadow below the upper lid), `full_disc` (lid maps only for blinking, synchronized pupil) and `lid_curves` (lid edges per column and side instead of lid maps, only 2 KB).
 
+### Computed eyes
+
+`fx_eyes.cpp` computes these designs live instead of reading baked images, so each costs only a few KB of flash. They come after the baked eyes: swipe back once from the first eye to get to the last one.
+
+| Name | What it does |
+|------|--------------|
+| `glitch` | Neon cat eye on a bad video connection: follows the shared gaze, blinks like an old TV being switched off, now and then a burst of errors |
+| `disco` | Mirror ball; every tile reflects moving spotlights |
+| `laser` | Fan of beams that opens, closes and turns |
+| `tunnel` | Flight through frames that change shape |
+| `hypno` | Spirals that turn against each other and change direction |
+| `grin` | Cheshire grin: the fur stripes fade away, now and then it laughs |
+| `symbols` | Heart, X, star, smiley, flipping like a coin |
+| `kaleido` | Kaleidoscope with twelve mirrored wedges |
+| `vinyl` | Record at 33 rpm with a cat on the label; sometimes someone scratches |
+| `acid` | Flowing acid colors |
+
+Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that both boards share. **To add a design:** write a begin function (once per frame) and a pixel function (integers and table lookups only, it runs about 45,000 times per frame), add an `FxId`, extend the two `switch` statements, and add a line to `FX` in `tools/gen_eye_gallery_bundles.py`.
+
+**Flashing light:** no design changes the brightness of the whole eye more than three times per second, because faster flashing can trigger seizures in people with photosensitive epilepsy. Keep it that way for new designs.
+
 **Cycle styles:** short **tap** on the glass (release to advance) or serial **`n`**, **`N`**, **CR/LF**. Debounce ~400 ms between touch advances.
 
 **Legacy compile-time gallery:** `data/eye_asset.h` is still useful for one-header experiments, but `config.h` in this branch uses the generated gallery limits + bundles, not `eye_asset.h`. To compare a single raw header build, switch `config.h` back to `#include "data/eye_asset.h"` and drop the gallery `line_src` sizing (see git history / phase 1 plan).
@@ -189,6 +210,7 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 | cheshire_almond, amber_almond, emerald_almond, ember_almond | `data/*AlmondEye.h` (generated, 240²) |
 | cheshire, amber | `data/cheshireEye.h`, `data/amberEye.h` (generated, 240²) |
 | cat, dragon, nauga, terminator | `data/*Eye.h` (128²) |
+| glitch, disco, laser, tunnel, hypno, grin, symbols, kaleido, vinyl, acid | `fx_eyes.cpp` (computed, see above) |
 
 Not in the firmware, but ready to use: cheshire_full, amber_full, emerald_full, ember_full (generated, 240²) and default, doe, goat, newt, nosclera, owl (128²).
 
@@ -206,6 +228,7 @@ display_async.cpp / display_async.h      DMA QSPI pixel stream (second SPI devic
 eye_functions.cpp                        Scanline-streaming renderer + animation
 eyes.h                                   Shared blink state + init/update prototypes
 eye_gallery.cpp / eye_gallery.h          Runtime style index, serial + touch poll
+fx_eyes.cpp / fx_eyes.h                  Computed designs (disco ball, lasers, ...)
 eye_runtime.h                            Per-style dimensions + PROGMEM pointers
 eye_gallery_bundles.cpp                  Generated PROGMEM tables (run tools/gen_eye_gallery_bundles.py)
 generated/eye_gallery_limits.h           Generated max source width/height
@@ -229,6 +252,8 @@ Only `display.ino` pulls in `Arduino_GFX`. The renderer uses `display_*` helpers
 ## Pair sync (ESP-NOW — phase C gallery + phase B animation)
 
 When two boards run this firmware on the same WiFi channel, a tap on either board cycles **both** to the next gallery style (**phase C**). With **`EYE_SYNC_ANIM_ENABLE` 1** (default when `EYE_SYNC_ENABLE` 1), the **left-eye** board (STA MAC matches `EYE_SIDE_MAC_LEFT`) also broadcasts a shared animation seed and ~10 Hz `ANIM_PULSE` steps so gaze and autoblink stay correlated (**phase B**). The right eye follows pulse messages; if no pulses arrive for `EYE_SYNC_ANIM_FALLBACK_MS`, it falls back to the legacy local `random()` motion until the link recovers.
+
+The left eye also sends its clock once per second (`EYE_SYNC_TYPE_CLOCK`). The right eye derives `eye_sync_clock_ms()` from it, which drives the computed eyes. If the link fails, the right eye keeps running on the last known offset.
 
 Transport: ESP-NOW broadcast, `EYE0` magic — no router or extra Arduino libraries.
 
