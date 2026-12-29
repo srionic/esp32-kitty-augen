@@ -67,3 +67,16 @@ void display_fillScreen(uint16_t color) {
 void display_setAddrWindow(int16_t x, int16_t y, int16_t w, int16_t h) {
   if (s_gfx) s_gfx->setAddrWindow(x, y, w, h);
 }
+
+void display_progress(int percent) {
+  if (!s_gfx) return;
+  // The panel needs even coordinates and sizes.
+  const int16_t length = constrain(percent, 0, 100) * 3 / 2 * 2;
+  const int16_t start  = (PANEL_WIDTH - 300) / 2 & ~1;
+  const int16_t across = PANEL_WIDTH / 2 - 9;
+#if DISPLAY_ROTATE_CCW90
+  s_gfx->fillRect(across, PANEL_HEIGHT - start - length, 20, length, 0xFFFF);
+#else
+  s_gfx->fillRect(start, across, length, 20, 0xFFFF);
+#endif
+}

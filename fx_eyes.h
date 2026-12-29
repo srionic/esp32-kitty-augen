@@ -5,6 +5,8 @@
 
 #include <stdint.h>
 
+struct EyeRuntime;
+
 enum FxId : uint8_t {
   FX_NONE = 0,  // baked eye
   FX_GLITCH,
@@ -19,6 +21,8 @@ enum FxId : uint8_t {
   FX_ACID,
   FX_STICKER,
   FX_STICKER_BLACK,
+  FX_GLITCH_ALMOND,
+  FX_TRIPPY,
 };
 
 // Source resolution; the row expander scales it up like the baked eyes.
@@ -29,12 +33,13 @@ struct FxFrame {
   int16_t  gazeX, gazeY;  // 0 .. 1023, as in eye_anim_frame_gaze()
   int32_t  pupil;         // 0 (narrow) .. 1024 (wide)
   int32_t  open;          // eyelids: 256 = open, 0 = closed
+  const EyeRuntime* eye;  // for designs that use the tables of a baked eye
 };
 
 /** Prepare one frame. Call before the lines of that frame. */
 void fx_begin_frame(uint8_t fx, const FxFrame& f);
 
-/** True for designs that can be turned by touch like a record. */
+/** True for designs that can be turned by touch like a record, or stirred (FX_TRIPPY). */
 bool fx_can_spin(uint8_t fx);
 
 // Turning by touch. The finger holds the picture and moves it; letting go leaves it with

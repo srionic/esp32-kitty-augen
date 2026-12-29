@@ -21,6 +21,7 @@
 #include "eye_anim.h"
 #include "fx_eyes.h"
 #include "render_perf.h"
+#include "wifi_ota.h"
 
 // Active asset (runtime gallery index); set before first render.
 static const EyeRuntime* g_eye = nullptr;
@@ -384,6 +385,7 @@ static void frame(uint16_t iScale) {
   eye_gallery_poll_touch_during_render();
 #endif
   eye_sync_tick();
+  wifi_ota_poll();
 
   render_perf_frame(g_eye->name);
 
@@ -469,6 +471,7 @@ static void frame(uint16_t iScale) {
     f.gazeY = eyeY;
     f.pupil = use_sync_motion ? eye_anim_frame_pupil(t) : 512;
     f.open  = blinkOpen(t);
+    f.eye   = g_eye;
     fx_begin_frame(g_eye->fx, f);
     drawEye(0, 0, 0, 0, 0);
     return;

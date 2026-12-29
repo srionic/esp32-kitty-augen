@@ -10,7 +10,7 @@ $(error SDL2 not found - install it with: brew install sdl2)
 endif
 
 # -funsigned-char: plain char is unsigned on the ESP32 toolchain.
-CXXFLAGS := -std=gnu++17 -O2 -g -Wall -funsigned-char -MMD -MP \
+CXXFLAGS := -std=gnu++17 -O2 -g -Wall -funsigned-char -MMD -MP -DWIFI_OTA_ENABLE=0 \
             -Ishim -I. -I$(ROOT) $(shell sdl2-config --cflags)
 LDLIBS   := $(shell sdl2-config --libs)
 ifdef SAN

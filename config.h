@@ -83,10 +83,17 @@ static_assert(PANEL_WIDTH == PANEL_HEIGHT,
 // Set EYE_SYNC_ENABLE to 0 for the single-eye fallback build (no WiFi code).
 // Both boards must share the same channel value.
 #define EYE_SYNC_ENABLE         1
-#define EYE_SYNC_CHANNEL        1     // WiFi channel both boards use
+#define EYE_SYNC_CHANNEL        11    // WiFi channel both boards use; for updates over
+                                      // WiFi also the 2.4 GHz channel of the router
 #define EYE_SYNC_HEARTBEAT_MS   2000  // heartbeat interval per board
 #define EYE_SYNC_RACE_GUARD_MS  500   // ignore inbound for this window after local tap
 #define EYE_SYNC_LOG            0     // 0 = silent; 1 = serial diagnostics
+
+// --- Firmware updates over WiFi --------------------------------------------
+// Also needs wifi_secrets.h, see wifi_secrets.example.h. See wifi_ota.h.
+#if !defined(WIFI_OTA_ENABLE)
+#define WIFI_OTA_ENABLE  EYE_SYNC_ENABLE
+#endif
 
 // --- Eye sync phase B (animation lockstep) --------------------------------
 // Requires EYE_SYNC_ENABLE 1. When 0, no anim PRNG / pulse path is compiled.

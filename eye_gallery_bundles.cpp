@@ -35671,6 +35671,21 @@ extern const EyeRuntime eye_gallery[] = {
     .fx = FX_GLITCH,
   },
   {
+    .name = "glitch_almond",
+    .screen_w = FX_SIZE,
+    .screen_h = FX_SIZE,
+    .iris_width = 284,
+    .iris_height = 284,
+    .iris_min = 90,
+    .iris_max = 130,
+    .lid_shade = 19,
+    .lid_drop_min = 4,
+    .lid_drop_max = 50,
+    .lid_curves = eye_cheshire_almond_lid_curves,
+    .polar = eye_cheshire_almond_polar,
+    .fx = FX_GLITCH_ALMOND,
+  },
+  {
     .name = "disco",
     .screen_w = FX_SIZE,
     .screen_h = FX_SIZE,
@@ -35741,6 +35756,14 @@ extern const EyeRuntime eye_gallery[] = {
     .iris_min = 90,
     .iris_max = 130,
     .fx = FX_STICKER,
+  },
+  {
+    .name = "trippy",
+    .screen_w = FX_SIZE,
+    .screen_h = FX_SIZE,
+    .iris_min = 90,
+    .iris_max = 130,
+    .fx = FX_TRIPPY,
   }
 };
 

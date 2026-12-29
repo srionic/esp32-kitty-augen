@@ -17,6 +17,7 @@
 #include "eye_side.h"
 #include "config.h"
 #include "data/logo.h"
+#include "eye_runtime.h"
 #include "fx_eyes.h"
 
 // The Arduino core builds with -Os; the pixel loops need speed.
@@ -147,6 +148,8 @@ static struct {
   float    shown;     // angle in the latest frame, on this display
   uint32_t shown_t;
   bool     news;      // following: a message came after the latest frame
+  bool     first;     // it is the first one of this touch
+  float    apart;     // this display started from another angle than the touched one
   float    lag;       // error at lag_t that is left over from before the message
   uint32_t lag_t;
   struct { uint32_t t; float angle; } past[8];  // for the speed
@@ -193,6 +196,7 @@ void fx_spin_grab(uint32_t t) {
   s_sp.remote = false;
   s_sp.t      = t;
   s_sp.angle  = s_sp.shown;
+  s_sp.apart  = 0;
   s_sp.speed  = 0;
   s_sp.past_n = 0;
   fx_spin_move(t, 0);
@@ -231,12 +235,19 @@ bool fx_spin_state(FxSpin* out) {
 void fx_spin_follow(const FxSpin& other) {
   if (s_sp.mode == SPIN_HELD && !s_sp.remote) return;  // our own finger wins
   if (s_sp.mode == SPIN_FREE && s_sp.remote && (int32_t)(other.t - s_sp.t) <= 0) return;  // repeated
+  if (!s_sp.remote || s_sp.mode != SPIN_HELD) s_sp.first = true;
   s_sp.mode   = other.held ? SPIN_HELD : SPIN_FREE;
   s_sp.remote = true;
   s_sp.t      = other.t;
   s_sp.angle  = other.angle;
   s_sp.speed  = other.speed;
   s_sp.news   = true;
+}
+
+// The clock was set, or the other board is gone.
+static bool spin_lost(uint32_t t) {
+  const int32_t age = (int32_t)(t - s_sp.t);
+  return age < -1000 || age > 60000 || (s_sp.mode == SPIN_HELD && s_sp.remote && age > (int32_t)kLostMs);
 }
 
 // Angle at time t. own(t): the design's own movement on this display. mirrored: the
@@ -246,15 +257,14 @@ static float spin_target(uint32_t t, float (*own)(uint32_t), bool mirrored, floa
                          uint32_t (*pause)(uint32_t)) {
   float angle = own(t);
   if (s_sp.mode != SPIN_OFF) {
-    const int32_t age  = (int32_t)(t - s_sp.t);
-    const float   sign = mirrored && s_sp.remote ? -1 : 1;
-    if (age < -1000 || age > 60000 ||  // the clock was set
-        (s_sp.mode == SPIN_HELD && s_sp.remote && age > (int32_t)kLostMs)) {
+    const float sign = mirrored && s_sp.remote ? -1 : 1;
+    if (spin_lost(t)) {
       s_sp.mode = SPIN_OFF;
     } else if (s_sp.mode == SPIN_HELD) {
-      angle = sign * spin_held_angle(t);
+      angle = sign * spin_held_angle(t) + s_sp.apart;
     } else {
-      const float sec = max(age, (int32_t)0) / 1000.0f;
+      const float sec  = max((int32_t)(t - s_sp.t), (int32_t)0) / 1000.0f;
+      const float held = sign * s_sp.angle + s_sp.apart;
       // Relative to the own movement, so that the record does not stop first.
       const float drive = pause ? 0 : wrap(own(s_sp.t + 10) - own(s_sp.t - 10)) * 50;
       const float speed = sign * s_sp.speed - drive;
@@ -264,18 +274,18 @@ static float spin_target(uint32_t t, float (*own)(uint32_t), bool mirrored, floa
       uint32_t from  = s_sp.t;  // the own movement goes on
       float    start = 0, rest = 0;
       if (!pause) {
-        start = wrap(sign * s_sp.angle - own(from));
+        start = wrap(held - own(from));
         rest  = -wrap(start + way);
       } else if (fabsf(speed) < 0.6f) {
         from  = pause(s_sp.t + (uint32_t)((run + 0.5f + settle / 2) * 1000));
-        start = wrap(sign * s_sp.angle - own(from));
+        start = wrap(held - own(from));
         rest  = -wrap(start + way);
       } else {
         // Roll a little shorter or longer, so that it ends exactly at a pause.
         const float dir = speed < 0 ? -1 : 1, shortest = 0.6f * way * dir;
         for (int i = 0; i < 6; i++) {
           from  = pause(from + 1);
-          start = wrap(sign * s_sp.angle - own(from));
+          start = wrap(held - own(from));
           way   = -start * dir;
           while (way < shortest) way += 1;
           run = 3 * way / fabsf(speed);
@@ -293,15 +303,17 @@ static float spin_target(uint32_t t, float (*own)(uint32_t), bool mirrored, floa
   return angle;
 }
 
-// Angle to show in the frame at time t; arguments as above.
-static float spin_angle(uint32_t t, float (*own)(uint32_t), bool mirrored, float settle,
-                        uint32_t (*pause)(uint32_t) = nullptr) {
+// Angle to show in the frame at time t, for a function like spin_target(). circle: whole
+// turns look the same.
+template <class Target>
+static float spin_show(uint32_t t, bool circle, Target target) {
   if (s_sp.news) {
-    s_sp.news  = false;
-    s_sp.lag   = wrap(s_sp.shown - spin_target(s_sp.shown_t, own, mirrored, settle, pause));
+    s_sp.news = false;
+    s_sp.lag   = s_sp.shown - target(s_sp.shown_t);
+    if (circle) s_sp.lag = wrap(s_sp.lag);
     s_sp.lag_t = s_sp.shown_t;
   }
-  float angle = spin_target(t, own, mirrored, settle, pause);
+  float angle = target(t);
   if (s_sp.mode != SPIN_OFF && s_sp.remote) {
     // Glide over the small errors between two messages.
     angle += s_sp.lag * expf(-(float)max((int32_t)(t - s_sp.lag_t), (int32_t)0) / 60);
@@ -309,6 +321,71 @@ static float spin_angle(uint32_t t, float (*own)(uint32_t), bool mirrored, float
   s_sp.shown_t = t;
   s_sp.shown = angle;
   return angle;
+}
+
+static float spin_angle(uint32_t t, float (*own)(uint32_t), bool mirrored, float settle,
+                        uint32_t (*pause)(uint32_t) = nullptr) {
+  const auto target = [=](uint32_t at) { return spin_target(at, own, mirrored, settle, pause); };
+  if (s_sp.news && s_sp.first) {
+    s_sp.first = false;
+    s_sp.apart = 0;
+    if (mirrored) {
+      // The cats do not always mirror each other. They keep their distance then, because
+      // jumping to the mirrored angle looks wrong.
+      const float apart = wrap(s_sp.shown - target(s_sp.shown_t));
+      if (fabsf(apart) > 0.1f) s_sp.apart = apart;  // less is only the delay of the radio
+    }
+  }
+  return spin_show(t, true, target);
+}
+
+// The same touch for designs that wobble instead of spinning, like jelly; the displays
+// mirror each other. The angle is how far the finger pulls it away from rest. The further,
+// the less it follows. Let go, it swings back and forth until it rests.
+static constexpr float kSwing = 2 * kPi / 1.5f;  // one swing takes 1.5 s
+
+static float soft_limit(float x) { return x / sqrtf(1 + x * x); }  // to -1 .. 1
+
+struct Wobble {
+  float swing;   // -1 .. 1, > 0 = clockwise
+  float energy;  // 0 .. 1, how strongly it is stirred; only rises and fades
+};
+// Exact values at time t, while s_sp.mode is not SPIN_OFF.
+static Wobble wobble_at(uint32_t t) {
+  const float sign = s_sp.remote ? -1 : 1, push = soft_limit(s_sp.speed / kSwing);
+  if (s_sp.mode == SPIN_HELD) {
+    const float swing = soft_limit(spin_held_angle(t));
+    return {sign * swing, min(1.0f, sqrtf(swing * swing + push * push))};
+  }
+  const float start = soft_limit(s_sp.angle), rest = 1 - start * start;
+  const float speed = push * rest * sqrtf(rest);  // the same speed as in the hand
+  const float size  = sqrtf(start * start + speed * speed);
+  const float fade  = 1.2f + 3.3f * size;  // seconds
+  const float sec   = max((int32_t)(t - s_sp.t), (int32_t)0) / 1000.0f;
+  if (sec >= fade) {
+    s_sp.mode = SPIN_OFF;
+    return {0, 0};
+  }
+  const float left = (1 - sec / fade) * (1 - sec / fade), a = sec * kSwing;
+  return {sign * left * (start * cosf(a) + (speed + 2 * start / fade / kSwing) * sinf(a)), left * size};
+}
+
+static Wobble wobble(uint32_t t) {
+  static float    energy = 0;
+  static uint32_t energy_t = 0;
+  // Radio and grabbing need it as the way of the finger, like the other designs.
+  const float way = spin_show(t, false, [](uint32_t at) -> float {
+    if (s_sp.mode != SPIN_OFF && spin_lost(at)) s_sp.mode = SPIN_OFF;
+    if (s_sp.mode == SPIN_OFF) return 0;
+    const float swing = min(0.98f, max(-0.98f, wobble_at(at).swing));
+    return swing / sqrtf(1 - swing * swing);
+  });
+  const float goal = s_sp.mode == SPIN_OFF ? 0 : wobble_at(t).energy;
+  // The speed of a finger is uneven, so the energy follows a little later.
+  const int32_t ms = (int32_t)(t - energy_t);
+  energy   = ms < 0 || ms > 1000 ? 0 : goal + (energy - goal) * expf(-ms / 120.0f);
+  energy_t = t;
+  return {soft_limit(way), energy};
 }
 
 static void make_tables(void) {
@@ -341,24 +418,117 @@ static inline void to_polar(int32_t x, int32_t y, int32_t* r, int32_t* a) {
 
 static int s_side;  // -1 = left, 1 = right eye; for designs that mirror
 
-// --- Glitch cat ------------------------------------------------------------
+// --- Glitch cats -----------------------------------------------------------
 // A neon cat eye on a bad video connection. Mostly calm; in bursts, bands of it
-// jump sideways and the color channels drift apart.
+// jump sideways and the color channels drift apart. FX_GLITCH fills the glass with
+// a round iris, FX_GLITCH_ALMOND has the shape of the almond eyes.
 
+// Used by both, only one is on show.
 static struct {
   uint16_t fiber[1024];
   uint16_t bright[1024];  // 52 .. 256
+  bool     ready;
+  int16_t  shift[FX_SIZE];
+  uint8_t  split[FX_SIZE];
+  uint8_t  light[FX_SIZE];
+  uint8_t  mode[FX_SIZE];  // 1 = swapped channels, 2 = noise
+  uint32_t noise;
+} s_gs;
+
+static constexpr uint16_t kScanColor = 0xCFFF;  // bright line while blinking
+
+static void glitch_tables(void) {
+  if (s_gs.ready) return;
+  s_gs.ready = true;
+  for (int i = 0; i < 1024; i++) {
+    s_gs.fiber[i] = (uint16_t)((i * 40 + (s_sin[(i * 13) & 1023] * 489 >> 14) +
+                                (s_sin[(i * 29 + 200) & 1023] * 230 >> 14)) & 1023);
+    s_gs.bright[i] = (uint16_t)(154 + (s_sin[i] * 102 >> 14));
+  }
+}
+
+// How far the bands of a burst are displaced, in units of the design.
+struct GlitchSize {
+  uint8_t split, split_range, split_more, shift;
+};
+
+static void glitch_bands(uint32_t t, const GlitchSize& size) {
+  s_gs.noise = t / 40;
+  const float burst = event(t, 3200, 750, 11);
+  const uint32_t step = t / 85;
+  int      sy     = 0;
+  uint32_t band   = 0;
+  while (sy < FX_SIZE) {
+    const uint32_t h1   = hash32(step * 131 + band++);
+    const int      rows = burst >= 0 ? 6 + (int)(h1 % 34) : FX_SIZE;
+    int            shift = 0, split = 3, mode = 0;
+    if (burst >= 0) {
+      split = size.split + (int)((h1 >> 8) % size.split_range);
+      if (((h1 >> 12) & 3) == 0) {
+        shift = (int)((h1 >> 16) % (2 * size.shift)) - size.shift;
+        split += size.split_more;
+        if (((h1 >> 24) & 3) == 0) mode = 1;
+        else if (((h1 >> 24) & 7) == 1) mode = 2;
+      }
+    }
+    for (int i = 0; i < rows && sy < FX_SIZE; i++, sy++) {
+      s_gs.shift[sy] = (int16_t)shift;
+      s_gs.split[sy] = (uint8_t)split;
+      s_gs.mode[sy]  = (uint8_t)mode;
+      // Scan lines, and a soft bright bar that slowly rolls down.
+      const float bar = fabsf(cycle(t, 5200) * 1.4f - 0.2f - sy / (float)FX_SIZE);
+      s_gs.light[sy]  = (uint8_t)((sy % 4 < 2 ? 200 : 140) + 55 * (1 - smooth(0, 0.09f, bar)));
+    }
+  }
+}
+
+static inline uint16_t glitch_noise(int sx, int sy) {
+  const int32_t n = hash32((uint32_t)(sx / 4 * 977 + sy / 2) + s_gs.noise * 7919) & 255;
+  return rgb(n >> 1, n >> 2, n >> 1);
+}
+
+// The row after the last one of the band that begins at sy. Rows of one band share
+// shift, split and mode.
+static inline int band_end(int sy, int to) {
+  int end = sy + 1;
+  while (end < to && s_gs.shift[end] == s_gs.shift[sy] && s_gs.split[end] == s_gs.split[sy] &&
+         s_gs.mode[end] == s_gs.mode[sy]) {
+    end++;
+  }
+  return end;
+}
+
+static inline uint16_t glitch_rgb(int32_t r, int32_t g, int32_t b, int sy) {
+  const int32_t l = s_gs.light[sy];
+  return s_gs.mode[sy] == 1 ? rgb(g * l >> 8, (b >> 1) * l >> 8, r * l >> 8)
+                            : rgb(r * l >> 8, g * l >> 8, b * l >> 8);
+}
+
+// The same for the rows from .. to - 1 of one column, all in one band.
+static void glitch_mix(const uint8_t (*c)[FX_SIZE], int from, int to, uint16_t* out) {
+  const int            mode = s_gs.mode[from];
+  const uint8_t* const r = c[mode ? 1 : 0];
+  const uint8_t* const g = c[mode ? 2 : 1];
+  const uint8_t* const b = c[mode ? 0 : 2];
+  for (int sy = from; sy < to; sy++) {
+    const uint32_t l = s_gs.light[sy];  // * 256, the packing drops the rest
+    out[sy] = (uint16_t)((r[sy] * l & 0xF800) | ((g[sy] >> mode) * l >> 5 & 0x07E0) |
+                         (b[sy] * l >> 11));
+  }
+}
+
+template <uint16_t (*pixel)(const Px&)>
+static void render_column(int sx, int from, int to, uint16_t* out);
+
+// --- Glitch cat, round
+
+static struct {
   uint8_t  col[3][129];
   bool     ready;
   int32_t  cx, cy;
   int32_t  kx, ky;  // slit, * 2^20
   int32_t  half;    // visible half height
   bool     blink;
-  int16_t  shift[FX_SIZE];
-  uint8_t  split[FX_SIZE];
-  uint8_t  light[FX_SIZE];
-  uint8_t  mode[FX_SIZE];  // 1 = swapped channels, 2 = noise
-  uint32_t noise;
   // The iris without pupil, [channel][column][row], in PSRAM. nullptr = no memory.
   uint8_t* iris;
   // Per row: y * y * ky and the row of the iris.
@@ -369,7 +539,7 @@ static struct {
 static inline int32_t iris_color(int32_t x, int32_t y, int ch) {
   int32_t r, a;
   to_polar(x, y, &r, &a);
-  return s_gl.col[ch][r >= 1024 ? 128 : r >> 3] * s_gl.bright[(s_gl.fiber[a >> 2] + r) & 1023] >> 8;
+  return s_gl.col[ch][r >= 1024 ? 128 : r >> 3] * s_gs.bright[(s_gs.fiber[a >> 2] + r) & 1023] >> 8;
 }
 
 // Position in the stored iris, 0 .. FX_SIZE - 1, for a coordinate as in to_polar().
@@ -380,11 +550,7 @@ static inline int iris_index(int32_t v) {
 static void glitch_begin(const FxFrame& f) {
   if (!s_gl.ready) {
     s_gl.ready = true;
-    for (int i = 0; i < 1024; i++) {
-      s_gl.fiber[i] = (uint16_t)((i * 40 + (s_sin[(i * 13) & 1023] * 489 >> 14) +
-                                  (s_sin[(i * 29 + 200) & 1023] * 230 >> 14)) & 1023);
-      s_gl.bright[i] = (uint16_t)(154 + (s_sin[i] * 102 >> 14));
-    }
+    glitch_tables();
     for (int i = 0; i <= 128; i++) {
       const float m   = smooth(0.25f, 0.85f, i / 128.0f);
       s_gl.col[0][i] = (uint8_t)(255 * (1 - m) + 15 * m);
@@ -404,39 +570,13 @@ static void glitch_begin(const FxFrame& f) {
   s_gl.ky    = (int32_t)(1048576.0f / (h * h));
   s_gl.blink = f.open < 250;
   s_gl.half  = f.open * 250 / 256;
-  s_gl.noise = f.t / 40;
   for (int sy = 0; sy < FX_SIZE; sy++) {
     const int32_t y = (FX_SIZE - 1 - 2 * sy) * 7 / 8 - s_gl.cy;
     s_gl.yy[sy]     = y * y * s_gl.ky;
     s_gl.iy[sy]     = (uint8_t)iris_index(y);
   }
 
-  const float burst = event(f.t, 3200, 750, 11);
-  const uint32_t step = f.t / 85;
-  int      sy     = 0;
-  uint32_t band   = 0;
-  while (sy < FX_SIZE) {
-    const uint32_t h1   = hash32(step * 131 + band++);
-    const int      rows = burst >= 0 ? 6 + (int)(h1 % 34) : FX_SIZE;
-    int            shift = 0, split = 3, mode = 0;
-    if (burst >= 0) {
-      split = 6 + (int)((h1 >> 8) % 14);
-      if (((h1 >> 12) & 3) == 0) {
-        shift = (int)((h1 >> 16) % 150) - 75;
-        split += 8;
-        if (((h1 >> 24) & 3) == 0) mode = 1;
-        else if (((h1 >> 24) & 7) == 1) mode = 2;
-      }
-    }
-    for (int i = 0; i < rows && sy < FX_SIZE; i++, sy++) {
-      s_gl.shift[sy] = (int16_t)shift;
-      s_gl.split[sy] = (uint8_t)split;
-      s_gl.mode[sy]  = (uint8_t)mode;
-      // Scan lines, and a soft bright bar that slowly rolls down.
-      const float bar = fabsf(cycle(f.t, 5200) * 1.4f - 0.2f - sy / (float)FX_SIZE);
-      s_gl.light[sy]  = (uint8_t)((sy % 4 < 2 ? 200 : 140) + 55 * (1 - smooth(0, 0.09f, bar)));
-    }
-  }
+  glitch_bands(f.t, {6, 14, 8, 75});
 }
 
 static inline int32_t glitch_channel(int32_t x, int32_t y, int ch) {
@@ -447,35 +587,19 @@ static inline int32_t glitch_channel(int32_t x, int32_t y, int ch) {
   return mask < 256 ? c * mask >> 8 : c;
 }
 
-static inline uint32_t glitch_noise(int sx, int sy) {
-  return hash32((uint32_t)(sx / 4 * 977 + sy / 2) + s_gl.noise * 7919) & 255;
-}
-
 // One pixel at a time, for rows. glitch_column() draws the same picture faster.
 static inline uint16_t glitch_px(const Px& p) {
   const int32_t ay = p.y < 0 ? -p.y : p.y;
   if (s_gl.blink) {  // blinks like an old TV being switched off
     if (ay > s_gl.half + 5) return 0;
-    if (ay > s_gl.half - 5) return 0xCFFF;
+    if (ay > s_gl.half - 5) return kScanColor;
   }
-  const int32_t x = p.x * 7 / 8 - s_gl.cx + s_gl.shift[p.sy];
+  const int32_t x = p.x * 7 / 8 - s_gl.cx + s_gs.shift[p.sy];
   const int32_t y = p.y * 7 / 8 - s_gl.cy;
-  const int32_t k = s_gl.split[p.sy];
-  if (s_gl.mode[p.sy] == 2) {
-    const int32_t n = glitch_noise(p.sx, p.sy);
-    return rgb(n >> 1, n >> 2, n >> 1);
-  }
-  int32_t r = glitch_channel(x + k, y, 0);
-  int32_t g = glitch_channel(x, y, 1);
-  int32_t b = glitch_channel(x - k, y, 2);
-  if (s_gl.mode[p.sy] == 1) {
-    const int32_t s = r;
-    r = g;
-    g = b >> 1;
-    b = s;
-  }
-  const int32_t l = s_gl.light[p.sy];
-  return rgb(r * l >> 8, g * l >> 8, b * l >> 8);
+  const int32_t k = s_gs.split[p.sy];
+  if (s_gs.mode[p.sy] == 2) return glitch_noise(p.sx, p.sy);
+  return glitch_rgb(glitch_channel(x + k, y, 0), glitch_channel(x, y, 1),
+                    glitch_channel(x - k, y, 2), p.sy);
 }
 
 // glitch_channel() for the rows from .. to - 1 of one column, where x is constant.
@@ -488,9 +612,6 @@ static void glitch_run(int32_t x, int from, int to, int ch, uint8_t* out) {
     else out[sy] = mask <= 0 ? 0 : (uint8_t)(iris[s_gl.iy[sy]] * mask >> 8);
   }
 }
-
-template <uint16_t (*pixel)(const Px&)>
-static void render_column(int sx, int from, int to, uint16_t* out);
 
 static void glitch_column(int sx, int from, int to, uint16_t* out) {
   if (!s_gl.iris) {
@@ -507,37 +628,177 @@ static void glitch_column(int sx, int from, int to, uint16_t* out) {
   }
   const int32_t x0 = (2 * sx - (FX_SIZE - 1)) * 7 / 8 - s_gl.cx;
   for (int sy = from; sy < to;) {
-    // Rows of one band share shift, split and mode.
-    int end = sy + 1;
-    while (end < to && s_gl.shift[end] == s_gl.shift[sy] && s_gl.split[end] == s_gl.split[sy] &&
-           s_gl.mode[end] == s_gl.mode[sy]) {
-      end++;
-    }
-    const int mode = s_gl.mode[sy];
+    const int end  = band_end(sy, to);
+    const int mode = s_gs.mode[sy];
     if (mode == 2) {
-      for (; sy < end; sy++) {
-        const int32_t n = glitch_noise(sx, sy);
-        out[sy]         = rgb(n >> 1, n >> 2, n >> 1);
-      }
+      for (; sy < end; sy++) out[sy] = glitch_noise(sx, sy);
       continue;
     }
-    const int32_t x = x0 + s_gl.shift[sy], k = s_gl.split[sy];
+    const int32_t x = x0 + s_gs.shift[sy], k = s_gs.split[sy];
     glitch_run(x + k, sy, end, 0, rgb_[0]);
     glitch_run(x, sy, end, 1, rgb_[1]);
     glitch_run(x - k, sy, end, 2, rgb_[2]);
-    const uint8_t* const r = rgb_[mode ? 1 : 0];
-    const uint8_t* const g = rgb_[mode ? 2 : 1];
-    const uint8_t* const b = rgb_[mode ? 0 : 2];
-    for (; sy < end; sy++) {
-      const uint32_t l = s_gl.light[sy];  // * 256, the packing drops the rest
-      out[sy] = (uint16_t)((r[sy] * l & 0xF800) | ((g[sy] >> mode) * l >> 5 & 0x07E0) |
-                           (b[sy] * l >> 11));
-    }
+    glitch_mix(rgb_, sy, end, out);
+    sy = end;
   }
   if (s_gl.blink) {
     for (int sy = from; sy < to; sy++) {
-      if (abs(FX_SIZE - 1 - 2 * sy) > s_gl.half - 5) out[sy] = 0xCFFF;
+      if (abs(FX_SIZE - 1 - 2 * sy) > s_gl.half - 5) out[sy] = kScanColor;
     }
+  }
+}
+
+// --- Glitch cat, almond
+// Uses the tables of the almond eyes: the iris follows the pointed pupil and the lids
+// continue the outline painted on the head.
+
+static struct {
+  uint8_t  col[3][128];   // from the center of the pupil to the rim, for this frame
+  bool     ready;
+  int32_t  cx, cy;
+  // Lid edges per column in 1/16 pixels from the top, and the depth of their shadow.
+  int16_t  top[FX_SIZE], bottom[FX_SIZE];
+  int32_t  shade;
+  float    drop;  // gap between the painted outline and the upper lid, pixels
+  bool     blink;
+  const EyeRuntime* eye;
+  int      size;  // width and height of the iris in pixels
+  // [column][row], in PSRAM: depth * 512 + brightness. nullptr = no memory.
+  uint16_t* iris;
+  int16_t  iy[FX_SIZE];  // per row: the row of the iris
+} s_ga;
+
+static constexpr int kScanEdge = 40;  // half height of the bright line, 1/16 pixels
+
+static inline uint16_t almond_texel(int col, int row) {
+  // The table has 127 for the thinnest pupil and 0 for the rim.
+  const uint32_t p = pgm_read_word(s_ga.eye->polar + row * s_ga.size + col);
+  const int32_t  q = 127 - (p & 127), a = p >> 7;
+  return (uint16_t)(q << 9 | s_gs.bright[(s_gs.fiber[a << 1] + q * 8) & 1023]);
+}
+static inline int32_t almond_color(uint32_t texel, int ch) {
+  return s_ga.col[ch][texel >> 9] * (texel & 511) >> 8;
+}
+
+// Column or row of the iris for a coordinate relative to its center.
+static inline int almond_index(int32_t v) { return clampi((v + s_ga.size) >> 1, 0, s_ga.size - 1); }
+
+static void almond_lids(const FxFrame& f) {
+  const EyeRuntime& e = *f.eye;
+  // As for the almond eyes: the upper lid sinks when the eye looks down.
+  const float target = e.lid_drop_max - (e.lid_drop_max - e.lid_drop_min) * f.gazeY / 1023.0f;
+  s_ga.drop          = (s_ga.drop * 3 + target) / 4;
+  s_ga.shade         = max((int32_t)1, e.lid_shade * 16 * f.open / 256);
+  s_ga.blink         = f.open < 250;
+  const int16_t* const top    = e.lid_curves + (s_side < 0 ? 0 : 2 * FX_SIZE);
+  const int16_t* const bottom = top + FX_SIZE;
+  const int32_t        drop   = (int32_t)(s_ga.drop * 16);
+  auto edge = [](const int16_t* curve, int i) { return (int32_t)(int16_t)pgm_read_word(curve + i); };
+  // Blinks like an old TV being switched off: the picture collapses to a straight line.
+  const int32_t line = (edge(top, HALF) + drop + edge(bottom, HALF)) / 2;
+  for (int i = 0; i < FX_SIZE; i++) {
+    s_ga.top[i]    = (int16_t)(line + (edge(top, i) + drop - line) * f.open / 256);
+    s_ga.bottom[i] = (int16_t)(line + (edge(bottom, i) - line) * f.open / 256);
+  }
+}
+
+static void almond_begin(const FxFrame& f) {
+  if (!s_ga.ready) {
+    s_ga.ready = true;
+    glitch_tables();
+    s_ga.eye   = f.eye;
+    s_ga.size  = f.eye->iris_width;
+    s_ga.drop  = (f.eye->lid_drop_min + f.eye->lid_drop_max) / 2.0f;
+    const int n = s_ga.size;
+    s_ga.iris   = (uint16_t*)ps_malloc(n * n * sizeof(uint16_t));
+    for (int i = 0; s_ga.iris && i < n * n; i++) s_ga.iris[i] = almond_texel(i / n, i % n);
+  }
+  s_ga.cx    = -(f.gazeX - 512) * 32 / 512 - 9 * s_side;
+  s_ga.cy    = (f.gazeY - 512) * 32 / 512;
+  almond_lids(f);
+
+  for (int sy = 0; sy < FX_SIZE; sy++) {
+    s_ga.iy[sy] = (int16_t)almond_index(2 * sy - (FX_SIZE - 1) + s_ga.cy);
+  }
+  // The depth of its edge makes the pupil; the colors start there.
+  const float pupil = 0.08f + 0.22f * f.pupil / 1024;
+  for (int i = 0; i < 128; i++) {
+    const float t = (i / 127.0f - pupil) / (1 - pupil);
+    const float m = smooth(0.12f, 0.62f, t), l = smooth(0, 0.045f, t);
+    s_ga.col[0][i] = (uint8_t)((255 * (1 - m) + 15 * m) * l);
+    s_ga.col[1][i] = (uint8_t)((13 * (1 - m) + 255 * m) * l);
+    s_ga.col[2][i] = (uint8_t)((160 * (1 - m) + 195 * m) * l);
+  }
+
+  glitch_bands(f.t, {7, 16, 9, 86});
+}
+
+// The lids jump along with the bands of the picture.
+static inline int lid_column(int sx, int sy) {
+  return clampi(sx + (s_gs.shift[sy] >> 1), 0, FX_SIZE - 1);
+}
+
+// Puts the lids over a finished pixel.
+static inline uint16_t almond_lid(uint16_t px, int column, int sy) {
+  const int32_t y  = sy * 16 + 8;
+  const int32_t du = y - s_ga.top[column], dl = s_ga.bottom[column] - y;
+  if (s_ga.blink && (abs(du) < kScanEdge || abs(dl) < kScanEdge)) return kScanColor;
+  if (du <= 0 || dl <= 0) return 0;
+  const int32_t d = min(du, dl * 4);
+  return d < s_ga.shade ? dim(px, d * 32 / s_ga.shade) : px;
+}
+
+static inline int32_t almond_channel(int32_t x, int sy, int ch) {
+  return almond_color(almond_texel(almond_index(x), s_ga.iy[sy]), ch);
+}
+
+// One pixel at a time, for rows. almond_column() draws the same picture faster.
+static inline uint16_t almond_px(const Px& p) {
+  const int lid = lid_column(p.sx, p.sy);
+  if (s_gs.mode[p.sy] == 2) return almond_lid(glitch_noise(p.sx, p.sy), lid, p.sy);
+  const int32_t x = p.x - s_ga.cx + s_gs.shift[p.sy];
+  const int32_t k = s_gs.split[p.sy];
+  const uint16_t c = glitch_rgb(almond_channel(x + k, p.sy, 0), almond_channel(x, p.sy, 1),
+                                almond_channel(x - k, p.sy, 2), p.sy);
+  return almond_lid(c, lid, p.sy);
+}
+
+// almond_channel() for the rows from .. to - 1 of one column, where x is constant.
+static void almond_run(int32_t x, int from, int to, int ch, uint8_t* out) {
+  const uint16_t* const iris = s_ga.iris + almond_index(x) * s_ga.size;
+  for (int sy = from; sy < to; sy++) out[sy] = (uint8_t)almond_color(iris[s_ga.iy[sy]], ch);
+}
+
+static void almond_column(int sx, int from, int to, uint16_t* out) {
+  if (!s_ga.iris) {
+    render_column<almond_px>(sx, from, to, out);
+    return;
+  }
+  static uint8_t rgb_[3][FX_SIZE];
+  const int32_t x0 = 2 * sx - (FX_SIZE - 1) - s_ga.cx;
+  for (int sy = from; sy < to;) {
+    const int begin = sy, end = band_end(sy, to);
+    // Only the rows between the lids need a picture.
+    const int lid  = lid_column(sx, sy);
+    const int open = clampi((s_ga.top[lid] + 8) >> 4, begin, end);
+    const int shut = clampi((s_ga.bottom[lid] + 7) >> 4, open, end);
+    for (; sy < open; sy++) out[sy] = 0;
+    if (s_gs.mode[begin] == 2) {
+      for (; sy < shut; sy++) out[sy] = glitch_noise(sx, sy);
+    } else if (sy < shut) {
+      const int32_t x = x0 + s_gs.shift[sy], k = s_gs.split[sy];
+      almond_run(x + k, sy, shut, 0, rgb_[0]);
+      almond_run(x, sy, shut, 1, rgb_[1]);
+      almond_run(x - k, sy, shut, 2, rgb_[2]);
+      glitch_mix(rgb_, sy, shut, out);
+      sy = shut;
+    }
+    for (; sy < end; sy++) out[sy] = 0;
+    // The lids change only the rows near their edges.
+    const int near  = max((int)(s_ga.shade >> 4), kScanEdge >> 4) + 1;
+    const int upper = min(open + near, end);
+    for (int i = max(open - near, begin); i < upper; i++) out[i] = almond_lid(out[i], lid, i);
+    for (int i = max(shut - near, upper); i < min(shut + near, end); i++) out[i] = almond_lid(out[i], lid, i);
   }
 }
 
@@ -1127,8 +1388,9 @@ static inline uint16_t acid_px(const Px& p) {
 // --- Sticker ---------------------------------------------------------------
 // The whole logo on glitter foil, or on black with only the grin glittering. It turns up
 // to about three times to either side, stops upright, sideways, upside down or anywhere,
-// winks once and goes on. The pupils follow the shared gaze, the lids blink, and stars
-// flare up on the glitter. It can be turned by touch.
+// winks once and goes on. Every turn is random anew: both displays the same way, or
+// mirrored. The pupils follow the shared gaze, the lids blink, and stars flare up on the
+// glitter. It can be turned by touch, then the displays always mirror each other.
 
 static struct {
   bool    ready;          // s_mem.sticker, top and bottom
@@ -1154,8 +1416,22 @@ static float sticker_stop_angle(uint32_t n) {  // turns
   return rnd(n * 8 + 3);
 }
 
+// The turn that ends at stop n: do both displays go the same way? Otherwise mirrored.
+static bool sticker_same_way(uint32_t n) { return rnd(n * 8 + 7) < 0.5f; }
+// Where this display stops. The right one leads, the left one ends in the same or in the
+// mirrored position.
+static float sticker_side_angle(uint32_t n) {
+  const float angle = sticker_stop_angle(n);
+  return s_side < 0 && !sticker_same_way(n) ? -angle : angle;
+}
+// Part of a turn from one angle to the other in direction dir, 0 .. 1.
+static float sticker_part(float from, float to, float dir) {
+  const float way = (to - from) * dir;
+  return way - floorf(way);
+}
+
 struct StickerPose {
-  float turns;    // > 0: to the left
+  float turns;    // of this display, > 0: clockwise
   float shut;     // winking eye: 0 = open, 1 = closed
   bool  other;    // which one winks
 };
@@ -1165,13 +1441,22 @@ static StickerPose sticker_pose(uint32_t t) {
   const uint32_t in   = t - sticker_stop_time(n);
   const uint32_t len  = sticker_stop_time(n + 1) - sticker_stop_time(n);  // 3.0 .. 7.8 s
   const uint32_t rest = 1400;
-  const float    from = sticker_stop_angle(n), dir = rnd(n * 8 + 4) < 0.5f ? -1 : 1;
+  float          dir  = rnd(n * 8 + 4) < 0.5f ? -1 : 1;
 
-  float way = (sticker_stop_angle(n + 1) - from) * dir;
-  way -= floorf(way);
+  float way = sticker_part(sticker_stop_angle(n), sticker_stop_angle(n + 1), dir);
   // Whole turns on top, as many as the time allows.
   way += min(3.0f, floorf(rnd(n * 8 + 5) * ((len - rest) * 0.00065f + 0.7f)));
   if (way < 0.2f) way += 1;
+
+  const float from = sticker_side_angle(n);
+  if (s_side < 0) {
+    if (!sticker_same_way(n + 1)) dir = -dir;
+    // After a change between same and mirrored the left display starts from another angle.
+    // It goes about as far as the right one (less than a turn off) and arrives with it.
+    const float part = sticker_part(from, sticker_side_angle(n + 1), dir);
+    way = part + floorf(way - part + 0.5f);
+    if (way < 0.2f) way += 1;
+  }
 
   StickerPose p;
   p.turns = from + dir * way * smooth(rest, len, in);
@@ -1180,8 +1465,7 @@ static StickerPose sticker_pose(uint32_t t) {
   return p;
 }
 
-// The two displays mirror each other.
-static float sticker_own(uint32_t t) { return sticker_pose(t).turns * s_side; }
+static float sticker_own(uint32_t t) { return sticker_pose(t).turns; }
 
 static uint32_t sticker_next_stop(uint32_t t) {
   uint32_t n = t / 5400;
@@ -1300,12 +1584,229 @@ static inline uint16_t sticker_px(const Px& p) {
   return c;
 }
 
+// --- Trippy sticker --------------------------------------------------------
+// The logo as a neon sign that melts, ripples and twists. logo_neon says for every
+// pixel how far the next line is, so colors can run along the shape of the cat, and a
+// table with one entry per material and distance is all that has to be computed per
+// frame. Now and then the cat fades until only eyes and grin are left. A finger
+// stirs it: it swirls and melts, and swings like jelly when it is let go.
+
+enum NeonMaterial { NEON_BODY_LINE = LOGO_GRIN + 1, NEON_FACE_LINE, NEON_NOSE };
+
+struct Neon {
+  uint8_t hue, tint, light;  // tint: 0 = saturated .. 7 = almost white; light: 0 .. 32
+};
+static struct {
+  bool     ready;                 // s_mem.sticker: logo_neon, top row first
+  uint16_t color[8][256];         // [tint][hue]
+  float    away[32];              // step -> distance in pixels
+  Neon     neon[256];
+  int16_t  sn[256], cs[256];      // turn and size, by r / 4
+  int16_t  bend_x[2][FX_SIZE], bend_y[2][FX_SIZE];  // 1/16 pixels, straight and diagonal
+  uint8_t  hue_x[FX_SIZE], hue_y[FX_SIZE];
+  uint8_t  top[FX_SIZE], bottom[FX_SIZE];           // as in s_st
+  int16_t  lid[FX_SIZE];
+  uint8_t  shape[5][256];         // pupil_shape() * 128, by angle
+  uint16_t pupil[256];            // 65536 / radius, by angle
+  int32_t  px[2], py;             // 1/16 pixels
+  uint8_t  eye_hue;
+} s_tr;
+
+// Radius of pupil shape n in direction a (turns), about 1.
+static float pupil_shape(int n, float a) {
+  const float c = fabsf(fcos(a)), s = fsin(a);
+  if (n == 0) return 1 / sqrtf(c * c * 6.5f + s * s * 0.72f);  // slit
+  if (n == 2) return 0.92f;                                    // disk
+  // The shapes of `symbols`: walk outward until the edge is reached.
+  const int symbol = n == 1 ? 2 : n == 3 ? 0 : 1;  // star, heart, X
+  float l = 0.05f;
+  while (l < 1.2f && symbol_distance(symbol, c * l, s * l) < 0) l += 0.01f;
+  return l * 1.35f;
+}
+
+static float neon_distance(int step) { return step * 0.5f + step * step * 0.04f; }  // NEON_STEPS
+
+static void trippy_prepare(void) {
+  static_assert(LOGO_STICKER_SIZE == FX_SIZE, "tools/make_logo.py: STICKER_SIZE");
+  s_tr.ready = true;
+  memset(s_tr.top, 255, sizeof(s_tr.top));
+  for (int sy = 0; sy < FX_SIZE; sy++) {
+    memcpy(s_mem.sticker[sy], logo_neon[FX_SIZE - 1 - sy], FX_SIZE);
+    for (int sx = 0; sx < FX_SIZE; sx++) {
+      if (s_mem.sticker[sy][sx] >> 5 != LOGO_EYE) continue;
+      if (s_tr.top[sx] == 255) s_tr.top[sx] = (uint8_t)sy;
+      s_tr.bottom[sx] = (uint8_t)sy;
+    }
+  }
+  for (int i = 0; i < 32; i++) s_tr.away[i] = neon_distance(i);
+  for (int n = 0; n < 5; n++) {
+    for (int i = 0; i < 256; i++) s_tr.shape[n][i] = (uint8_t)min(255.0f, pupil_shape(n, i / 256.0f) * 128);
+  }
+  // Neon colors, closer together than on a color wheel where that one turns brown when dark.
+  static const uint8_t stop[8][3] = {{255, 20, 140}, {255, 0, 255}, {130, 20, 255}, {20, 90, 255},
+                                     {0, 255, 255}, {0, 255, 110}, {190, 255, 0}, {255, 110, 10}};
+  for (int i = 0; i < 256; i++) {
+    const uint8_t *a = stop[i >> 5], *b = stop[((i >> 5) + 1) & 7];
+    int32_t c[3];
+    for (int k = 0; k < 3; k++) c[k] = a[k] + (b[k] - a[k]) * (i & 31) / 32;
+    for (int tint = 0; tint < 8; tint++) {
+      s_tr.color[tint][i] = rgb(c[0] + (255 - c[0]) * tint / 8, c[1] + (255 - c[1]) * tint / 8,
+                                c[2] + (255 - c[2]) * tint / 8);
+    }
+  }
+}
+
+static void trippy_begin(const FxFrame& f) {
+  if (!s_tr.ready) trippy_prepare();
+  const uint32_t t = f.t;
+
+  // Shape: sways, twists around the middle and ripples; the displays mirror each other.
+  const float sway  = 0.035f * fsin(cycle(t, 7300)) + 0.02f * fsin(cycle(t, 11900));
+  // Every 12 s something bigger happens, in turn: a twist, or only the grin is left.
+  const bool  fades = t / 12000 & 1;
+  const float big   = event(t, 12000, 6000, 71);
+  const float twist = fades ? -1 : big, gone = fades ? big : -1;
+  // Winds up to one turn in the middle and back; the edge hardly moves.
+  const float wind  = twist < 0 ? 0 : smooth(0, 0.5f, twist) * (1 - smooth(0.5f, 1, twist));
+  const float curl  = 0.05f * fsin(cycle(t, 9700));
+  const Wobble push = wobble(t);
+  const float melt  = 0.25f + 0.75f * wander(t, 4700, 301) + 1.5f * push.energy;
+  const float breath = 1 + 0.035f * fsin(cycle(t, 4300));
+  const float wave  = cycle(t, 2900);
+  for (int i = 0; i < 256; i++) {
+    const float r = i / 255.0f, in = (1 - r) * (1 - r);
+    float a = (sway + curl * (1 - 2 * r) + wind * in) * -s_side - push.swing * (1.1f * in + 0.10f);
+    a *= 2 * kPi;
+    const float size = breath + 0.055f * melt * fsin(r * 1.6f - wave);
+    s_tr.sn[i] = (int16_t)lroundf(sinf(a) * size * 16384);
+    s_tr.cs[i] = (int16_t)lroundf(cosf(a) * size * 16384);
+  }
+  // Melting: waves that run through the picture in four directions.
+  const float x0 = cycle(t, 5300), x1 = cycle(t, 3700), y0 = cycle(t, 6100), y1 = cycle(t, 4100);
+  const float h0 = cycle(t, 8900), h1 = cycle(t, 7700);
+  const float far = 16 * 5.5f * melt, near = 16 * 3.5f * melt;
+  for (int i = 0; i < FX_SIZE; i++) {
+    const float p = i / (float)FX_SIZE;
+    s_tr.bend_x[0][i] = (int16_t)(far * fsin(p * 1.7f + x0));
+    s_tr.bend_x[1][i] = (int16_t)(near * fsin(p * 3.1f - x1));
+    s_tr.bend_y[0][i] = (int16_t)(far * fsin(p * 1.9f - y0));
+    s_tr.bend_y[1][i] = (int16_t)(near * fsin(p * 2.7f + y1));
+    s_tr.hue_x[i]     = (uint8_t)(int)(128 + 38 * fsin(p * 0.8f + h0));
+    s_tr.hue_y[i]     = (uint8_t)(int)(128 + 38 * fsin(p * 0.9f - h1));
+  }
+
+  // Colors. Everything runs through the color wheel, the parts at a distance to each other.
+  const float hue  = cycle(t, 12000) + 0.3f * push.energy;
+  const float body = gone < 0 ? 1 : 1 - smooth(0.05f, 0.35f, gone) * (1 - smooth(0.7f, 1, gone));
+  const float run  = cycle(t, 1900);
+  for (int i = 0; i < 256; i++) {
+    const float d = s_tr.away[i & 31];
+    float h = hue, tint = 0, light = 0;
+    switch (i >> 5) {
+      case LOGO_FOIL: {  // echoes of the outline that move outward
+        const float wave = 0.5f + 0.5f * fsin(d / 13 - run);
+        h += 0.45f + d * 0.011f;
+        light = body * (0.75f * smooth(5, 0, d) + 0.80f * wave * wave * smooth(62, 8, d));
+        break;
+      }
+      case LOGO_FUR: {
+        const float wave = 0.5f + 0.5f * fsin(d / 9 + run);
+        h += 0.72f + d * 0.013f;
+        light = body * (0.20f + 0.62f * wave * wave + 0.3f * smooth(4, 0, d));
+        break;
+      }
+      case LOGO_EAR: {
+        const float wave = 0.5f + 0.5f * fsin(d / 7 - run);
+        h += 0.20f + d * 0.03f;
+        light = body * (0.35f + 0.6f * wave);
+        break;
+      }
+      case LOGO_GRIN:  // dark next to the lines and between the teeth
+        h += 0.10f + d * 0.012f;
+        tint  = 3;
+        light = 0.10f + 0.90f * smooth(0.6f, 2.6f, d);
+        break;
+      case NEON_BODY_LINE:
+        h += 0.45f;
+        tint  = 6 * smooth(1.3f, 0.2f, d);
+        light = body;
+        break;
+      case NEON_FACE_LINE:
+        h += 0.95f;
+        tint  = 5 * smooth(1.3f, 0.2f, d);
+        light = 1;
+        break;
+      case NEON_NOSE:
+        h += 0.55f;
+        light = body;
+        break;
+    }
+    s_tr.neon[i] = {(uint8_t)(int)((h - floorf(h)) * 256), (uint8_t)clampi((int)(tint + 0.5f), 0, 7),
+                    (uint8_t)clampi((int)(light * 32 + 0.5f), 0, 32)};
+  }
+
+  // Pupils: one shape melts into the next.
+  const uint32_t shape_ms = 3400, n = t / shape_ms;
+  const int   from = (int)(n % 5), to = (int)((n + 1) % 5);
+  const float part = smooth(0.55f, 1, cycle(t, shape_ms));
+  const float size = 8.2f * (0.88f + 0.24f * f.pupil / 1024) * 16;
+  for (int i = 0; i < 256; i++) {
+    s_tr.pupil[i] = (uint16_t)(65536 * 128 / (size * (s_tr.shape[from][i] * (1 - part) + s_tr.shape[to][i] * part)));
+  }
+  const float gx = -(f.gazeX - 512) * 4.0f / 512, gy = -(f.gazeY - 512) * 1.5f / 512;
+  const float ex = HALF + (LOGO_PUPIL_X + 1.5f - HALF) * LOGO_NEON_SCALE;
+  const float ey = HALF + (LOGO_PUPIL_Y - 5.0f - HALF) * LOGO_NEON_SCALE;
+  const float mirror = HALF + (LOGO_MIRROR - LOGO_PUPIL_X - 1.5f - HALF) * LOGO_NEON_SCALE;
+  s_tr.px[0]   = (int32_t)((ex + gx) * 16);
+  s_tr.px[1]   = (int32_t)((mirror + gx) * 16);
+  s_tr.py      = (int32_t)((ey + gy) * 16);
+  s_tr.eye_hue = (uint8_t)(int)((cycle(t, 2300) + hue) * 256);
+
+  for (int sx = 0; sx < FX_SIZE; sx++) {
+    if (s_tr.top[sx] == 255) continue;
+    const float top = s_tr.top[sx] - 2, bottom = s_tr.bottom[sx] + 1;
+    s_tr.lid[sx] = (int16_t)((bottom + (top - bottom) * f.open / 256.0f) * 16);
+  }
+}
+
+static inline uint16_t trippy_px(const Px& p) {
+  const int32_t sn = s_tr.sn[p.r >> 2], cs = s_tr.cs[p.r >> 2];
+  const int     down = (p.sx + p.sy) >> 1, up = (p.sx + FX_SIZE - 1 - p.sy) >> 1;
+  // Position on the logo, 1/16 pixels from the top left.
+  const int32_t x = FX_SIZE * 8 + ((p.x * cs + p.y * sn) >> 11) + s_tr.bend_x[0][p.sy] + s_tr.bend_x[1][down];
+  const int32_t y = FX_SIZE * 8 - ((p.y * cs - p.x * sn) >> 11) + s_tr.bend_y[0][p.sx] + s_tr.bend_y[1][up];
+  const int     sx = clampi(x >> 4, 0, FX_SIZE - 1), sy = clampi(y >> 4, 0, FX_SIZE - 1);
+  uint32_t      m = s_mem.sticker[sy][sx];
+  const int32_t shift = s_tr.hue_x[p.sx] + s_tr.hue_y[p.sy];
+  const int32_t over  = abs(x - 8 - sx * 16) + abs(y - 8 - sy * 16);
+  if (over > 32) {  // outside the table, where only background is: go on counting
+    m += over >> 5;
+    if (m > 31) m = 31;
+  }
+  if (m >> 5 == LOGO_EYE) {
+    const int32_t below = y - s_tr.lid[sx];
+    if (below >= 0) {
+      if (below < 24) return s_tr.color[4][(s_tr.neon[NEON_FACE_LINE * 32].hue + shift) & 255];  // edge of the lid
+      const int32_t dx = (x - s_tr.px[sx >= HALF]) >> 1, dy = (s_tr.py - y) >> 1;
+      int32_t r, a;
+      to_polar(dx, dy, &r, &a);  // r: 1024 = 240 * 1/8 pixels
+      const int32_t q = (r * 15 * s_tr.pupil[a >> 4]) >> 13;  // 256 = edge of the pupil
+      if (q < 256) return 0;
+      // Rings in the shape of the pupil that run outward.
+      return s_tr.color[q < 330 ? 5 : 0][((q >> 1) - s_tr.eye_hue) & 255];
+    }
+    m = LOGO_FUR * 32 + 6;  // closed
+  }
+  const Neon& n = s_tr.neon[m];
+  return dim(s_tr.color[n.tint][(n.hue + shift) & 255], n.light);
+}
+
 // --- Lines -----------------------------------------------------------------
 
 static uint8_t s_fx = FX_NONE;
 
 bool fx_can_spin(uint8_t fx) {
-  return fx == FX_VINYL || fx == FX_STICKER || fx == FX_STICKER_BLACK;
+  return fx == FX_VINYL || fx == FX_STICKER || fx == FX_STICKER_BLACK || fx == FX_TRIPPY;
 }
 
 void fx_begin_frame(uint8_t fx, const FxFrame& f) {
@@ -1315,11 +1816,12 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
     s_fx        = fx;
     // s_mem belongs to someone else now.
     s_sy.loaded = s_sy.next = -1;
-    s_vi.label_ready = s_st.ready = false;
+    s_vi.label_ready = s_st.ready = s_tr.ready = false;
     s_sp.mode = SPIN_OFF;
   }
   switch (fx) {
     case FX_GLITCH:  glitch_begin(f);  break;
+    case FX_GLITCH_ALMOND: almond_begin(f); break;
     case FX_DISCO:   disco_begin(f);   break;
     case FX_LASER:   laser_begin(f);   break;
     case FX_TUNNEL:  tunnel_begin(f);  break;
@@ -1331,6 +1833,7 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
     case FX_ACID:    acid_begin(f);    break;
     case FX_STICKER: sticker_begin(f, false); break;
     case FX_STICKER_BLACK: sticker_begin(f, true); break;
+    case FX_TRIPPY:  trippy_begin(f);  break;
   }
 }
 
@@ -1385,8 +1888,10 @@ static const Design k_designs[] = {
     FX_PIXEL(acid_px),
     FX_PIXEL(sticker_px),
     FX_PIXEL(sticker_px),  // FX_STICKER_BLACK
+    {almond_column, render_row<almond_px>},
+    FX_PIXEL(trippy_px),
 };
-static_assert(sizeof(k_designs) / sizeof(k_designs[0]) == FX_STICKER_BLACK + 1, "one entry per FxId");
+static_assert(sizeof(k_designs) / sizeof(k_designs[0]) == FX_TRIPPY + 1, "one entry per FxId");
 
 void fx_render_line(bool column, uint16_t index, uint16_t* out) {
   // The part of the line that is inside the round glass. The table is symmetric.

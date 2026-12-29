@@ -4,9 +4,8 @@
 # both eyes.
 set -euo pipefail
 
-FQBN="esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio,FlashSize=16M,PSRAM=opi,PartitionScheme=huge_app"
-
 cd "$(dirname "$0")"
+source ./flash_common.sh
 
 PORT=$(arduino-cli board list | awk '/ESP32 Family Device/{n++; if(n==2){print $1; exit}}')
 if [ -z "${PORT:-}" ]; then
@@ -15,6 +14,8 @@ if [ -z "${PORT:-}" ]; then
 fi
 
 echo "Board 2 -> $PORT"
-arduino-cli compile --fqbn "$FQBN" .
-arduino-cli upload  --fqbn "$FQBN" -p "$PORT" .
+find_secrets || echo "wifi_secrets.h is not filled in: no updates over WiFi" >&2
+stage_sketch
+arduino-cli compile --fqbn "$FQBN" "$SKETCH"
+arduino-cli upload  --fqbn "$FQBN" -p "$PORT" "$SKETCH"
 exec arduino-cli monitor -p "$PORT" -c baudrate=115200

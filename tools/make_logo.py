@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["numpy", "pillow", "scipy"]
 # ///
-"""Turns the Grinsekatze logo into the pictures of the vinyl and sticker designs (fx_eyes.cpp).
+"""Turns the Grinsekatze logo into the pictures of the vinyl, sticker and trippy designs (fx_eyes.cpp).
 
     uv run tools/make_logo.py      reads assets/logo/grinsekatze.jpg, writes data/logo.h
 
@@ -12,6 +12,10 @@ bottom of the picture.
 
   logo_label     label of the record: twice the source resolution, the nose in the middle
   logo_sticker   fills the display; eyes without pupils, because those move
+
+  logo_neon      for the neon version, a bit smaller. Not black, but how far the next
+                 line is: material * 32 + step, NEON_STEPS pixels away. The lines are
+                 materials of their own; their step is 0 in the middle.
 """
 from pathlib import Path
 
@@ -30,7 +34,11 @@ STICKER_RADIUS = 116.5      # texels, circle around the head; the glass has 120
 AXIS = 373
 PUPIL, PUPIL_SIZE = (227, 283), (20, 38)
 GLINT, GLINT_R, RING_R = (264, 260), 11, 18
+NOSE_AT = (373, 345)
 FOIL, FUR, EAR, EYE, GRIN = range(5)  # LogoMaterial in fx_eyes.cpp
+BODY_LINE, FACE_LINE, NOSE = range(5, 8)  # only in logo_neon; face = around mouth and eyes
+NEON_RADIUS = 104           # like STICKER_RADIUS; leaves room for morphing
+NEON_STEPS = np.arange(32) * 0.5 + np.arange(32) ** 2 * 0.04  # neon_distance() in fx_eyes.cpp
 COLORS = {FUR: (180, 82, 255), EAR: (255, 82, 240), EYE: (240, 230, 75), GRIN: (255, 255, 255)}
 
 img = np.asarray(Image.open(ROOT / "assets/logo/grinsekatze.jpg").convert("RGB")).astype(float)
@@ -122,6 +130,46 @@ black = np.where(glints & ~eyes, 1.0, black)
 sticker = bake(mat, black, STICKER_SIZE, (cx, cy), scale)
 
 
+def bake_neon(mat, black, size, center, scale):
+    line = black > 0.5
+    # The logo has a thin white seam along its lines. Give it to the area next to it.
+    disk3 = np.hypot(*np.mgrid[-3:4, -3:4]) <= 3
+    sure = np.zeros(mat.shape, bool)
+    for m in (FOIL, FUR, EAR, EYE, GRIN):
+        sure |= ndimage.binary_opening((mat == m) & ~line, structure=disk3)
+    near = ndimage.distance_transform_edt(~sure, return_distances=False, return_indices=True)
+    mat = mat[tuple(near)]
+    areas, _ = ndimage.label((mat == FOIL) & ~line)
+    mat[(mat == FOIL) & ~line & (areas != areas[0, 0])] = FUR
+    # Thin lines between the teeth: dark gaps, not neon tubes.
+    thick = ndimage.binary_opening(line, structure=np.hypot(*np.mgrid[-2:3, -2:3]) < 2.5)
+    thick = ndimage.binary_dilation(thick, iterations=2) & line
+    label, _ = ndimage.label(ndimage.binary_opening(line, structure=np.hypot(*np.mgrid[-9:10, -9:10]) <= 9))
+    nose = ndimage.binary_dilation(label == label[NOSE_AT[1], NOSE_AT[0]], iterations=3) & line
+    tube = thick & ~nose
+    near_face = (ndimage.distance_transform_edt(~np.isin(np.where(line, FUR, mat), (EYE, GRIN))) < 12) & (
+        ndimage.distance_transform_edt((mat != FOIL) | line) > 12)
+    kind = np.where(nose, NOSE, np.where(tube, np.where(near_face, FACE_LINE, BODY_LINE), mat))
+    # Distance to the line; in the tubes, how far from the middle (the lines are about equally thick).
+    away = ndimage.distance_transform_edt(~line)
+    deep = ndimage.distance_transform_edt(tube)
+    half = np.percentile(deep[tube], 98)
+    away = np.where(tube, np.clip(half - deep, 0, None), away) * scale
+    v, u = np.mgrid[:size, :size]
+    x = np.rint(center[0] + (u + 0.5 - size / 2) / scale).astype(int)
+    y = np.rint(center[1] - (v + 0.5 - size / 2) / scale).astype(int)
+    # The logo ends before the display does.
+    pad = max(0, -x.min(), -y.min(), x.max() - mat.shape[1] + 1, y.max() - mat.shape[0] + 1)
+    kind = np.pad(kind, pad, constant_values=FOIL)
+    out_line = ndimage.distance_transform_edt(~np.pad(line, pad)) * scale
+    away = np.where(kind == FOIL, out_line, np.pad(away, pad))
+    step = np.abs(away[y + pad, x + pad][..., None] - NEON_STEPS).argmin(axis=2)
+    return (kind[y + pad, x + pad] * 32 + step).astype(np.uint8)
+
+
+neon = bake_neon(mat, black, STICKER_SIZE, (cx, cy), scale * NEON_RADIUS / STICKER_RADIUS)
+
+
 def texel(p):  # logo pixel -> column, row from the top
     return (p[0] - cx) * scale + STICKER_SIZE / 2, (p[1] - cy) * scale + STICKER_SIZE / 2
 
@@ -138,6 +186,9 @@ mirror = 2 * texel((AXIS, 0))[0]
     f"#define LOGO_PUPIL_W {PUPIL_SIZE[0] * scale:.2f}f\n#define LOGO_PUPIL_H {PUPIL_SIZE[1] * scale:.2f}f\n"
     f"#define LOGO_GLINT_X {gx:.2f}f\n#define LOGO_GLINT_Y {gy:.2f}f\n"
     f"#define LOGO_GLINT_R {GLINT_R * scale:.2f}f\n#define LOGO_RING_R {RING_R * scale:.2f}f\n\n"
+    f"// Pixels of logo_neon per pixel of logo_sticker; both have the same center.\n"
+    f"#define LOGO_NEON_SCALE {NEON_RADIUS / STICKER_RADIUS:.4f}f\n\n"
     + table("logo_label", LABEL_SIZE, label_map) + "\n"
-    + table("logo_sticker", STICKER_SIZE, sticker))
+    + table("logo_sticker", STICKER_SIZE, sticker) + "\n"
+    + table("logo_neon", STICKER_SIZE, neon))
 print(f"data/logo.h: scale {scale:.3f}, center {cx:.0f},{cy:.0f}")

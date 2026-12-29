@@ -1,6 +1,10 @@
 .DS_Store
 .worktrees/
 .claude/
+/build/
 sim/build/
 sim/build-san/
 eyesim.bmp
+
+# WiFi and OTA passwords, see wifi_secrets.example.h
+wifi_secrets.h

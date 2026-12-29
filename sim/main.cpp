@@ -291,9 +291,9 @@ static void draw() {
 
 // The single list of controls, for the overlay and for the terminal.
 static const struct { const char *key, *text; } kControls[] = {
-    {"drag", "on a display: left/right = eye, other = turn the record or cat"},
+    {"drag", "on a display: left/right = eye, other = turn the record or cat, stir trippy"},
     {"<- ->", "previous / next eye"},
-    {"up dn", "flick the right edge of the record or cat"},
+    {"up dn", "flick the right edge of the record or cat, or trippy"},
     {"v", "view (head, eyes, photo, panels, raw)"},
     {"a", "ambient light (room, dusk, night)"},
     {"n", "serial 'n' to the board under the mouse"},
