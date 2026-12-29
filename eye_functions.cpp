@@ -1,7 +1,7 @@
 // Scanline-streaming renderer for the Uncanny Eyes.
 // Reads baked eye graphics (sclera / iris / upper / lower) from PROGMEM,
-// computes per-pixel values, and pushes them through display_async in
-// QSPI_ASYNC_CHUNK_PX-sized chunks. Single-eye, single-display variant.
+// computes per-pixel values, and enlarges them into the DMA buffers of
+// display_async. Single-eye, single-display variant.
 //
 // Originally written by Phil Burgess / Paint Your Dragon for Adafruit
 // Industries (MIT license). Adapted to this project's single-eye Waveshare
@@ -11,6 +11,7 @@
 // EyeRuntime is visible.
 
 #include <Arduino.h>
+#include <string.h>
 #include "config.h"
 #include "eyes.h"
 #include "eye_runtime.h"
@@ -31,15 +32,11 @@ void eye_renderer_set_active(const EyeRuntime* e) {
 // major reaction of the eye plus the continuous smaller adjustments.
 uint16_t oldIris = 110, newIris = 110;
 
-// Row-expand line buffers (defined in esp32-kitty-augen.ino).
+// One rendered source line (defined in esp32-kitty-augen.ino).
 extern uint16_t line_src[];
-extern uint16_t line_dst[];
 
 #include "display_async.h"
 #include "display_sketch.h"
-
-static uint16_t s_chunk_buf[QSPI_ASYNC_CHUNK_PX];
-static uint32_t s_chunk_fill = 0;
 
 #if DISPLAY_ROTATE_CCW90
 // Software 90° CCW rotation: the CO5300 panel cannot rotate in hardware
@@ -56,15 +53,11 @@ static_assert(EYE_GALLERY_MAX_SCREEN_H <= EYE_GALLERY_MAX_SCREEN_W,
 static void drawEyeColumn(uint32_t sx, uint32_t scleraYsave, uint32_t scleraX,
                           int32_t irisX, uint32_t iScale,
                           uint32_t uT, uint32_t lT);
-static void expandColumn(const uint16_t* src, uint16_t* dst, uint16_t screen_h);
 #else
 static void drawEyeRow(uint32_t sy, uint32_t scleraXsave, uint32_t scleraY,
                        int32_t irisY, uint32_t iScale,
                        uint32_t uT, uint32_t lT);
-static void expandRow(const uint16_t* src, uint16_t* dst, uint16_t screen_w);
 #endif
-static void emitRow(const uint16_t* dst);
-static void emitRowFlushTail();
 static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
                     uint32_t uT, uint32_t lT);
 static void frame(uint16_t iScale);
@@ -134,6 +127,52 @@ static inline uint32_t dim(uint32_t p, uint32_t light) {
          ((((p & 0x07E0) * light + 0x0200) >> 5) & 0x07E0);
 }
 
+// --- Enlarging ---------------------------------------------------------------
+// Turns one rendered line of n pixels into one panel row in panel byte order.
+// Nearest neighbour; anything smoother only has to replace this function and the
+// repetition of rows in emitLine().
+static void scaleLine(const uint16_t* src, uint16_t n, uint16_t* dst) {
+  static uint16_t source_of[RENDER_WIDTH];  // panel pixel -> source pixel
+  static uint16_t source_n = 0;
+  if (source_n != n) {
+    source_n = n;
+    for (uint32_t i = 0; i < RENDER_WIDTH; i++) source_of[i] = i * n / RENDER_WIDTH;
+  }
+  for (uint32_t i = 0; i < RENDER_WIDTH; i++) dst[i] = __builtin_bswap16(src[source_of[i]]);
+}
+
+static uint16_t* s_chunk      = nullptr;
+static uint32_t  s_chunk_rows = 0;
+
+static void submitRows() {
+  if (!s_chunk) return;
+  display_pixelsSubmitChunk(s_chunk_rows * RENDER_WIDTH);
+  s_chunk      = nullptr;
+  s_chunk_rows = 0;
+}
+
+// Where the next panel row goes. The row before stays readable.
+static uint16_t* nextPanelRow() {
+  if (s_chunk_rows == QSPI_ASYNC_CHUNK_ROWS) submitRows();
+  if (!s_chunk) s_chunk = display_pixelsAcquireChunk();
+  return s_chunk + RENDER_WIDTH * s_chunk_rows++;
+}
+
+// Sends line number i of the picture, which has `lines` lines of n pixels, as often
+// as it takes to fill the panel.
+static void emitLine(uint32_t i, uint32_t lines, uint16_t n) {
+  static uint32_t accum;
+  if (i == 0) accum = 0;
+  const uint16_t* row = nullptr;
+  for (accum += RENDER_HEIGHT; accum >= lines; accum -= lines) {
+    uint16_t* next = nextPanelRow();
+    if (row) memcpy(next, row, RENDER_WIDTH * sizeof(uint16_t));
+    else scaleLine(line_src, n, next);
+    row = next;
+  }
+  PERF_LAP(PERF_SCALE);
+}
+
 #if DISPLAY_ROTATE_CCW90
 // 90° CCW rotation: feed the chip's row-major framebuffer with image
 // columns read right-to-left. Panel row 0 = image column W-1 (rightmost);
@@ -150,28 +189,17 @@ static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
   const int32_t  irisXsave   = (int32_t)scleraX -
                                (g_eye->sclera_width - g_eye->iris_width) / 2;
 
-  // Source columns iterate right-to-left. Each rendered+expanded source
-  // column produces one panel row; Bresenham horizontal replication fills
-  // the remaining panel rows that this source column spans (mirrors the
-  // vertical replication in the row-major path).
-  int32_t hAccum = 0;
+  // Source columns iterate right-to-left; each becomes one or more panel rows.
   for (int32_t sx = (int32_t)g_eye->screen_w - 1; sx >= 0; sx--) {
     eye_gallery_check_fast_touch();
     PERF_LAP(PERF_TOUCH);
     drawEyeColumn((uint32_t)sx, scleraYsave, scleraX + (uint32_t)sx,
                   irisXsave + sx, iScale, uT, lT);
     PERF_LAP(PERF_RENDER);
-    expandColumn(line_src, line_dst, g_eye->screen_h);
-    PERF_LAP(PERF_EXPAND);
-    emitRow(line_dst);
-    hAccum += (int32_t)RENDER_WIDTH - (int32_t)g_eye->screen_w;
-    while (hAccum >= (int32_t)g_eye->screen_w) {
-      hAccum -= (int32_t)g_eye->screen_w;
-      emitRow(line_dst);
-    }
+    emitLine(g_eye->screen_w - 1 - sx, g_eye->screen_w, g_eye->screen_h);
   }
 
-  emitRowFlushTail();
+  submitRows();
   display_pixelsEnd();
 }
 #else
@@ -186,24 +214,16 @@ static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
   int32_t        irisY       = (int32_t)scleraY -
                          (g_eye->sclera_height - g_eye->iris_height) / 2;
 
-  int32_t vAccum = 0;
   for (uint32_t sy = 0; sy < g_eye->screen_h; sy++) {
     eye_gallery_check_fast_touch();
     PERF_LAP(PERF_TOUCH);
     drawEyeRow(sy, scleraXsave, scleraY + sy, irisY + (int32_t)sy,
                iScale, uT, lT);
     PERF_LAP(PERF_RENDER);
-    expandRow(line_src, line_dst, g_eye->screen_w);
-    PERF_LAP(PERF_EXPAND);
-    emitRow(line_dst);
-    vAccum += (int32_t)RENDER_HEIGHT - (int32_t)g_eye->screen_h;
-    while (vAccum >= (int32_t)g_eye->screen_h) {
-      vAccum -= g_eye->screen_h;
-      emitRow(line_dst);
-    }
+    emitLine(sy, g_eye->screen_h, g_eye->screen_w);
   }
 
-  emitRowFlushTail();
+  submitRows();
   display_pixelsEnd();
 }
 #endif
@@ -250,19 +270,6 @@ static void drawEyeColumn(uint32_t sx, uint32_t scleraYsave, uint32_t scleraX,
     line_src[sy] = (uint16_t)p;
   }
 }
-
-static void expandColumn(const uint16_t* src, uint16_t* dst, uint16_t screen_h) {
-  uint16_t sy     = 0;
-  int32_t  vAccum = 0;
-  for (uint16_t ry = 0; ry < RENDER_HEIGHT; ry++) {
-    dst[ry] = src[sy];
-    vAccum += screen_h;
-    while (vAccum >= (int32_t)RENDER_HEIGHT) {
-      vAccum -= RENDER_HEIGHT;
-      sy++;
-    }
-  }
-}
 #else
 static void drawEyeRow(uint32_t sy, uint32_t scleraXsave, uint32_t scleraY,
                        int32_t irisY, uint32_t iScale,
@@ -307,39 +314,7 @@ static void drawEyeRow(uint32_t sy, uint32_t scleraXsave, uint32_t scleraY,
     line_src[sx] = (uint16_t)p;
   }
 }
-
-static void expandRow(const uint16_t* src, uint16_t* dst, uint16_t screen_w) {
-  uint16_t sx     = 0;
-  int32_t  hAccum = 0;
-  for (uint16_t rx = 0; rx < RENDER_WIDTH; rx++) {
-    dst[rx] = src[sx];
-    hAccum += screen_w;
-    while (hAccum >= (int32_t)RENDER_WIDTH) {
-      hAccum -= RENDER_WIDTH;
-      sx++;
-    }
-  }
-}
 #endif
-
-static void emitRow(const uint16_t* dst) {
-  for (uint32_t i = 0; i < RENDER_WIDTH; i++) {
-    s_chunk_buf[s_chunk_fill++] = dst[i];
-    if (s_chunk_fill == QSPI_ASYNC_CHUNK_PX) {
-      PERF_LAP(PERF_EMIT);
-      display_pixelsQueueChunk(s_chunk_buf, s_chunk_fill);
-      s_chunk_fill = 0;
-    }
-  }
-  PERF_LAP(PERF_EMIT);
-}
-
-static void emitRowFlushTail() {
-  if (s_chunk_fill) {
-    display_pixelsQueueChunk(s_chunk_buf, s_chunk_fill);
-    s_chunk_fill = 0;
-  }
-}
 
 static const uint8_t ease[] = {
   0,  0,  0,  0,  0,  0,  0,  1,  1,  1,  1,  1,  2,  2,  2,  3,

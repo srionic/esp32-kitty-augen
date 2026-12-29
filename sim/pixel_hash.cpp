@@ -10,7 +10,7 @@
 #include "eye_functions.cpp"
 
 uint16_t  line_src[EYE_GALLERY_MAX_SCREEN_W];
-uint16_t  line_dst[RENDER_WIDTH];
+uint16_t  line_dst[RENDER_WIDTH];  // used by older commits
 EyeState  eye;
 uint8_t   g_eye_side;
 uint32_t  startTime;  // used by older commits
@@ -55,13 +55,18 @@ static void hash_pixel(uint16_t p) {
   s_hash = (s_hash ^ p) * 0x100000001b3ull;
   s_pixels++;
 }
-#ifdef DISPLAY_ASYNC_BE_CHUNKS
-static uint16_t s_chunk[QSPI_ASYNC_CHUNK_PX];
-uint16_t* display_pixelsAcquireChunk(void) { return s_chunk; }
+#ifdef QSPI_ASYNC_CHUNK_ROWS
+// Two buffers like the real driver; acquiring one spoils its old content.
+static uint16_t s_chunk_mem[2][QSPI_ASYNC_CHUNK_PX];
+static int      s_slot;
+uint16_t*       display_pixelsAcquireChunk(void) {
+  memset(s_chunk_mem[s_slot], 0xA5, sizeof(s_chunk_mem[0]));
+  return s_chunk_mem[s_slot];
+}
 void display_pixelsSubmitChunk(uint32_t len) {
   if (len > QSPI_ASYNC_CHUNK_PX) abort();
-  for (uint32_t i = 0; i < len; i++) hash_pixel(__builtin_bswap16(s_chunk[i]));
-  memset(s_chunk, 0xA5, sizeof(s_chunk));  // stale pixels must not be relied on
+  for (uint32_t i = 0; i < len; i++) hash_pixel(__builtin_bswap16(s_chunk_mem[s_slot][i]));
+  s_slot ^= 1;
 }
 #else
 void display_pixelsQueueChunk(const uint16_t* px, uint32_t len) {

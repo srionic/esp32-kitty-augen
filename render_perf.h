@@ -11,10 +11,8 @@ enum RenderPhase : uint8_t {
   PERF_OTHER,   // animation, sync, lids, address window
   PERF_TOUCH,   // interrupt pin check per source column
   PERF_RENDER,  // drawEyeColumn / drawEyeRow
-  PERF_EXPAND,  // expandColumn / expandRow
-  PERF_EMIT,    // emitRow
+  PERF_SCALE,   // enlarging to panel rows in the DMA buffer
   PERF_WAIT,    // CPU idle until a DMA buffer is free
-  PERF_SWAP,    // byte swap into the DMA buffer
   PERF_QUEUE,   // handing the transfer to the SPI driver
   PERF_PHASES
 };

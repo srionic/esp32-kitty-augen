@@ -34,11 +34,8 @@
 #define QSPI_ASYNC_CLOCK_HZ 40000000
 #define QSPI_ASYNC_HOST     SPI2_HOST
 
-// Task 2 moved the real define into config.h; this #ifndef is now an
-// inert guard kept as self-documentation of the assumption.
-#ifndef QSPI_ASYNC_CHUNK_PX
-#define QSPI_ASYNC_CHUNK_PX 1024
-#endif
+// Limit of the bus as the library sets it up (max_transfer_sz).
+static_assert(QSPI_ASYNC_CHUNK_PX * 2 <= 1024 * 16 + 8, "chunk too large for the SPI bus");
 
 static spi_device_handle_t   s_handle;
 static uint16_t             *s_dma_buf[2];
@@ -102,7 +99,7 @@ void display_pixelsBegin(void) {
   // s_inflight[] is already {false,false} from the last display_pixelsEnd.
 }
 
-void display_pixelsQueueChunk(const uint16_t *px, uint32_t len) {
+uint16_t *display_pixelsAcquireChunk(void) {
   const uint8_t slot = s_buf_idx;
 
   // Wait on the previous transfer into this slot before reusing its buffer.
@@ -114,13 +111,11 @@ void display_pixelsQueueChunk(const uint16_t *px, uint32_t len) {
   }
   PERF_LAP(PERF_WAIT);
 
-  // CPU byte-swap host->BE RGB565 into the DMA-capable slot buffer.
-  uint16_t *dst = s_dma_buf[slot];
-  for (uint32_t i = 0; i < len; i++) {
-    const uint16_t p = px[i];
-    dst[i] = (uint16_t)((p << 8) | (p >> 8));
-  }
-  PERF_LAP(PERF_SWAP);
+  return s_dma_buf[slot];
+}
+
+void display_pixelsSubmitChunk(uint32_t len) {
+  const uint8_t slot = s_buf_idx;
 
   // Transcribed from Arduino_ESP32QSPI.cpp writePixels() at lines 333-344
   // of the installed library. Keep in sync with the library if upgraded.
@@ -138,7 +133,7 @@ void display_pixelsQueueChunk(const uint16_t *px, uint32_t len) {
     s_trans[slot].address_bits = 0;
     s_trans[slot].dummy_bits   = 0;
   }
-  s_trans[slot].base.tx_buffer = dst;
+  s_trans[slot].base.tx_buffer = s_dma_buf[slot];
   s_trans[slot].base.length    = len * 16;  // bits.
 
   esp_err_t rc = spi_device_queue_trans(s_handle, &s_trans[slot].base, portMAX_DELAY);

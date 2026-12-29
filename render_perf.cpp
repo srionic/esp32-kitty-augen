@@ -8,7 +8,7 @@ static uint32_t    s_frames;
 
 #if RENDER_PROFILE
 static const char* const k_names[PERF_PHASES] = {
-    "other", "touch", "render", "expand", "emit", "wait", "swap", "queue"};
+    "other", "touch", "render", "scale", "wait", "queue"};
 static uint32_t s_phase_us[PERF_PHASES];
 static uint32_t s_lap_us;
 
