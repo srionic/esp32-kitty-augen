@@ -937,8 +937,9 @@ static inline uint16_t acid_px(const Px& p) {
 }
 
 // --- Sticker ---------------------------------------------------------------
-// The whole logo on glitter foil. The pupils follow the shared gaze, the lids blink,
-// now and then the cat winks, and a star flares up on the foil or the teeth.
+// The whole logo on glitter foil, or on black with only the grin glittering. It turns
+// once to the left, winks, turns once to the right, winks with the other eye. The pupils
+// follow the shared gaze, the lids blink, and stars flare up on the glitter.
 
 static struct {
   bool    ready;          // s_mem.sticker, top and bottom
@@ -947,11 +948,12 @@ static struct {
   uint8_t cell[FX_SIZE];  // pixel -> flake
   // Per eye, 1/16 pixels: pupil and glint.
   int32_t px[2], py, kx, ky, gx[2], gy;
-  int32_t star_x, star_y, star;  // position in pixels; size, 0 = none
+  int32_t star_x, star_y, star;  // position on the display in pixels; size, 0 = none
+  int32_t sn, cs;
   uint8_t root[64];       // sqrt * 16
 } s_st;
 
-static void sticker_begin(const FxFrame& f) {
+static void sticker_begin(const FxFrame& f, bool black) {
   if (!s_st.ready) {
     s_st.ready = true;
     static_assert(LOGO_STICKER_SIZE == FX_SIZE, "tools/make_logo.py: STICKER_SIZE");
@@ -967,15 +969,21 @@ static void sticker_begin(const FxFrame& f) {
     }
     for (int i = 0; i < 64; i++) s_st.root[i] = (uint8_t)lroundf(sqrtf(i) * 16);
   }
-  glitter_begin(cycle(f.t, 5200) + 0.15f * fsin(cycle(f.t, 3100)), f.t);
+  // 6 s: rest and wink, then one turn. Every other time to the right.
+  const uint32_t in    = f.t % 6000;
+  const bool     right = f.t / 6000 % 2;
+  const float    turns = smooth(1700, 5900, in) * (right ? -1 : 1);  // > 0: to the left
+  s_st.sn = (int32_t)lroundf(sinf(turns * 2 * kPi) * 16384);  // the table would jerk
+  s_st.cs = (int32_t)lroundf(cosf(turns * 2 * kPi) * 16384);
+  glitter_begin(turns + cycle(f.t, 5200), f.t);
+  if (black) memset(s_gt.foil, 0, sizeof(s_gt.foil));
 
-  // Both eyes blink together; the outer one also winks.
-  const float wink  = event(f.t, 11000, 650, 41);
-  const float shut  = wink < 0 ? 0 : smooth(0, 0.25f, wink) * (1 - smooth(0.7f, 1, wink));
-  const int   outer = s_side < 0 ? 0 : 1;
+  // Both eyes blink together, but wink one at a time; the displays mirror each other.
+  const float shut  = smooth(450, 600, in) * (1 - smooth(1050, 1250, in));
+  const int   winks = (s_side < 0) != right ? 0 : 1;
   for (int sx = 0; sx < FX_SIZE; sx++) {
     if (s_st.top[sx] == 255) continue;
-    const float open = f.open / 256.0f * ((sx < HALF ? 0 : 1) == outer ? 1 - shut : 1);
+    const float open = f.open / 256.0f * ((sx < HALF ? 0 : 1) == winks ? 1 - shut : 1);
     const float top = s_st.top[sx] - 2, bottom = s_st.bottom[sx] + 1;
     s_st.lid[sx] = (int16_t)((bottom + (top - bottom) * open) * 16);
   }
@@ -998,10 +1006,11 @@ static void sticker_begin(const FxFrame& f) {
     for (uint32_t n = f.t / 2600 * 16, i = 0; i < 16; i++) {
       const uint32_t h = hash32(n + i);
       const int x = 25 + h % 190, y = 25 + (h >> 12) % 190, m = s_mem.sticker[y][x];
-      if ((m != LOGO_GRIN * 32 && m != LOGO_FOIL * 32) ||  // not on a line
+      if ((m != LOGO_GRIN * 32 && (m != LOGO_FOIL * 32 || black)) ||  // not on a line
           (x - 120) * (x - 120) + (y - 120) * (y - 120) > 95 * 95) continue;
-      s_st.star_x = x;
-      s_st.star_y = y;
+      // It sticks to the turning logo, but its points stay upright.
+      s_st.star_x = 120 + (((x - 120) * s_st.cs + (y - 120) * s_st.sn) >> 14);
+      s_st.star_y = 120 + (((y - 120) * s_st.cs - (x - 120) * s_st.sn) >> 14);
       s_st.star   = (int32_t)(16 * sqrtf(26 * fsin(flare / 2)));
       break;
     }
@@ -1009,18 +1018,22 @@ static void sticker_begin(const FxFrame& f) {
 }
 
 static inline uint16_t sticker_px(const Px& p) {
-  const uint32_t t = s_mem.sticker[p.sy][p.sx];
+  // Position on the logo, 1/16 pixels from the top left.
+  const int32_t  x  = FX_SIZE * 8 + ((p.x * s_st.cs + p.y * s_st.sn) >> 11);
+  const int32_t  y  = FX_SIZE * 8 - ((p.y * s_st.cs - p.x * s_st.sn) >> 11);
+  const int      sx = clampi(x >> 4, 0, FX_SIZE - 1), sy = clampi(y >> 4, 0, FX_SIZE - 1);
+  const uint32_t t  = s_mem.sticker[sy][sx];
   uint16_t c;
   switch (t >> 5) {
     case LOGO_FUR: c = kLogoFur; break;
     case LOGO_EAR: c = kLogoEar; break;
     case LOGO_EYE: {
-      const int32_t y = p.sy * 16 + 8, x = p.sx * 16 + 8, below = y - s_st.lid[p.sx];
+      const int32_t below = y - s_st.lid[sx];
       if (below < -20) {
         c = kLogoFur;
         break;
       }
-      const int i = p.sx < HALF ? 0 : 1;
+      const int i = sx < HALF ? 0 : 1;
       const int32_t gx = x - s_st.gx[i], gy = y - s_st.gy;
       const int32_t g  = gx * gx + gy * gy;  // 1/256 square pixels
       static constexpr int32_t r1 = (int32_t)(LOGO_GLINT_R * LOGO_GLINT_R * 256);
@@ -1036,8 +1049,8 @@ static inline uint16_t sticker_px(const Px& p) {
       break;
     }
     default: {
-      const int     row   = s_st.cell[p.sy];
-      const uint8_t flake = s_gt.flake[row & 63][(s_st.cell[p.sx] + s_gt.shift[row & 63]) & 63];
+      const int     row   = s_st.cell[sy];
+      const uint8_t flake = s_gt.flake[row & 63][(s_st.cell[sx] + s_gt.shift[row & 63]) & 63];
       c = (t >> 5) == LOGO_GRIN ? s_gt.grin[flake] : s_gt.foil[flake];
     }
   }
@@ -1078,7 +1091,8 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
     case FX_KALEIDO: kaleido_begin(f); break;
     case FX_VINYL:   vinyl_begin(f);   break;
     case FX_ACID:    acid_begin(f);    break;
-    case FX_STICKER: sticker_begin(f); break;
+    case FX_STICKER: sticker_begin(f, false); break;
+    case FX_STICKER_BLACK: sticker_begin(f, true); break;
   }
 }
 
@@ -1132,8 +1146,9 @@ static const Design k_designs[] = {
     FX_PIXEL(vinyl_px),
     FX_PIXEL(acid_px),
     FX_PIXEL(sticker_px),
+    FX_PIXEL(sticker_px),  // FX_STICKER_BLACK
 };
-static_assert(sizeof(k_designs) / sizeof(k_designs[0]) == FX_STICKER + 1, "one entry per FxId");
+static_assert(sizeof(k_designs) / sizeof(k_designs[0]) == FX_STICKER_BLACK + 1, "one entry per FxId");
 
 void fx_render_line(bool column, uint16_t index, uint16_t* out) {
   // The part of the line that is inside the round glass. The table is symmetric.

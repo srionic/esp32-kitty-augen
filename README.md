@@ -10,7 +10,7 @@ This repository previously targeted two 1.28" GC9A01 TFTs driven by an ESP32-WRO
 
 - Renders **one eye** (left or right, selected at compile time) full-panel 466×466 on the AMOLED, NN-stretched from the 240-baked asset via a row expander. Per-pixel iris / sclera / eyelid logic still runs at source resolution (57.6K ops/frame); horizontal + vertical nearest-neighbour duplication happens at render resolution.
 - Autonomous eye motion, autoblink, eyelid tracking, autonomous iris scaling — all preserved from the original.
-- **Runtime eye gallery:** six photorealistic 240² cat eyes baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`) and eleven computed designs (`fx_eyes.cpp`); **tap** the panel (CST9217) or send **`n`** / newline on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
+- **Runtime eye gallery:** six photorealistic 240² cat eyes baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`) and twelve computed designs (`fx_eyes.cpp`); **tap** the panel (CST9217) or send **`n`** / newline on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
 - **v2b:** Pixels leave the MCU through a **second `spi_device_handle_t`** on `SPI2_HOST` (DMA queue + ping-pong buffers in `display_async.cpp`), while `Arduino_CO5300` / `Arduino_ESP32QSPI` keep the cold path (`setAddrWindow`, init, `fillScreen`, brightness). The library bus is opened for sharing (`is_shared_interface=true`). See `docs/superpowers/specs/2026-04-19-v2b-async-qspi-design.md`.
 - **Frame rate:** 34-35 FPS with the almond eyes, 28-40 with the others, see [Performance](#performance).
 
@@ -182,7 +182,7 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 
 ### Computed eyes
 
-`fx_eyes.cpp` computes these designs live instead of reading baked images, so each costs only a few KB of flash. They come after the baked eyes: swipe back once from the first eye to get to the last one, `sticker`.
+`fx_eyes.cpp` computes these designs live instead of reading baked images, so each costs only a few KB of flash. They come after the baked eyes: swipe back once from the first eye to get to the last one, `sticker_black`.
 
 | Name | What it does |
 |------|--------------|
@@ -196,7 +196,8 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 | `kaleido` | Kaleidoscope with twelve mirrored wedges |
 | `vinyl` | Record at 33 rpm with the Grinsekatze sticker as its label: the logo on glitter foil; sometimes someone scratches |
 | `acid` | Flowing acid colors |
-| `sticker` | The whole Grinsekatze logo on glitter foil: the pupils follow the shared gaze, it blinks, and now and then it winks |
+| `sticker` | The whole Grinsekatze logo on glitter foil: turns once to the left, winks, turns once to the right, winks with the other eye; the pupils follow the shared gaze |
+| `sticker_black` | The same on black, only the grin glitters |
 
 Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that both boards share. **To add a design:** write a begin function (once per frame) and a pixel function (integers and table lookups only, it runs about 45,000 times per frame), add an `FxId`, a `case` in `fx_begin_frame()` and an entry in `k_designs`, and add a line to `FX` in `tools/gen_eye_gallery_bundles.py`.
 
@@ -212,7 +213,7 @@ Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that
 |----------------------------|------|
 | cheshire_almond, amber_almond, emerald_almond, ember_almond | `data/*AlmondEye.h` (generated, 240²) |
 | cheshire, amber | `data/cheshireEye.h`, `data/amberEye.h` (generated, 240²) |
-| glitch, disco, laser, tunnel, hypno, grin, symbols, kaleido, vinyl, acid, sticker | `fx_eyes.cpp` (computed, see above) |
+| glitch, disco, laser, tunnel, hypno, grin, symbols, kaleido, vinyl, acid, sticker, sticker_black | `fx_eyes.cpp` (computed, see above) |
 
 Not in the firmware, but ready to use: cheshire_full, amber_full, emerald_full, ember_full (generated, 240²) and cat, default, doe, dragon, goat, nauga, newt, nosclera, owl, terminator (128²).
 

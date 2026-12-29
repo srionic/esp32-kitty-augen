@@ -53,6 +53,7 @@ FX: list[tuple[str, str]] = [
     ("vinyl", "FX_VINYL"),
     ("acid", "FX_ACID"),
     ("sticker", "FX_STICKER"),
+    ("sticker_black", "FX_STICKER_BLACK"),
 ]
 
 INT_DEFINES = [
