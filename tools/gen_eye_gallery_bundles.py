@@ -53,7 +53,7 @@ FX: list[tuple[str, str]] = [
     ("vinyl", "FX_VINYL"),
     ("acid", "FX_ACID"),
     ("sticker", "FX_STICKER"),
-    ("sticker_black", "FX_STICKER_BLACK"),
+    # ("sticker_black", "FX_STICKER_BLACK"),  # not in the firmware
 ]
 
 INT_DEFINES = [
