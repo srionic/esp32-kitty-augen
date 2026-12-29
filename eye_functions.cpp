@@ -469,6 +469,7 @@ static void frame(uint16_t iScale) {
     f.gazeY = eyeY;
     f.pupil = use_sync_motion ? eye_anim_frame_pupil(t) : 512;
     f.open  = blinkOpen(t);
+    f.eye   = g_eye;
     fx_begin_frame(g_eye->fx, f);
     drawEye(0, 0, 0, 0, 0);
     return;

@@ -188,6 +188,7 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 | Name | What it does |
 |------|--------------|
 | `glitch` | Neon cat eye on a bad video connection: follows the shared gaze, blinks like an old TV being switched off, now and then a burst of errors |
+| `glitch_almond` | The same with the pointed pupil and the lids of the almond eyes; it uses their tables |
 | `disco` | Mirror ball; every tile reflects moving spotlights |
 | `laser` | Fan of beams that opens, closes and turns |
 | `tunnel` | Flight through frames that change shape |
@@ -216,7 +217,7 @@ Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that
 |----------------------------|------|
 | cheshire_almond, amber_almond, emerald_almond, ember_almond | `data/*AlmondEye.h` (generated, 240²) |
 | cheshire, amber | `data/cheshireEye.h`, `data/amberEye.h` (generated, 240²) |
-| glitch, disco, laser, tunnel, hypno, symbols, kaleido, vinyl, acid, sticker | `fx_eyes.cpp` (computed, see above) |
+| glitch, glitch_almond, disco, laser, tunnel, hypno, symbols, kaleido, vinyl, acid, sticker | `fx_eyes.cpp` (computed, see above) |
 
 Not in the firmware, but ready to use: cheshire_full, amber_full, emerald_full, ember_full (generated, 240²) and cat, default, doe, dragon, goat, nauga, newt, nosclera, owl, terminator (128²).
 
@@ -324,7 +325,7 @@ The computed eyes (`fx_eyes.cpp`), measured on the left board for 5 seconds each
 | `acid` | 14.9 | **32.2** | 31.4 ms | 8.0 ms | 5.8 ms |
 | `sticker` | - | **31.8** | 33.9 ms | - | - |
 
-The glitter label of `vinyl` is newer, only its frame rate was measured. Selecting `glitch`, `symbols` or `vinyl` takes one slow frame (about 90, 130 and 75 ms), because their tables are computed then. `glitch` keeps its iris in PSRAM (173 KB). About 98 KB of internal heap stay free with WiFi running.
+The glitter label of `vinyl` is newer, only its frame rate was measured. Selecting `glitch`, `symbols` or `vinyl` takes one slow frame (about 90, 130 and 75 ms), because their tables are computed then. `glitch` keeps its iris in PSRAM (173 KB). `glitch_almond` does too (161 KB) and has not been measured yet. About 98 KB of internal heap stay free with WiFi running.
 
 Where the time goes with `cheshire_almond`, in ms per frame:
 

@@ -17,6 +17,7 @@
 #include "eye_side.h"
 #include "config.h"
 #include "data/logo.h"
+#include "eye_runtime.h"
 #include "fx_eyes.h"
 
 // The Arduino core builds with -Os; the pixel loops need speed.
@@ -198,24 +199,117 @@ static inline void to_polar(int32_t x, int32_t y, int32_t* r, int32_t* a) {
 
 static int s_side;  // -1 = left, 1 = right eye; for designs that mirror
 
-// --- Glitch cat ------------------------------------------------------------
+// --- Glitch cats -----------------------------------------------------------
 // A neon cat eye on a bad video connection. Mostly calm; in bursts, bands of it
-// jump sideways and the color channels drift apart.
+// jump sideways and the color channels drift apart. FX_GLITCH fills the glass with
+// a round iris, FX_GLITCH_ALMOND has the shape of the almond eyes.
 
+// Used by both, only one is on show.
 static struct {
   uint16_t fiber[1024];
   uint16_t bright[1024];  // 52 .. 256
+  bool     ready;
+  int16_t  shift[FX_SIZE];
+  uint8_t  split[FX_SIZE];
+  uint8_t  light[FX_SIZE];
+  uint8_t  mode[FX_SIZE];  // 1 = swapped channels, 2 = noise
+  uint32_t noise;
+} s_gs;
+
+static constexpr uint16_t kScanColor = 0xCFFF;  // bright line while blinking
+
+static void glitch_tables(void) {
+  if (s_gs.ready) return;
+  s_gs.ready = true;
+  for (int i = 0; i < 1024; i++) {
+    s_gs.fiber[i] = (uint16_t)((i * 40 + (s_sin[(i * 13) & 1023] * 489 >> 14) +
+                                (s_sin[(i * 29 + 200) & 1023] * 230 >> 14)) & 1023);
+    s_gs.bright[i] = (uint16_t)(154 + (s_sin[i] * 102 >> 14));
+  }
+}
+
+// How far the bands of a burst are displaced, in units of the design.
+struct GlitchSize {
+  uint8_t split, split_range, split_more, shift;
+};
+
+static void glitch_bands(uint32_t t, const GlitchSize& size) {
+  s_gs.noise = t / 40;
+  const float burst = event(t, 3200, 750, 11);
+  const uint32_t step = t / 85;
+  int      sy     = 0;
+  uint32_t band   = 0;
+  while (sy < FX_SIZE) {
+    const uint32_t h1   = hash32(step * 131 + band++);
+    const int      rows = burst >= 0 ? 6 + (int)(h1 % 34) : FX_SIZE;
+    int            shift = 0, split = 3, mode = 0;
+    if (burst >= 0) {
+      split = size.split + (int)((h1 >> 8) % size.split_range);
+      if (((h1 >> 12) & 3) == 0) {
+        shift = (int)((h1 >> 16) % (2 * size.shift)) - size.shift;
+        split += size.split_more;
+        if (((h1 >> 24) & 3) == 0) mode = 1;
+        else if (((h1 >> 24) & 7) == 1) mode = 2;
+      }
+    }
+    for (int i = 0; i < rows && sy < FX_SIZE; i++, sy++) {
+      s_gs.shift[sy] = (int16_t)shift;
+      s_gs.split[sy] = (uint8_t)split;
+      s_gs.mode[sy]  = (uint8_t)mode;
+      // Scan lines, and a soft bright bar that slowly rolls down.
+      const float bar = fabsf(cycle(t, 5200) * 1.4f - 0.2f - sy / (float)FX_SIZE);
+      s_gs.light[sy]  = (uint8_t)((sy % 4 < 2 ? 200 : 140) + 55 * (1 - smooth(0, 0.09f, bar)));
+    }
+  }
+}
+
+static inline uint16_t glitch_noise(int sx, int sy) {
+  const int32_t n = hash32((uint32_t)(sx / 4 * 977 + sy / 2) + s_gs.noise * 7919) & 255;
+  return rgb(n >> 1, n >> 2, n >> 1);
+}
+
+// The row after the last one of the band that begins at sy. Rows of one band share
+// shift, split and mode.
+static inline int band_end(int sy, int to) {
+  int end = sy + 1;
+  while (end < to && s_gs.shift[end] == s_gs.shift[sy] && s_gs.split[end] == s_gs.split[sy] &&
+         s_gs.mode[end] == s_gs.mode[sy]) {
+    end++;
+  }
+  return end;
+}
+
+static inline uint16_t glitch_rgb(int32_t r, int32_t g, int32_t b, int sy) {
+  const int32_t l = s_gs.light[sy];
+  return s_gs.mode[sy] == 1 ? rgb(g * l >> 8, (b >> 1) * l >> 8, r * l >> 8)
+                            : rgb(r * l >> 8, g * l >> 8, b * l >> 8);
+}
+
+// The same for the rows from .. to - 1 of one column, all in one band.
+static void glitch_mix(const uint8_t (*c)[FX_SIZE], int from, int to, uint16_t* out) {
+  const int            mode = s_gs.mode[from];
+  const uint8_t* const r = c[mode ? 1 : 0];
+  const uint8_t* const g = c[mode ? 2 : 1];
+  const uint8_t* const b = c[mode ? 0 : 2];
+  for (int sy = from; sy < to; sy++) {
+    const uint32_t l = s_gs.light[sy];  // * 256, the packing drops the rest
+    out[sy] = (uint16_t)((r[sy] * l & 0xF800) | ((g[sy] >> mode) * l >> 5 & 0x07E0) |
+                         (b[sy] * l >> 11));
+  }
+}
+
+template <uint16_t (*pixel)(const Px&)>
+static void render_column(int sx, int from, int to, uint16_t* out);
+
+// --- Glitch cat, round
+
+static struct {
   uint8_t  col[3][129];
   bool     ready;
   int32_t  cx, cy;
   int32_t  kx, ky;  // slit, * 2^20
   int32_t  half;    // visible half height
   bool     blink;
-  int16_t  shift[FX_SIZE];
-  uint8_t  split[FX_SIZE];
-  uint8_t  light[FX_SIZE];
-  uint8_t  mode[FX_SIZE];  // 1 = swapped channels, 2 = noise
-  uint32_t noise;
   // The iris without pupil, [channel][column][row], in PSRAM. nullptr = no memory.
   uint8_t* iris;
   // Per row: y * y * ky and the row of the iris.
@@ -226,7 +320,7 @@ static struct {
 static inline int32_t iris_color(int32_t x, int32_t y, int ch) {
   int32_t r, a;
   to_polar(x, y, &r, &a);
-  return s_gl.col[ch][r >= 1024 ? 128 : r >> 3] * s_gl.bright[(s_gl.fiber[a >> 2] + r) & 1023] >> 8;
+  return s_gl.col[ch][r >= 1024 ? 128 : r >> 3] * s_gs.bright[(s_gs.fiber[a >> 2] + r) & 1023] >> 8;
 }
 
 // Position in the stored iris, 0 .. FX_SIZE - 1, for a coordinate as in to_polar().
@@ -237,11 +331,7 @@ static inline int iris_index(int32_t v) {
 static void glitch_begin(const FxFrame& f) {
   if (!s_gl.ready) {
     s_gl.ready = true;
-    for (int i = 0; i < 1024; i++) {
-      s_gl.fiber[i] = (uint16_t)((i * 40 + (s_sin[(i * 13) & 1023] * 489 >> 14) +
-                                  (s_sin[(i * 29 + 200) & 1023] * 230 >> 14)) & 1023);
-      s_gl.bright[i] = (uint16_t)(154 + (s_sin[i] * 102 >> 14));
-    }
+    glitch_tables();
     for (int i = 0; i <= 128; i++) {
       const float m   = smooth(0.25f, 0.85f, i / 128.0f);
       s_gl.col[0][i] = (uint8_t)(255 * (1 - m) + 15 * m);
@@ -261,39 +351,13 @@ static void glitch_begin(const FxFrame& f) {
   s_gl.ky    = (int32_t)(1048576.0f / (h * h));
   s_gl.blink = f.open < 250;
   s_gl.half  = f.open * 250 / 256;
-  s_gl.noise = f.t / 40;
   for (int sy = 0; sy < FX_SIZE; sy++) {
     const int32_t y = (FX_SIZE - 1 - 2 * sy) * 7 / 8 - s_gl.cy;
     s_gl.yy[sy]     = y * y * s_gl.ky;
     s_gl.iy[sy]     = (uint8_t)iris_index(y);
   }
 
-  const float burst = event(f.t, 3200, 750, 11);
-  const uint32_t step = f.t / 85;
-  int      sy     = 0;
-  uint32_t band   = 0;
-  while (sy < FX_SIZE) {
-    const uint32_t h1   = hash32(step * 131 + band++);
-    const int      rows = burst >= 0 ? 6 + (int)(h1 % 34) : FX_SIZE;
-    int            shift = 0, split = 3, mode = 0;
-    if (burst >= 0) {
-      split = 6 + (int)((h1 >> 8) % 14);
-      if (((h1 >> 12) & 3) == 0) {
-        shift = (int)((h1 >> 16) % 150) - 75;
-        split += 8;
-        if (((h1 >> 24) & 3) == 0) mode = 1;
-        else if (((h1 >> 24) & 7) == 1) mode = 2;
-      }
-    }
-    for (int i = 0; i < rows && sy < FX_SIZE; i++, sy++) {
-      s_gl.shift[sy] = (int16_t)shift;
-      s_gl.split[sy] = (uint8_t)split;
-      s_gl.mode[sy]  = (uint8_t)mode;
-      // Scan lines, and a soft bright bar that slowly rolls down.
-      const float bar = fabsf(cycle(f.t, 5200) * 1.4f - 0.2f - sy / (float)FX_SIZE);
-      s_gl.light[sy]  = (uint8_t)((sy % 4 < 2 ? 200 : 140) + 55 * (1 - smooth(0, 0.09f, bar)));
-    }
-  }
+  glitch_bands(f.t, {6, 14, 8, 75});
 }
 
 static inline int32_t glitch_channel(int32_t x, int32_t y, int ch) {
@@ -304,35 +368,19 @@ static inline int32_t glitch_channel(int32_t x, int32_t y, int ch) {
   return mask < 256 ? c * mask >> 8 : c;
 }
 
-static inline uint32_t glitch_noise(int sx, int sy) {
-  return hash32((uint32_t)(sx / 4 * 977 + sy / 2) + s_gl.noise * 7919) & 255;
-}
-
 // One pixel at a time, for rows. glitch_column() draws the same picture faster.
 static inline uint16_t glitch_px(const Px& p) {
   const int32_t ay = p.y < 0 ? -p.y : p.y;
   if (s_gl.blink) {  // blinks like an old TV being switched off
     if (ay > s_gl.half + 5) return 0;
-    if (ay > s_gl.half - 5) return 0xCFFF;
+    if (ay > s_gl.half - 5) return kScanColor;
   }
-  const int32_t x = p.x * 7 / 8 - s_gl.cx + s_gl.shift[p.sy];
+  const int32_t x = p.x * 7 / 8 - s_gl.cx + s_gs.shift[p.sy];
   const int32_t y = p.y * 7 / 8 - s_gl.cy;
-  const int32_t k = s_gl.split[p.sy];
-  if (s_gl.mode[p.sy] == 2) {
-    const int32_t n = glitch_noise(p.sx, p.sy);
-    return rgb(n >> 1, n >> 2, n >> 1);
-  }
-  int32_t r = glitch_channel(x + k, y, 0);
-  int32_t g = glitch_channel(x, y, 1);
-  int32_t b = glitch_channel(x - k, y, 2);
-  if (s_gl.mode[p.sy] == 1) {
-    const int32_t s = r;
-    r = g;
-    g = b >> 1;
-    b = s;
-  }
-  const int32_t l = s_gl.light[p.sy];
-  return rgb(r * l >> 8, g * l >> 8, b * l >> 8);
+  const int32_t k = s_gs.split[p.sy];
+  if (s_gs.mode[p.sy] == 2) return glitch_noise(p.sx, p.sy);
+  return glitch_rgb(glitch_channel(x + k, y, 0), glitch_channel(x, y, 1),
+                    glitch_channel(x - k, y, 2), p.sy);
 }
 
 // glitch_channel() for the rows from .. to - 1 of one column, where x is constant.
@@ -345,9 +393,6 @@ static void glitch_run(int32_t x, int from, int to, int ch, uint8_t* out) {
     else out[sy] = mask <= 0 ? 0 : (uint8_t)(iris[s_gl.iy[sy]] * mask >> 8);
   }
 }
-
-template <uint16_t (*pixel)(const Px&)>
-static void render_column(int sx, int from, int to, uint16_t* out);
 
 static void glitch_column(int sx, int from, int to, uint16_t* out) {
   if (!s_gl.iris) {
@@ -364,37 +409,177 @@ static void glitch_column(int sx, int from, int to, uint16_t* out) {
   }
   const int32_t x0 = (2 * sx - (FX_SIZE - 1)) * 7 / 8 - s_gl.cx;
   for (int sy = from; sy < to;) {
-    // Rows of one band share shift, split and mode.
-    int end = sy + 1;
-    while (end < to && s_gl.shift[end] == s_gl.shift[sy] && s_gl.split[end] == s_gl.split[sy] &&
-           s_gl.mode[end] == s_gl.mode[sy]) {
-      end++;
-    }
-    const int mode = s_gl.mode[sy];
+    const int end  = band_end(sy, to);
+    const int mode = s_gs.mode[sy];
     if (mode == 2) {
-      for (; sy < end; sy++) {
-        const int32_t n = glitch_noise(sx, sy);
-        out[sy]         = rgb(n >> 1, n >> 2, n >> 1);
-      }
+      for (; sy < end; sy++) out[sy] = glitch_noise(sx, sy);
       continue;
     }
-    const int32_t x = x0 + s_gl.shift[sy], k = s_gl.split[sy];
+    const int32_t x = x0 + s_gs.shift[sy], k = s_gs.split[sy];
     glitch_run(x + k, sy, end, 0, rgb_[0]);
     glitch_run(x, sy, end, 1, rgb_[1]);
     glitch_run(x - k, sy, end, 2, rgb_[2]);
-    const uint8_t* const r = rgb_[mode ? 1 : 0];
-    const uint8_t* const g = rgb_[mode ? 2 : 1];
-    const uint8_t* const b = rgb_[mode ? 0 : 2];
-    for (; sy < end; sy++) {
-      const uint32_t l = s_gl.light[sy];  // * 256, the packing drops the rest
-      out[sy] = (uint16_t)((r[sy] * l & 0xF800) | ((g[sy] >> mode) * l >> 5 & 0x07E0) |
-                           (b[sy] * l >> 11));
-    }
+    glitch_mix(rgb_, sy, end, out);
+    sy = end;
   }
   if (s_gl.blink) {
     for (int sy = from; sy < to; sy++) {
-      if (abs(FX_SIZE - 1 - 2 * sy) > s_gl.half - 5) out[sy] = 0xCFFF;
+      if (abs(FX_SIZE - 1 - 2 * sy) > s_gl.half - 5) out[sy] = kScanColor;
     }
+  }
+}
+
+// --- Glitch cat, almond
+// Uses the tables of the almond eyes: the iris follows the pointed pupil and the lids
+// continue the outline painted on the head.
+
+static struct {
+  uint8_t  col[3][128];   // from the center of the pupil to the rim, for this frame
+  bool     ready;
+  int32_t  cx, cy;
+  // Lid edges per column in 1/16 pixels from the top, and the depth of their shadow.
+  int16_t  top[FX_SIZE], bottom[FX_SIZE];
+  int32_t  shade;
+  float    drop;  // gap between the painted outline and the upper lid, pixels
+  bool     blink;
+  const EyeRuntime* eye;
+  int      size;  // width and height of the iris in pixels
+  // [column][row], in PSRAM: depth * 512 + brightness. nullptr = no memory.
+  uint16_t* iris;
+  int16_t  iy[FX_SIZE];  // per row: the row of the iris
+} s_ga;
+
+static constexpr int kScanEdge = 40;  // half height of the bright line, 1/16 pixels
+
+static inline uint16_t almond_texel(int col, int row) {
+  // The table has 127 for the thinnest pupil and 0 for the rim.
+  const uint32_t p = pgm_read_word(s_ga.eye->polar + row * s_ga.size + col);
+  const int32_t  q = 127 - (p & 127), a = p >> 7;
+  return (uint16_t)(q << 9 | s_gs.bright[(s_gs.fiber[a << 1] + q * 8) & 1023]);
+}
+static inline int32_t almond_color(uint32_t texel, int ch) {
+  return s_ga.col[ch][texel >> 9] * (texel & 511) >> 8;
+}
+
+// Column or row of the iris for a coordinate relative to its center.
+static inline int almond_index(int32_t v) { return clampi((v + s_ga.size) >> 1, 0, s_ga.size - 1); }
+
+static void almond_lids(const FxFrame& f) {
+  const EyeRuntime& e = *f.eye;
+  // As for the almond eyes: the upper lid sinks when the eye looks down.
+  const float target = e.lid_drop_max - (e.lid_drop_max - e.lid_drop_min) * f.gazeY / 1023.0f;
+  s_ga.drop          = (s_ga.drop * 3 + target) / 4;
+  s_ga.shade         = max((int32_t)1, e.lid_shade * 16 * f.open / 256);
+  s_ga.blink         = f.open < 250;
+  const int16_t* const top    = e.lid_curves + (s_side < 0 ? 0 : 2 * FX_SIZE);
+  const int16_t* const bottom = top + FX_SIZE;
+  const int32_t        drop   = (int32_t)(s_ga.drop * 16);
+  auto edge = [](const int16_t* curve, int i) { return (int32_t)(int16_t)pgm_read_word(curve + i); };
+  // Blinks like an old TV being switched off: the picture collapses to a straight line.
+  const int32_t line = (edge(top, HALF) + drop + edge(bottom, HALF)) / 2;
+  for (int i = 0; i < FX_SIZE; i++) {
+    s_ga.top[i]    = (int16_t)(line + (edge(top, i) + drop - line) * f.open / 256);
+    s_ga.bottom[i] = (int16_t)(line + (edge(bottom, i) - line) * f.open / 256);
+  }
+}
+
+static void almond_begin(const FxFrame& f) {
+  if (!s_ga.ready) {
+    s_ga.ready = true;
+    glitch_tables();
+    s_ga.eye   = f.eye;
+    s_ga.size  = f.eye->iris_width;
+    s_ga.drop  = (f.eye->lid_drop_min + f.eye->lid_drop_max) / 2.0f;
+    const int n = s_ga.size;
+    s_ga.iris   = (uint16_t*)ps_malloc(n * n * sizeof(uint16_t));
+    for (int i = 0; s_ga.iris && i < n * n; i++) s_ga.iris[i] = almond_texel(i / n, i % n);
+  }
+  s_ga.cx    = -(f.gazeX - 512) * 32 / 512 - 9 * s_side;
+  s_ga.cy    = (f.gazeY - 512) * 32 / 512;
+  almond_lids(f);
+
+  for (int sy = 0; sy < FX_SIZE; sy++) {
+    s_ga.iy[sy] = (int16_t)almond_index(2 * sy - (FX_SIZE - 1) + s_ga.cy);
+  }
+  // The depth of its edge makes the pupil; the colors start there.
+  const float pupil = 0.08f + 0.22f * f.pupil / 1024;
+  for (int i = 0; i < 128; i++) {
+    const float t = (i / 127.0f - pupil) / (1 - pupil);
+    const float m = smooth(0.12f, 0.62f, t), l = smooth(0, 0.045f, t);
+    s_ga.col[0][i] = (uint8_t)((255 * (1 - m) + 15 * m) * l);
+    s_ga.col[1][i] = (uint8_t)((13 * (1 - m) + 255 * m) * l);
+    s_ga.col[2][i] = (uint8_t)((160 * (1 - m) + 195 * m) * l);
+  }
+
+  glitch_bands(f.t, {7, 16, 9, 86});
+}
+
+// The lids jump along with the bands of the picture.
+static inline int lid_column(int sx, int sy) {
+  return clampi(sx + (s_gs.shift[sy] >> 1), 0, FX_SIZE - 1);
+}
+
+// Puts the lids over a finished pixel.
+static inline uint16_t almond_lid(uint16_t px, int column, int sy) {
+  const int32_t y  = sy * 16 + 8;
+  const int32_t du = y - s_ga.top[column], dl = s_ga.bottom[column] - y;
+  if (s_ga.blink && (abs(du) < kScanEdge || abs(dl) < kScanEdge)) return kScanColor;
+  if (du <= 0 || dl <= 0) return 0;
+  const int32_t d = min(du, dl * 4);
+  return d < s_ga.shade ? dim(px, d * 32 / s_ga.shade) : px;
+}
+
+static inline int32_t almond_channel(int32_t x, int sy, int ch) {
+  return almond_color(almond_texel(almond_index(x), s_ga.iy[sy]), ch);
+}
+
+// One pixel at a time, for rows. almond_column() draws the same picture faster.
+static inline uint16_t almond_px(const Px& p) {
+  const int lid = lid_column(p.sx, p.sy);
+  if (s_gs.mode[p.sy] == 2) return almond_lid(glitch_noise(p.sx, p.sy), lid, p.sy);
+  const int32_t x = p.x - s_ga.cx + s_gs.shift[p.sy];
+  const int32_t k = s_gs.split[p.sy];
+  const uint16_t c = glitch_rgb(almond_channel(x + k, p.sy, 0), almond_channel(x, p.sy, 1),
+                                almond_channel(x - k, p.sy, 2), p.sy);
+  return almond_lid(c, lid, p.sy);
+}
+
+// almond_channel() for the rows from .. to - 1 of one column, where x is constant.
+static void almond_run(int32_t x, int from, int to, int ch, uint8_t* out) {
+  const uint16_t* const iris = s_ga.iris + almond_index(x) * s_ga.size;
+  for (int sy = from; sy < to; sy++) out[sy] = (uint8_t)almond_color(iris[s_ga.iy[sy]], ch);
+}
+
+static void almond_column(int sx, int from, int to, uint16_t* out) {
+  if (!s_ga.iris) {
+    render_column<almond_px>(sx, from, to, out);
+    return;
+  }
+  static uint8_t rgb_[3][FX_SIZE];
+  const int32_t x0 = 2 * sx - (FX_SIZE - 1) - s_ga.cx;
+  for (int sy = from; sy < to;) {
+    const int begin = sy, end = band_end(sy, to);
+    // Only the rows between the lids need a picture.
+    const int lid  = lid_column(sx, sy);
+    const int open = clampi((s_ga.top[lid] + 8) >> 4, begin, end);
+    const int shut = clampi((s_ga.bottom[lid] + 7) >> 4, open, end);
+    for (; sy < open; sy++) out[sy] = 0;
+    if (s_gs.mode[begin] == 2) {
+      for (; sy < shut; sy++) out[sy] = glitch_noise(sx, sy);
+    } else if (sy < shut) {
+      const int32_t x = x0 + s_gs.shift[sy], k = s_gs.split[sy];
+      almond_run(x + k, sy, shut, 0, rgb_[0]);
+      almond_run(x, sy, shut, 1, rgb_[1]);
+      almond_run(x - k, sy, shut, 2, rgb_[2]);
+      glitch_mix(rgb_, sy, shut, out);
+      sy = shut;
+    }
+    for (; sy < end; sy++) out[sy] = 0;
+    // The lids change only the rows near their edges.
+    const int near  = max((int)(s_ga.shade >> 4), kScanEdge >> 4) + 1;
+    const int upper = min(open + near, end);
+    for (int i = max(open - near, begin); i < upper; i++) out[i] = almond_lid(out[i], lid, i);
+    for (int i = max(shut - near, upper); i < min(shut + near, end); i++) out[i] = almond_lid(out[i], lid, i);
   }
 }
 
@@ -1182,6 +1367,7 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
   }
   switch (fx) {
     case FX_GLITCH:  glitch_begin(f);  break;
+    case FX_GLITCH_ALMOND: almond_begin(f); break;
     case FX_DISCO:   disco_begin(f);   break;
     case FX_LASER:   laser_begin(f);   break;
     case FX_TUNNEL:  tunnel_begin(f);  break;
@@ -1247,8 +1433,9 @@ static const Design k_designs[] = {
     FX_PIXEL(acid_px),
     FX_PIXEL(sticker_px),
     FX_PIXEL(sticker_px),  // FX_STICKER_BLACK
+    {almond_column, render_row<almond_px>},
 };
-static_assert(sizeof(k_designs) / sizeof(k_designs[0]) == FX_STICKER_BLACK + 1, "one entry per FxId");
+static_assert(sizeof(k_designs) / sizeof(k_designs[0]) == FX_GLITCH_ALMOND + 1, "one entry per FxId");
 
 void fx_render_line(bool column, uint16_t index, uint16_t* out) {
   // The part of the line that is inside the round glass. The table is symmetric.
