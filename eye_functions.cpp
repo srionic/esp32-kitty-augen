@@ -277,7 +277,7 @@ static void drawEyeRow(uint32_t sy, uint32_t scleraXsave, uint32_t scleraY,
   uint16_t lidX = lidX_start;
 
   const uint16_t* const sclera_row =
-      g_eye->sclera + scleraY * g_eye->sclera_width;
+      g_eye->sclera ? g_eye->sclera + scleraY * g_eye->sclera_width : nullptr;
   const bool irisYok =
       (irisY >= 0) && (irisY < g_eye->iris_height);
   const uint16_t* const polar_row = irisYok
