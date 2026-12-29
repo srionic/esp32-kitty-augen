@@ -53,3 +53,47 @@ Budget per frame: 45.5 ms at 22 FPS, 33.3 ms at 30 FPS. At 240x240 this leaves a
 times the pixels of 240x240 and much more flash, of which about 800 KB are free.
 
 Measurements and how to repeat them: see "Performance" in the [README](../README.md).
+
+## Computed eyes (`fx_eyes.cpp`)
+
+Everything above was written for the baked eyes. The computed designs (disco ball, laser,
+grin, ...) read no eye images. They hand the renderer finished lines of 240 pixels, so they
+share only enlarging and sending with the baked eyes. Frame rates per design: see
+"Performance" in the README.
+
+| Change | Benefit for computed eyes |
+|---|---|
+| 1. Tables stored rotated | none, they read no tables from flash |
+| 2. Finer polar format | none, they have their own finer table in RAM |
+| 3. Lids once per column | none, they do not use these lids |
+| 4. Second core | **large**, see below |
+| Smooth enlarging | softer steps on hard edges (grin, symbols, laser); costs time and blurs fine patterns a little |
+
+- **Second core.** After `fx_begin_frame()` no line depends on another one, so two cores can
+  share the lines. Two things to watch: buffers that a design reuses for every line must
+  exist once per core, and `fx_begin_frame()` itself stays on one core unless it is split
+  too. That limits designs with a long prepare step (`acid`, `kaleido`).
+- **Higher resolution** needs no flash, but time and RAM. The polar table `s_polar` alone
+  grows from 58 KB at 240x240 to 102 KB at 320x320. About 165 KB of RAM were free after
+  static data when the designs were added, and WiFi needs part of that.
+
+### 233x233 instead of 240x240?
+
+Considered and **postponed** (2026-12-29). 466 / 2 = 233, so every source pixel would become
+an exact 2x2 block. At 240, 14 of the 240 rows and columns are shown once, the others twice.
+
+- **For:** even pixels in fine patterns (vinyl grooves, scan lines, joints of the disco ball).
+- **Against:** barely visible, as a panel pixel is about 0.1 mm wide. Only 6% fewer pixels,
+  estimated 1-2 ms per frame. 233 is odd, which puts the center on a pixel: the mirrored
+  tables, the half-resolution field of `acid` and several fixed sizes would have to change.
+- **Do it if** fine patterns shimmer on the real panel. If edges look too coarse instead,
+  smooth enlarging or a higher resolution helps more.
+
+The photorealistic eyes would have to be rendered again, including their lid curves. The
+128x128 eyes gain nothing.
+
+### Order for the computed eyes
+
+1. Speed up single slow designs first; that needs no change to the pipeline.
+2. If that is not enough, or for a higher resolution: the second core.
+3. Smooth enlarging or 233x233 only after looking at the real panel.
