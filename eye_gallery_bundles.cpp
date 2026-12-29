@@ -35741,6 +35741,14 @@ extern const EyeRuntime eye_gallery[] = {
     .iris_min = 90,
     .iris_max = 130,
     .fx = FX_ACID,
+  },
+  {
+    .name = "sticker",
+    .screen_w = FX_SIZE,
+    .screen_h = FX_SIZE,
+    .iris_min = 90,
+    .iris_max = 130,
+    .fx = FX_STICKER,
   }
 };
 

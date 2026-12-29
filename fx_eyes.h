@@ -17,6 +17,7 @@ enum FxId : uint8_t {
   FX_KALEIDO,
   FX_VINYL,
   FX_ACID,
+  FX_STICKER,
 };
 
 // Source resolution; the row expander scales it up like the baked eyes.

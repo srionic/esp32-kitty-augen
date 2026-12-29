@@ -43,6 +43,7 @@ static union {
   uint16_t wedge[64][128];
   int16_t  field[HALF + 1][HALF + 1];
   uint8_t  label[LOGO_SIZE][LOGO_SIZE];
+  uint8_t  sticker[FX_SIZE][FX_SIZE];
 } s_mem;
 
 struct Px {
@@ -762,29 +763,26 @@ static inline uint16_t kaleido_px(const Px& p) {
   return s_mem.wedge[s_ka.wedge[((p.a + s_ka.rot) >> 2) & 1023]][p.r >> 3];
 }
 
-// --- Vinyl record ----------------------------------------------------------
-// Turns at 33 rpm. The label is the Grinsekatze sticker: the logo (data/logo.h, made by
-// tools/make_logo.py) on glitter foil. Every few seconds someone scratches.
+// --- Glitter foil ----------------------------------------------------------
+// Used by the record and the sticker. Every flake has one of 256 random tilts,
+// which decides when it lights up.
 
 static struct {
-  uint8_t  groove[1024];
   bool     ready;
-  uint16_t sheen[1024];
-  uint16_t rim;
-  int32_t  sn, cs;
-  bool     label_ready;  // s_mem.label: a copy of the logo, flash is slower
-  // Glitter: every flake has one of 256 random tilts, which decides when it lights up.
   uint8_t  flake[64][64];
-  uint8_t  shift[64];     // per row of flakes, so that they do not line up
+  uint8_t  shift[64];  // per row of flakes, so that they do not line up
   uint16_t foil[256], grin[256];
-} s_vi;
+} s_gt;
 
-enum LogoMaterial { LOGO_FOIL, LOGO_FUR, LOGO_EAR, LOGO_EYE, LOGO_GRIN };
-static constexpr int kLogoHalf = LOGO_SIZE / 2;
-static constexpr int kLabelR   = kLogoHalf * 1024 / FX_SIZE;  // as Px::r
-
-// angle: of the record, in turns
+// angle: of the foil towards the light, in turns
 static void glitter_begin(float angle, uint32_t t) {
+  if (!s_gt.ready) {
+    s_gt.ready = true;
+    for (int i = 0; i < 64; i++) {
+      s_gt.shift[i] = (uint8_t)hash32(i + 70);
+      for (int j = 0; j < 64; j++) s_gt.flake[i][j] = (uint8_t)hash32(i * 64 + j + 5000);
+    }
+  }
   const float drift = cycle(t, 11000);
   for (int i = 0; i < 256; i++) {
     const uint32_t h = hash32(i + 900);
@@ -800,11 +798,29 @@ static void glitter_begin(float angle, uint32_t t) {
       const float d    = base * (1 + contrast * (gray - 0.5f)) * (1 - glint);
       return rgb(Color{d * dull.r + glint * lit.r, d * dull.g + glint * lit.g, d * dull.b + glint * lit.b});
     };
-    s_vi.foil[i] = shade(0.34f, 0.35f, 1);
+    s_gt.foil[i] = shade(0.34f, 0.35f, 1);
     // Brighter and calmer: the smile and its teeth have to be seen from afar.
-    s_vi.grin[i] = shade(0.82f, 0.20f, 0.4f);
+    s_gt.grin[i] = shade(0.82f, 0.20f, 0.4f);
   }
 }
+
+// --- Vinyl record ----------------------------------------------------------
+// Turns at 33 rpm. The label is the Grinsekatze sticker: the logo (data/logo.h, made by
+// tools/make_logo.py) on glitter foil. Every few seconds someone scratches.
+
+static struct {
+  uint8_t  groove[1024];
+  bool     ready;
+  uint16_t sheen[1024];
+  uint16_t rim;
+  int32_t  sn, cs;
+  bool     label_ready;  // s_mem.label: a copy of the logo, flash is slower
+} s_vi;
+
+enum LogoMaterial { LOGO_FOIL, LOGO_FUR, LOGO_EAR, LOGO_EYE, LOGO_GRIN };
+static constexpr uint16_t kLogoFur = 0xB29F, kLogoEar = 0xFA9E, kLogoEye = 0xF749;
+static constexpr int kLogoHalf = LOGO_SIZE / 2;
+static constexpr int kLabelR   = kLogoHalf * 1024 / FX_SIZE;  // as Px::r
 
 static void vinyl_begin(const FxFrame& f) {
   if (!s_vi.ready) {
@@ -815,10 +831,6 @@ static void vinyl_begin(const FxFrame& f) {
         if (abs(r - gap) < 9) g = 0.12f;
       }
       s_vi.groove[r] = (uint8_t)(32 * g);
-    }
-    for (int i = 0; i < 64; i++) {
-      s_vi.shift[i] = (uint8_t)(hash32(i + 70) & 3);
-      for (int j = 0; j < 64; j++) s_vi.flake[i][j] = (uint8_t)hash32(i * 64 + j + 5000);
     }
   }
   if (!s_vi.label_ready) {
@@ -859,13 +871,13 @@ static inline uint16_t vinyl_px(const Px& p) {
   const uint32_t t = s_mem.label[v][u];
   uint16_t c;
   switch (t >> 5) {
-    case LOGO_FUR: c = 0xB29F; break;
-    case LOGO_EAR: c = 0xFA9E; break;
-    case LOGO_EYE: c = 0xF749; break;
+    case LOGO_FUR: c = kLogoFur; break;
+    case LOGO_EAR: c = kLogoEar; break;
+    case LOGO_EYE: c = kLogoEye; break;
     default: {
       const int     row   = v >> 2;
-      const uint8_t flake = s_vi.flake[row][(u + s_vi.shift[row]) >> 2];
-      c = (t >> 5) == LOGO_GRIN ? s_vi.grin[flake] : s_vi.foil[flake];
+      const uint8_t flake = s_gt.flake[row][(u + (s_gt.shift[row] & 3)) >> 2];
+      c = (t >> 5) == LOGO_GRIN ? s_gt.grin[flake] : s_gt.foil[flake];
     }
   }
   return dim(c, 32 - (t & 31));
@@ -924,6 +936,124 @@ static inline uint16_t acid_px(const Px& p) {
   return s_ac.palette[((a + b + c + d) >> 2) & 1023];
 }
 
+// --- Sticker ---------------------------------------------------------------
+// The whole logo on glitter foil. The pupils follow the shared gaze, the lids blink,
+// now and then the cat winks, and a star flares up on the foil or the teeth.
+
+static struct {
+  bool    ready;          // s_mem.sticker, top and bottom
+  uint8_t top[FX_SIZE], bottom[FX_SIZE];  // of the eye in this column; top 255 = no eye
+  int16_t lid[FX_SIZE];   // lower edge of the upper lid, 1/16 pixels from the top
+  uint8_t cell[FX_SIZE];  // pixel -> flake
+  // Per eye, 1/16 pixels: pupil and glint.
+  int32_t px[2], py, kx, ky, gx[2], gy;
+  int32_t star_x, star_y, star;  // position in pixels; size, 0 = none
+  uint8_t root[64];       // sqrt * 16
+} s_st;
+
+static void sticker_begin(const FxFrame& f) {
+  if (!s_st.ready) {
+    s_st.ready = true;
+    static_assert(LOGO_STICKER_SIZE == FX_SIZE, "tools/make_logo.py: STICKER_SIZE");
+    memset(s_st.top, 255, sizeof(s_st.top));
+    for (int sy = 0; sy < FX_SIZE; sy++) {
+      memcpy(s_mem.sticker[sy], logo_sticker[FX_SIZE - 1 - sy], FX_SIZE);
+      s_st.cell[sy] = (uint8_t)(sy / 3);
+      for (int sx = 0; sx < FX_SIZE; sx++) {
+        if (s_mem.sticker[sy][sx] >> 5 != LOGO_EYE) continue;
+        if (s_st.top[sx] == 255) s_st.top[sx] = (uint8_t)sy;
+        s_st.bottom[sx] = (uint8_t)sy;
+      }
+    }
+    for (int i = 0; i < 64; i++) s_st.root[i] = (uint8_t)lroundf(sqrtf(i) * 16);
+  }
+  glitter_begin(cycle(f.t, 5200) + 0.15f * fsin(cycle(f.t, 3100)), f.t);
+
+  // Both eyes blink together; the outer one also winks.
+  const float wink  = event(f.t, 11000, 650, 41);
+  const float shut  = wink < 0 ? 0 : smooth(0, 0.25f, wink) * (1 - smooth(0.7f, 1, wink));
+  const int   outer = s_side < 0 ? 0 : 1;
+  for (int sx = 0; sx < FX_SIZE; sx++) {
+    if (s_st.top[sx] == 255) continue;
+    const float open = f.open / 256.0f * ((sx < HALF ? 0 : 1) == outer ? 1 - shut : 1);
+    const float top = s_st.top[sx] - 2, bottom = s_st.bottom[sx] + 1;
+    s_st.lid[sx] = (int16_t)((bottom + (top - bottom) * open) * 16);
+  }
+
+  const float gx = -(f.gazeX - 512) * 4.5f / 512, gy = -(f.gazeY - 512) * 2.0f / 512;
+  const float w  = LOGO_PUPIL_W * (0.75f + 0.55f * f.pupil / 1024);
+  s_st.kx = (int32_t)(65536 / (w * w));
+  s_st.ky = (int32_t)(65536 / (LOGO_PUPIL_H * LOGO_PUPIL_H));
+  s_st.py = (int32_t)((LOGO_PUPIL_Y + gy) * 16);
+  s_st.gy = (int32_t)((LOGO_GLINT_Y + gy * 0.3f) * 16);
+  for (int i = 0; i < 2; i++) {
+    s_st.px[i] = (int32_t)(((i ? LOGO_MIRROR - LOGO_PUPIL_X : LOGO_PUPIL_X) + gx) * 16);
+    s_st.gx[i] = (int32_t)(((i ? LOGO_MIRROR - LOGO_GLINT_X : LOGO_GLINT_X) + gx * 0.3f) * 16);
+  }
+
+  s_st.star = 0;
+  const float flare = event(f.t, 2600, 700, 57);
+  if (flare >= 0) {
+    // Somewhere on the glitter: try random places until one fits.
+    for (uint32_t n = f.t / 2600 * 16, i = 0; i < 16; i++) {
+      const uint32_t h = hash32(n + i);
+      const int x = 25 + h % 190, y = 25 + (h >> 12) % 190, m = s_mem.sticker[y][x];
+      if ((m != LOGO_GRIN * 32 && m != LOGO_FOIL * 32) ||  // not on a line
+          (x - 120) * (x - 120) + (y - 120) * (y - 120) > 95 * 95) continue;
+      s_st.star_x = x;
+      s_st.star_y = y;
+      s_st.star   = (int32_t)(16 * sqrtf(26 * fsin(flare / 2)));
+      break;
+    }
+  }
+}
+
+static inline uint16_t sticker_px(const Px& p) {
+  const uint32_t t = s_mem.sticker[p.sy][p.sx];
+  uint16_t c;
+  switch (t >> 5) {
+    case LOGO_FUR: c = kLogoFur; break;
+    case LOGO_EAR: c = kLogoEar; break;
+    case LOGO_EYE: {
+      const int32_t y = p.sy * 16 + 8, x = p.sx * 16 + 8, below = y - s_st.lid[p.sx];
+      if (below < -20) {
+        c = kLogoFur;
+        break;
+      }
+      const int i = p.sx < HALF ? 0 : 1;
+      const int32_t gx = x - s_st.gx[i], gy = y - s_st.gy;
+      const int32_t g  = gx * gx + gy * gy;  // 1/256 square pixels
+      static constexpr int32_t r1 = (int32_t)(LOGO_GLINT_R * LOGO_GLINT_R * 256);
+      static constexpr int32_t r2 = (int32_t)(LOGO_RING_R * LOGO_RING_R * 256);
+      if (g < r1) c = 0xFFFF;
+      else if (g < r2) c = 0;
+      else {
+        const int32_t dx = x - s_st.px[i], dy = y - s_st.py;
+        const int32_t d  = (dx * dx * s_st.kx + dy * dy * s_st.ky) >> 8;  // 65536 = edge
+        c = dim(kLogoEye, clampi((d - 56000) >> 9, 0, 32));
+      }
+      if (below < 20) c = dim(c, clampi(below - 4, 0, 16) * 2);  // edge of the lid
+      break;
+    }
+    default: {
+      const int     row   = s_st.cell[p.sy];
+      const uint8_t flake = s_gt.flake[row & 63][(s_st.cell[p.sx] + s_gt.shift[row & 63]) & 63];
+      c = (t >> 5) == LOGO_GRIN ? s_gt.grin[flake] : s_gt.foil[flake];
+    }
+  }
+  c = dim(c, 32 - (t & 31));
+  if (s_st.star) {
+    int32_t dx = p.sx - s_st.star_x, dy = p.sy - s_st.star_y;
+    dx = dx < 0 ? -dx : dx;
+    dy = dy < 0 ? -dy : dy;
+    if (dx < 32 && dy < 32) {
+      const int32_t in = s_st.star - s_st.root[dx] - s_st.root[dy];  // four long points
+      if (in > 0) c = mix(c, 0xFFFF, in * 3 > 32 ? 32 : in * 3);
+    }
+  }
+  return c;
+}
+
 // --- Lines -----------------------------------------------------------------
 
 static uint8_t s_fx = FX_NONE;
@@ -935,7 +1065,7 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
     s_fx        = fx;
     // s_mem belongs to someone else now.
     s_sy.loaded = s_sy.next = -1;
-    s_vi.label_ready = false;
+    s_vi.label_ready = s_st.ready = false;
   }
   switch (fx) {
     case FX_GLITCH:  glitch_begin(f);  break;
@@ -948,6 +1078,7 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
     case FX_KALEIDO: kaleido_begin(f); break;
     case FX_VINYL:   vinyl_begin(f);   break;
     case FX_ACID:    acid_begin(f);    break;
+    case FX_STICKER: sticker_begin(f); break;
   }
 }
 
@@ -1000,8 +1131,9 @@ static const Design k_designs[] = {
     FX_PIXEL(kaleido_px),
     FX_PIXEL(vinyl_px),
     FX_PIXEL(acid_px),
+    FX_PIXEL(sticker_px),
 };
-static_assert(sizeof(k_designs) / sizeof(k_designs[0]) == FX_ACID + 1, "one entry per FxId");
+static_assert(sizeof(k_designs) / sizeof(k_designs[0]) == FX_STICKER + 1, "one entry per FxId");
 
 void fx_render_line(bool column, uint16_t index, uint16_t* out) {
   // The part of the line that is inside the round glass. The table is symmetric.

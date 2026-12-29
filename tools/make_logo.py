@@ -108,6 +108,13 @@ for x in (GLINT[0], 2 * AXIS - GLINT[0]):
     glints |= np.hypot(xx - x, yy - GLINT[1]) < RING_R - 5
 disk = np.hypot(*np.mgrid[-32:33, -32:33]) <= 32
 eyes = ndimage.binary_closing(((mat == EYE) & solid) | glints, structure=disk)
+# The pupil hides the lower edge: continue it straight from one side to the other.
+for x in (PUPIL[0], 2 * AXIS - PUPIL[0]):
+    reach = PUPIL_SIZE[0] + 8
+    left, right = (np.nonzero(eyes[:, c])[0].max() for c in (x - reach, x + reach))
+    for c in range(x - reach, x + reach + 1):
+        top = np.nonzero(eyes[:, c])[0].min()
+        eyes[top : round(np.interp(c, (x - reach, x + reach), (left, right))) + 1, c] = True
 mat, black = np.where(eyes, EYE, np.where(mat == EYE, FUR, mat)), np.where(eyes, 0.0, black)
 near = ndimage.distance_transform_edt(black > 0.5, return_distances=False, return_indices=True)
 mat = np.where(black > 0.5, mat[tuple(near)], mat)
