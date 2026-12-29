@@ -12,7 +12,7 @@ This repository previously targeted two 1.28" GC9A01 TFTs driven by an ESP32-WRO
 - Autonomous eye motion, autoblink, eyelid tracking, autonomous iris scaling — all preserved from the original.
 - **Runtime eye gallery:** six photorealistic 240² cat eyes and ten classic 128² styles baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`); **tap** the panel (CST9217) or send **`n`** / newline on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
 - **v2b:** Pixels leave the MCU through a **second `spi_device_handle_t`** on `SPI2_HOST` (DMA queue + ping-pong buffers in `display_async.cpp`), while `Arduino_CO5300` / `Arduino_ESP32QSPI` keep the cold path (`setAddrWindow`, init, `fillScreen`, brightness). The library bus is opened for sharing (`is_shared_interface=true`). See `docs/superpowers/specs/2026-04-19-v2b-async-qspi-design.md`.
-- **Measured FPS (same board, `default_large.h`, serial `FPS=`):** v2a baseline **~10 FPS** (QSPI-bound, synchronous `writePixels`). v2b **~17 FPS** after bring-up — a clear gain, still **below** the v2b spec stretch floor of 20 FPS; further CPU/DMA tuning is explicitly deferred (see *Ideas for later*).
+- **Frame rate:** 34-35 FPS with the almond eyes, 28-40 with the others, see [Performance](#performance).
 
 ### v2b hardware verification (merge checklist)
 
@@ -21,7 +21,7 @@ This repository previously targeted two 1.28" GC9A01 TFTs driven by an ESP32-WRO
 | `arduino-cli compile` (FQBN below) | clean |
 | Serial after `display_begin()` | `qspi_async: init ok` |
 | Panel | full-panel eye, motion/blink/iris as v2a |
-| Serial `FPS=` | ~17 on current build (re-measure after changes) |
+| Serial `FPS=` | 34 with `cheshire_almond`, see [Performance](#performance) |
 
 ## Hardware
 
@@ -80,11 +80,11 @@ uncanny-eyes: display_begin()
 qspi_async: init ok
 eye_gallery: touch ok CST9217
 uncanny-eyes: running
-FPS=17
+FPS=34.6 eye=cheshire_almond slowest=31.3ms
 ...
 ```
 
-(`FPS=` varies with firmware; v2b full-panel builds have measured in the high teens on the reference board.)
+A line appears every 5 seconds with the frame rate and the slowest single frame of that interval. The interval starts over when the eye changes.
 
 The eye fills the full 466×466 AMOLED (the panel's own round mask trims the corners).
 
@@ -224,7 +224,7 @@ docs/superpowers/specs/                  Design specs (v2a row-expand, v2b async
 docs/superpowers/plans/                  Implementation plans
 ```
 
-Only `display.ino` pulls in `Arduino_GFX`. The renderer uses `display_*` helpers in `display.ino` for the cold path and the C API in `display_async.h` (`display_pixelsBegin`, `display_pixelsQueueChunk`, `display_pixelsEnd`) for the hot pixel stream. Swapping displays still centers on `display.ino` + `display_async.*` + `config.h`.
+Only `display.ino` pulls in `Arduino_GFX`. The renderer uses `display_*` helpers in `display.ino` for the cold path and the C API in `display_async.h` (`display_pixelsBegin`, `display_pixelsAcquireChunk`, `display_pixelsSubmitChunk`, `display_pixelsEnd`) for the hot pixel stream. Swapping displays still centers on `display.ino` + `display_async.*` + `config.h`.
 
 ## Pair sync (ESP-NOW — phase C gallery + phase B animation)
 
@@ -253,9 +253,38 @@ eye_sync: rx idx=0 from=11:22:33:44:55:66 flag=hb
 
 Tap on either board produces `flag=tap` on the sender and an arrow log (`eye_gallery: <- owl`) on the receiver. Asymmetric boot self-heals on the next heartbeat (≤ 2 s).
 
-`eye_sync_tick()` is polled from inside `frame()` (alongside the existing touch poll) — `loop()` alone is too infrequent because `updateEye()` blocks for ~10 s per call, which would balloon RX latency. With the in-frame poll, RX latency is one render frame (~45 ms at ~22 FPS).
+`eye_sync_tick()` is polled from inside `frame()` (alongside the existing touch poll) — `loop()` alone is too infrequent because `updateEye()` blocks for ~10 s per call, which would balloon RX latency. With the in-frame poll, RX latency is one render frame (~30 ms at ~34 FPS).
 
 Design: phase C `docs/superpowers/specs/2026-04-28-eye-sync-phase-c-design.md`, phase B `docs/superpowers/specs/2026-04-29-eye-sync-phase-b-design.md`. Plan: `docs/superpowers/plans/2026-04-29-eye-sync-phase-b.md`.
+
+## Performance
+
+Measured on the left board with `RENDER_PROFILE` 1, about 15 seconds per eye, at 40 MHz QSPI. "Before" is commit `22616c6`.
+
+| Eye | Before | Now | Slowest frame |
+|-----|-------:|----:|--------------:|
+| `cheshire_almond` | 14.3 FPS | **34.2 FPS** | 32.1 ms |
+| `amber_almond` | 14.3 | **34.6** | 31.1 ms |
+| `emerald_almond` | 14.4 | **35.2** | 29.9 ms |
+| `ember_almond` | 14.4 | **34.7** | 30.3 ms |
+| `cheshire` | 13.1 | **28.7** | 40.3 ms |
+| `amber` | 12.9 | **28.4** | 38.4 ms |
+| `cat` | 16.4 | **36.1** | 29.3 ms |
+| `dragon` | 15.6 | **33.8** | 31.5 ms |
+| `nauga` | 17.0 | **40.5** | 25.7 ms |
+| `terminator` | 14.4 | **31.4** | 33.7 ms |
+
+Where the time goes with `cheshire_almond`, in ms per frame:
+
+| | Render | Enlarge, copy, byte swap | SPI driver | Wait for DMA | Rest | Total |
+|---|---:|---:|---:|---:|---:|---:|
+| Before | 21.7 | 41.6 | 5.3 | 0.7 | 0.9 | 70.1 |
+| Now | 20.7 | 5.1 | 2.1 | 0.7 | 0.7 | 29.3 |
+
+- **To measure:** add `--build-property compiler.cpp.extra_flags=-DRENDER_PROFILE=1` to `arduino-cli compile`. Each `FPS=` line then lists the phases, and serial `n` switches the eye at once.
+- **To check that a change keeps the picture:** `sim/compare_pixels.sh [REF]` renders 39,000 frames with the working tree and with an older commit, for all eyes, both sides and both settings of `DISPLAY_ROTATE_CCW90`, and compares every pixel.
+- **To replace the enlarging:** `scaleLine()` in `eye_functions.cpp` turns one rendered line into one panel row; `emitLine()` repeats rows.
+- **Lower limit:** the transfer alone takes about 22 ms, so more than about 40 FPS needs a faster bus.
 
 ## Archived branch: `feature/v2a-full-panel-render`
 
@@ -264,5 +293,5 @@ An early v2a variant that scales to 466×466 directly inside `drawEye()`. It was
 ## Known limitations / ideas for later
 
 - **Nearest-neighbour upscale.** v2a fills the panel via integer-Bresenham NN duplication from the 240-baked asset; the scale factor (~1.94×) means obvious row/column repeats. A bilinear expander or a native-466 asset would look sharper. See `docs/superpowers/specs/2026-04-18-v2a-row-expand-design.md` "Future Work".
-- **v2b FPS headroom (~17 vs ≥20 spec floor, 30 stretch).** Deferred optimizations (no commitment in this merge): `esp_timer` phase profiling to find the dominant cost; fold RGB565 byte-swap into `expandRow` to drop a pass; trim per-chunk `memset` of `spi_transaction_ext_t`; optional `#ifdef` toggles for `TRACKING` / `IRIS_SMOOTH` cost experiments; dirty-rect / smaller address windows per `docs/superpowers/specs/2026-04-19-v2b-async-qspi-design.md` "Future work".
+- **More speed.** Rendering takes about 20 of 29 ms per frame, see [Performance](#performance). Untested ideas: split rendering between both cores, transpose the eye tables or copy them to PSRAM (the rotated renderer reads them column by column, which suits the 32 KB data cache badly), compute the visible part of a column once instead of testing the lids per pixel. Assessment, cost of higher resolutions and suggested order: [docs/rendering-pipeline-notes.md](docs/rendering-pipeline-notes.md).
 - **TCA9554 expander, AXP2101 PMU, QMI8658 IMU, PCF85063 RTC** — present on the board, unused in this sketch. **CST9217** is used for gallery tap-to-advance. See `docs/hardware-notes.md` for pins and I²C addresses.

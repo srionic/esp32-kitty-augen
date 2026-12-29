@@ -4,10 +4,6 @@
 
 #pragma once
 
-// Chunk size for async QSPI pixel pushes. Must equal ESP32QSPI_MAX_PIXELS_AT_ONCE
-// (1024 default) since our transaction format (cmd=0x32 addr=0x003C00 on first
-// chunk, continuation otherwise) assumes the library's per-chunk framing.
-#define QSPI_ASYNC_CHUNK_PX 1024
 
 #include "generated/eye_gallery_limits.h"
 
@@ -26,6 +22,12 @@
 // Physical panel = render target. Full-panel render in v2a.
 #define RENDER_WIDTH  PANEL_WIDTH
 #define RENDER_HEIGHT PANEL_HEIGHT
+
+// Panel rows per DMA transfer. Queueing costs the CPU about 25 us per transfer, so
+// few large ones are better. The bus, set up by Arduino_GFX, takes up to 8196
+// pixels at once; there are two buffers of this size in internal RAM.
+#define QSPI_ASYNC_CHUNK_ROWS 8
+#define QSPI_ASYNC_CHUNK_PX   (QSPI_ASYNC_CHUNK_ROWS * RENDER_WIDTH)
 
 // Upscale-only guard. The Bresenham expander is correct under downscale
 // too, but shipping a misconfigured downscale build is almost certainly
@@ -57,6 +59,14 @@ static_assert(EYE_GALLERY_MAX_SCREEN_H <= RENDER_HEIGHT,
 // has W != H this needs revisiting.
 static_assert(PANEL_WIDTH == PANEL_HEIGHT,
               "DISPLAY_ROTATE_CCW90 touch transform assumes a square panel");
+
+// --- Performance log -------------------------------------------------------
+// Serial line with the frame rate of the last interval. RENDER_PROFILE 1 adds the
+// time per phase and lets serial 'n' switch eyes at once; it costs a little speed.
+#define RENDER_PERF_INTERVAL_MS 5000
+#ifndef RENDER_PROFILE
+#define RENDER_PROFILE 0
+#endif
 
 #define TRACKING
 #define AUTOBLINK

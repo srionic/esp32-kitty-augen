@@ -1,0 +1,52 @@
+#include "render_perf.h"
+
+#include <Arduino.h>
+
+static const char* s_eye = nullptr;
+static uint32_t    s_start_us;
+static uint32_t    s_frames;
+static uint32_t    s_last_us, s_slowest_us;
+
+#if RENDER_PROFILE
+static const char* const k_names[PERF_PHASES] = {
+    "other", "touch", "render", "scale", "wait", "queue"};
+static uint32_t s_phase_us[PERF_PHASES];
+static uint32_t s_lap_us;
+
+void render_perf_lap(RenderPhase phase) {
+  const uint32_t now = micros();  // esp_timer_get_time() on the ESP32
+  s_phase_us[phase] += now - s_lap_us;
+  s_lap_us = now;
+}
+#endif
+
+void render_perf_frame(const char* eye_name) {
+  PERF_LAP(PERF_OTHER);
+  const uint32_t now     = micros();
+  const uint32_t elapsed = now - s_start_us;
+
+  if (s_eye == eye_name) {
+    s_frames++;
+    if (now - s_last_us > s_slowest_us) s_slowest_us = now - s_last_us;
+    s_last_us = now;
+    if (elapsed < RENDER_PERF_INTERVAL_MS * 1000u) return;
+    Serial.printf("FPS=%.1f eye=%s slowest=%.1fms", s_frames * 1e6f / elapsed, eye_name,
+                  s_slowest_us / 1000.0f);
+#if RENDER_PROFILE
+    Serial.printf(" frame=%.2fms", elapsed / 1000.0f / s_frames);
+    for (int i = 0; i < PERF_PHASES; i++) {
+      Serial.printf(" %s=%.2f", k_names[i], s_phase_us[i] / 1000.0f / s_frames);
+    }
+#endif
+    Serial.printf("\n");
+  }
+
+  s_eye      = eye_name;
+  s_frames   = 0;
+  s_start_us = s_last_us = micros();
+  s_slowest_us = 0;
+#if RENDER_PROFILE
+  for (uint32_t& us : s_phase_us) us = 0;
+  s_lap_us = s_start_us;
+#endif
+}

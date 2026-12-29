@@ -11,16 +11,10 @@
 #include "eye_side.h"
 #include "eye_sync.h"
 
-// Row-expand line buffers (see docs/superpowers/specs/2026-04-18-v2a-row-expand-design.md).
-// line_src holds one source row filled by drawEyeRow().
-// line_dst holds the horizontally-expanded row pushed through emitRow().
-// Sized at compile time from the asset header + config.h.
+// One rendered source line, enlarged into the DMA buffers by the renderer.
 uint16_t line_src[EYE_GALLERY_MAX_SCREEN_W];
-uint16_t line_dst[RENDER_WIDTH];
 
 EyeState eye;
-
-uint32_t startTime;  // For FPS indicator; set in setup().
 
 void setup() {
   Serial.begin(115200);
@@ -39,7 +33,6 @@ void setup() {
 
   eye_sync_init();
 
-  startTime = millis();
   Serial.println("uncanny-eyes: running");
 }
 
