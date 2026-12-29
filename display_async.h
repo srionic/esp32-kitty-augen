@@ -20,11 +20,14 @@ void display_async_init(void);
 // (cmd=0x32, addr=0x003C00).
 void display_pixelsBegin(void);
 
-// Byte-swap `len` RGB565 pixels (host endian -> big endian) into the
-// next DMA slot and queue the transfer non-blocking. If the slot was
-// still in flight from a previous call, block on its completion first.
-// `len` MUST be <= QSPI_ASYNC_CHUNK_PX.
-void display_pixelsQueueChunk(const uint16_t *px, uint32_t len);
+// Buffer for the next QSPI_ASYNC_CHUNK_PX pixels, to be filled in panel byte order
+// (big-endian RGB565). Waits until a buffer is free. The chunk submitted before
+// may still be read, but not changed, until the next call.
+uint16_t *display_pixelsAcquireChunk(void);
+
+// Queue the first `len` pixels of the acquired buffer without waiting for the
+// transfer. `len` MUST be <= QSPI_ASYNC_CHUNK_PX.
+void display_pixelsSubmitChunk(uint32_t len);
 
 // Drain both DMA slots, raise CS, release bus on handle-A.
 void display_pixelsEnd(void);

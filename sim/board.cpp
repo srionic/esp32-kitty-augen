@@ -230,17 +230,24 @@ void display_pixelsBegin(void) {
   s_frame_start_us = host_us();
 }
 
-void display_pixelsQueueChunk(const uint16_t* px, uint32_t len) {
+static uint16_t s_chunk[2][QSPI_ASYNC_CHUNK_PX];
+static int      s_slot;
+
+uint16_t* display_pixelsAcquireChunk(void) { return s_chunk[s_slot]; }
+
+void display_pixelsSubmitChunk(uint32_t len) {
   const uint32_t total = (uint32_t)(s_win_w * s_win_h);
   if (len > QSPI_ASYNC_CHUNK_PX || s_pushed + len > total) {
     Serial.printf("sim: BAD pixel chunk len=%u after %u of %u px\n",
                   (unsigned)len, (unsigned)s_pushed, (unsigned)total);
     abort();
   }
+  const uint16_t* px = s_chunk[s_slot];
+  s_slot ^= 1;
   for (uint32_t i = 0; i < len; i++, s_pushed++) {
     const int32_t x = s_win_x + (int32_t)(s_pushed % (uint32_t)s_win_w);
     const int32_t y = s_win_y + (int32_t)(s_pushed / (uint32_t)s_win_w);
-    s_gram[y * PANEL_WIDTH + x] = px[i];
+    s_gram[y * PANEL_WIDTH + x] = __builtin_bswap16(px[i]);
   }
   // Spread the frame over its real duration, so that touch polling between
   // columns and packet arrival see the same timing as on the board.

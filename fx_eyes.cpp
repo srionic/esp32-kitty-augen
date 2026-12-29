@@ -10,7 +10,6 @@
 // Do not let large areas flash more than three times per second: that can
 // trigger seizures in people with photosensitive epilepsy.
 
-#pragma GCC optimize("O3")
 
 #include <Arduino.h>
 #include <math.h>
@@ -18,6 +17,11 @@
 #include "eye_side.h"
 #include "config.h"
 #include "fx_eyes.h"
+
+// The Arduino core builds with -Os; the pixel loops need speed.
+#ifndef __clang__  // the simulator on the Mac
+#pragma GCC optimize("O2")
+#endif
 
 static constexpr int   HALF = FX_SIZE / 2;
 static constexpr float kPi  = 3.14159265f;

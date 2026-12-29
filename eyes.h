@@ -17,7 +17,6 @@ struct EyeState {
 };
 
 extern EyeState eye;
-extern uint32_t startTime;
 
 void initEyes(void);
 void updateEye(void);
