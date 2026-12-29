@@ -153,8 +153,8 @@ static struct {
   uint8_t  past_n;
 } s_sp;
 
-static constexpr float    kMaxSpeed = 5;         // turns/s; faster looks like flicker
-static constexpr uint32_t kCoastMs = 150;        // without news the picture moves on this long
+static constexpr float    kMaxSpeed = 6;         // turns/s; faster looks like flicker
+static constexpr uint32_t kCoastMs = 200;        // without news the picture moves on this long
 static constexpr uint32_t kLostMs = 1000;        // following: the other board is gone
 
 static float wrap(float turns) { return turns - roundf(turns); }
@@ -162,6 +162,30 @@ static float wrap(float turns) { return turns - roundf(turns); }
 static float spin_held_angle(uint32_t t) {
   const int32_t age = clampi((int32_t)(t - s_sp.t), 0, kCoastMs);
   return s_sp.angle + s_sp.speed * age / 1000;
+}
+
+// Speed of the finger at its latest point: over at least 40 ms, or the fastest part of the
+// last 120 ms. A flick is often only two or three points, and the first ones are slow.
+static float spin_speed(bool fastest) {
+  const auto& last = s_sp.past[s_sp.past_n - 1];
+  float speed = 0;
+  for (int end = s_sp.past_n - 1; end > 0; end--) {
+    for (int i = end - 1; i >= 0; i--) {
+      const uint32_t ms = s_sp.past[end].t - s_sp.past[i].t;
+      if (ms < (fastest ? 15 : 40) && i > 0) continue;
+      const float v = (s_sp.past[end].angle - s_sp.past[i].angle) * 1000 / (ms < 15 ? 15 : ms);
+      if (fabsf(v) > fabsf(speed)) speed = v;
+      break;
+    }
+    if (!fastest || last.t - s_sp.past[end - 1].t > 120) break;
+  }
+  if (fabsf(speed) < 0.06f) return 0;  // a resting finger trembles
+  return min(kMaxSpeed, max(-kMaxSpeed, speed));
+}
+
+// Fast movements get more momentum than the finger had: up to 1.7 times as much.
+static float spin_boost(float speed) {
+  return min(kMaxSpeed, max(-kMaxSpeed, speed * (1 + 0.7f * smooth(0.6f, 2.0f, fabsf(speed)))));
 }
 
 void fx_spin_grab(uint32_t t) {
@@ -178,32 +202,23 @@ void fx_spin_move(uint32_t t, float turns) {
   if (s_sp.mode != SPIN_HELD || s_sp.remote) return;
   s_sp.angle += turns;
   s_sp.t = t;
-  // Speed over the latest 40 .. 80 ms.
   const int size = sizeof(s_sp.past) / sizeof(s_sp.past[0]);
-  if (s_sp.past_n && t - s_sp.past[s_sp.past_n - 1].t < 10) {
-    // Too soon for a new entry, but the speed counts.
-  } else {
-    if (s_sp.past_n == size) {
-      memmove(s_sp.past, s_sp.past + 1, sizeof(s_sp.past) - sizeof(s_sp.past[0]));
-      s_sp.past_n--;
-    }
-    s_sp.past[s_sp.past_n++] = {t, s_sp.angle};
+  if (s_sp.past_n > 1 && s_sp.past[s_sp.past_n - 1].t - s_sp.past[s_sp.past_n - 2].t < 10) {
+    s_sp.past_n--;  // close together: the new point replaces the latest one
+  } else if (s_sp.past_n == size) {
+    memmove(s_sp.past, s_sp.past + 1, sizeof(s_sp.past) - sizeof(s_sp.past[0]));
+    s_sp.past_n--;
   }
-  s_sp.speed = 0;
-  for (int i = s_sp.past_n - 1; i >= 0; i--) {
-    const uint32_t ms = t - s_sp.past[i].t;
-    if (ms > 120) break;
-    if (ms) s_sp.speed = (s_sp.angle - s_sp.past[i].angle) * 1000 / ms;
-    if (ms >= 40) break;
-  }
-  s_sp.speed = min(kMaxSpeed, max(-kMaxSpeed, s_sp.speed));
-  if (fabsf(s_sp.speed) < 0.06f) s_sp.speed = 0;  // a resting finger trembles
+  s_sp.past[s_sp.past_n++] = {t, s_sp.angle};
+  s_sp.speed = spin_speed(false);
 }
 
 void fx_spin_release(uint32_t t, bool stop) {
   if (s_sp.mode != SPIN_HELD || s_sp.remote) return;
   s_sp.angle = spin_held_angle(t);
-  if (stop || t - s_sp.t > kCoastMs) s_sp.speed = 0;
+  // Forwards and back again: the latest direction counts.
+  const float fast = spin_speed(true);
+  s_sp.speed = stop ? 0 : spin_boost(fast * s_sp.speed > 0 ? fast : s_sp.speed);
   s_sp.t    = t;
   s_sp.mode = SPIN_FREE;
 }
@@ -243,7 +258,7 @@ static float spin_target(uint32_t t, float (*own)(uint32_t), bool mirrored, floa
       // Relative to the own movement, so that the record does not stop first.
       const float drive = pause ? 0 : wrap(own(s_sp.t + 10) - own(s_sp.t - 10)) * 50;
       const float speed = sign * s_sp.speed - drive;
-      float run = 0.6f + 1.1f * fabsf(speed);  // seconds until the momentum is gone
+      float run = 0.6f + 0.8f * fabsf(speed);  // seconds until the momentum is gone
       float way = speed * run / 3;             // turns until then
 
       uint32_t from  = s_sp.t;  // the own movement goes on
@@ -978,6 +993,7 @@ static struct {
   uint16_t sheen[1024];
   uint16_t rim;
   int32_t  sn, cs;
+  bool     quiet;        // no scratching by itself
   bool     label_ready;  // s_mem.label: a copy of the logo, flash is slower
 } s_vi;
 
@@ -986,15 +1002,7 @@ static constexpr uint16_t kLogoFur = 0xB29F, kLogoEar = 0xFA9E, kLogoEye = 0xF74
 static constexpr int kLogoHalf = LOGO_SIZE / 2;
 static constexpr int kLabelR   = kLogoHalf * 1024 / FX_SIZE;  // as Px::r
 
-static float vinyl_own(uint32_t t) {
-  float angle = cycle(t, 1800);
-  const float scratch = event(t, 9000, 2600, 23);
-  if (scratch >= 0) {
-    const float env = smooth(0, 0.15f, scratch) * (1 - smooth(0.8f, 1, scratch));
-    angle += env * 0.17f * fsin(scratch * 6);
-  }
-  return angle;
-}
+static float vinyl_own(uint32_t t) { return cycle(t, 1800); }
 
 static void vinyl_begin(const FxFrame& f) {
   if (!s_vi.ready) {
@@ -1012,7 +1020,17 @@ static void vinyl_begin(const FxFrame& f) {
     memcpy(s_mem.label, logo_label, sizeof(s_mem.label));
   }
   // 20 s per turn: finding back to the clock is only a slightly wrong speed.
-  const float angle = spin_angle(f.t, vinyl_own, false, 20);
+  float angle = spin_angle(f.t, vinyl_own, false, 20);
+
+  const float scratch = event(f.t, 9000, 2600, 23);
+  // Not while the record is turned by hand, and not from the middle of a scratch.
+  if (s_sp.mode != SPIN_OFF) s_vi.quiet = true;
+  else if (scratch < 0) s_vi.quiet = false;
+  if (scratch >= 0 && !s_vi.quiet) {
+    const float env = smooth(0, 0.15f, scratch) * (1 - smooth(0.8f, 1, scratch));
+    angle += env * 0.17f * fsin(scratch * 6);
+    s_sp.shown = angle;
+  }
   glitter_begin(angle, f.t);
   s_vi.sn = (int32_t)(fsin(angle) * 16384);  // clockwise
   s_vi.cs = (int32_t)(fcos(angle) * 16384);

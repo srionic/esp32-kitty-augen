@@ -202,10 +202,10 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 
 Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that both boards share. **To add a design:** write a begin function (once per frame) and a pixel function (integers and table lookups only, it runs about 45,000 times per frame), add an `FxId`, a `case` in `fx_begin_frame()` and an entry in `k_designs`, and add a line to `FX` in `tools/gen_eye_gallery_bundles.py`.
 
-**Turning by touch:** `vinyl` and the `sticker` designs can be turned like a record. A finger on the display stops the picture, it follows the finger around the middle in any direction, and when it is let go it keeps the speed and slows down. After that it finds back to its own movement: the record almost unnoticeably, the cat by rolling to its next stop. The other display follows by radio, the record in the same direction, the cat mirrored.
+**Turning by touch:** `vinyl` and the `sticker` designs can be turned like a record. A finger on the display stops the picture, it follows the finger around the middle in any direction, and when it is let go it keeps the speed (after a fast flick even more) and slows down. After that it finds back to its own movement: the record almost unnoticeably, the cat by rolling to its next stop. The other display follows by radio, the record in the same direction, the cat mirrored.
 
 - **Changing the eye** on these designs takes a quick, clearly horizontal swipe right after touching the display. Everything else turns the picture, also a sideways movement after resting for a quarter of a second.
-- **Where it is:** the gesture in `touch_poll_once()` and `spin_turns()` in `eye_gallery.cpp`, the movement in `spin_target()` in `fx_eyes.cpp`. The constants 0.6 and 1.1 there set how long the momentum lasts.
+- **Where it is:** the gesture in `touch_poll_once()` and `spin_turns()` in `eye_gallery.cpp`, the movement in `spin_target()` in `fx_eyes.cpp`. `spin_boost()` gives fast flicks more speed than the finger had; the constants 0.6 and 0.8 in `spin_target()` set how long the momentum lasts.
 - **To make another design turn:** name it in `fx_can_spin()`, move its own movement into a function of the clock and take the angle from `spin_angle()`.
 
 **The logo** in `vinyl` and `sticker` comes from `assets/logo/grinsekatze.jpg`. `uv run tools/make_logo.py` turns it into `data/logo.h` (110 KB).

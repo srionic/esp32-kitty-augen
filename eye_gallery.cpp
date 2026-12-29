@@ -43,11 +43,11 @@ static GestureState    s_gesture_state = GestureState::IDLE;
 static int16_t         s_touch_x0, s_touch_y0;
 static int16_t         s_touch_x, s_touch_y;  // latest point
 static int             s_touch_side = 1;      // half of the picture it is on: -1 left, 1 right
-static bool            s_touch_lifted = false;
 static uint32_t        s_spin_end_ms = 0;
 static uint32_t        s_spin_tx_ms = 0;
 static uint32_t        s_touch_start_ms = 0;
-static uint32_t        s_last_touch_ms = 0;
+static uint32_t        s_last_touch_ms = 0;   // latest point
+static uint32_t        s_last_report_ms = 0;  // latest sign of the chip, also without a point
 
 static bool s_pending_next = false;
 static bool s_pending_prev = false;
@@ -113,32 +113,32 @@ static void touch_poll_once(void) {
       px = raw.x;
       py = raw.y;
       rotate_touch_ccw90(px, py);
-    } else {
-      s_touch_lifted = true;  // the chip reports it, but sometimes in between, too
     }
+    s_last_report_ms = now;
 #if EYE_GALLERY_TOUCH_LOG
     Serial.printf("T %u %u %d %d\n", (unsigned)now, (unsigned)n, (int)px, (int)py);
 #endif
   }
 
   if (n == 0) {
-    const uint32_t gone = now - s_last_touch_ms;
+    // The CST9217 reports about every 10 ms while it is touched, but most reports have no
+    // point, sometimes for more than half a second. So only silence means that the finger
+    // is gone. It comes about 60 ms late; meanwhile the picture moves on.
+    const uint32_t silent = now - s_last_report_ms;
     if (spin_active()) {
-      // Meanwhile the picture moves on, so this delay does not show.
-      if (gone > (s_touch_lifted ? 40u : 120u)) {
-        spin_end(false);
+      if (silent > 45) {
+        // Hardly any point for so long: the finger was resting before it was lifted.
+        spin_end(s_last_report_ms - s_last_touch_ms > 170);
         s_spin_end_ms   = now;
         s_gesture_state = GestureState::IDLE;
       }
-    } else if (gone > 250) {
-      // This handles jitter in isPressed() during swipes.
+    } else if (silent > 100) {
       s_gesture_state = GestureState::IDLE;
     }
     return;
   }
 
   s_last_touch_ms = now;
-  s_touch_lifted  = false;
   const bool can_spin = fx_can_spin(eye_gallery[s_gallery_idx].fx);
 
   if (s_gesture_state == GestureState::IDLE) {
