@@ -36,6 +36,14 @@ struct Circle { float cx, cy, r; };
 // the glass diameter of 47 mm is an ESTIMATE. Measure it and correct it here.
 static const float kLitRatio = 43.8f / 47.0f;
 
+// Look of the AMOLED next to the painted head. ESTIMATES, adjust them by comparing
+// with the real head: at the firmware's default brightness the panel outshines
+// room light, and its primaries are more saturated than sRGB (assumed here:
+// Display P3). Not applied in the raw view.
+static const float kPanelGlow       = 1.4f;  // 1 = as bright as white paint
+static const float kPanelSaturation = 1.2f;  // on top of the wider primaries
+static const float kPanelToSrgb[3][3] = {{1.2249f, -0.2247f, 0}, {-0.0420f, 1.0419f, 0}, {-0.0197f, -0.0786f, 1.0979f}};
+
 enum View { VIEW_HEAD, VIEW_EYES, VIEW_PHOTO, VIEW_PANELS, VIEW_RAW, VIEW_COUNT };
 static const char* const kViewNames[] = {"head", "eyes", "photo", "panels", "raw"};
 
@@ -176,7 +184,9 @@ static int update_eye_texture(int side, float target) {
   static uint32_t out[PANEL_WIDTH * PANEL_HEIGHT];
   const BoardShm& b   = s_shm->board[side];
   const uint16_t* fb  = b.fb[b.front & 1];
-  const float     lum = b.brightness / 255.0f;  // the panel dims linearly in nits
+  const bool      raw = s_view == VIEW_RAW;
+  // The panel dims linearly in nits.
+  const float     lum = b.brightness * (raw ? 1 / 255.0f : kPanelGlow / DISPLAY_BRIGHTNESS);
   const int       f   = SDL_max(1, (int)(PANEL_WIDTH / target));
   const int       n   = PANEL_WIDTH / f;
   for (int y = 0; y < n; y++) {
@@ -201,7 +211,15 @@ static int update_eye_texture(int side, float target) {
         continue;
       }
       const float k   = lum / inside;
-      const auto  enc = [k](float v) { return (uint32_t)srgb[(int)(sqrtf(SDL_min(1.0f, v * k)) * 4096)]; };
+      const auto  enc = [k](float v) { return (uint32_t)srgb[(int)(sqrtf(SDL_clamp(v * k, 0.0f, 1.0f)) * 4096)]; };
+      if (!raw) {
+        const auto  row = [&](const float* m) { return m[0] * r + m[1] * g + m[2] * v; };
+        const float r2 = row(kPanelToSrgb[0]), g2 = row(kPanelToSrgb[1]), v2 = row(kPanelToSrgb[2]);
+        const float gray = 0.2126f * r2 + 0.7152f * g2 + 0.0722f * v2;
+        r = gray + kPanelSaturation * (r2 - gray);
+        g = gray + kPanelSaturation * (g2 - gray);
+        v = gray + kPanelSaturation * (v2 - gray);
+      }
       out[y * n + x] = (uint32_t)(255 * inside / (f * f)) << 24 |
                        enc(r) << 16 | enc(g) << 8 | enc(v);
     }

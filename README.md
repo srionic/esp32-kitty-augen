@@ -128,6 +128,8 @@ SDL_VIDEODRIVER=dummy make -C sim run ARGS='--exec "wait 1500; swipe L right; li
 
 `python3 sim/assets/make_head.py PHOTO.jpg` regenerates `sim/head_geometry.h` and the photo from the outlines and camera angles stored in that script. `kLitRatio` in `sim/main.cpp` (lit area / glass diameter) assumes a 47 mm glass and should be corrected once measured. Paint colors are averages from the photo and the ambient light levels are chosen by eye. Display light is added on top of the glass, and panel pixels are averaged in linear light as they blend at viewing distance.
 
+**Colors:** the AMOLED looks brighter and more saturated than the same values on a monitor. All views except raw imitate this with `kPanelGlow`, `kPanelSaturation` and `kPanelToSrgb` in `sim/main.cpp`. These are estimates; correct them if the simulator and the real eyes differ.
+
 **Still needs real hardware:** `display.ino` and `display_async.cpp` (QSPI/DMA) are replaced, the real touch controller and radio are not modelled, and the frame rate is a fixed setting (default 22 FPS), so the simulator says nothing about performance, flash size or RAM. If the firmware starts using a new Arduino or ESP-IDF function, the simulator build fails until it is added to `sim/shim/`.
 
 ## Picking left vs. right eye

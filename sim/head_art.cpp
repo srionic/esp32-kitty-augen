@@ -25,7 +25,7 @@ float smooth(float a, float b, float v) {
 
 // Paint colors, same as in assets/make_head.py.
 const Color kBackground = srgb(128, 122, 114), kBlack = srgb(36, 34, 33),
-            kPeach = srgb(240, 170, 136), kGold = srgb(178, 140, 78), kGlass = srgb(9, 9, 11);
+            kPeach = srgb(240, 170, 136), kGold = srgb(145, 110, 56), kGlass = srgb(9, 9, 11);
 
 // --- Noise in head coordinates (independent of the zoom) -------------------
 
