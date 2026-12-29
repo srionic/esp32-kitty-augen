@@ -23,6 +23,7 @@ enum FxId : uint8_t {
   FX_STICKER_BLACK,
   FX_GLITCH_ALMOND,
   FX_TRIPPY,
+  FX_KITTIES,
 };
 
 // Source resolution; the row expander scales it up like the baked eyes.
@@ -43,7 +44,7 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f);
 bool fx_can_spin(uint8_t fx);
 
 /** Spin the design on top of its own movement, slowing down over a few seconds;
- *  FX_TRIPPY swirls and melts instead.
+ *  FX_TRIPPY and FX_KITTIES swirl and melt instead.
  *  turns: whole turns, > 0 = clockwise on the display that was touched, at most
  *  FX_MAX_TURNS either way. start_ms: shared clock. remote: the other display was
  *  touched. The same push twice counts once. */

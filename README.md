@@ -10,7 +10,7 @@ This repository previously targeted two 1.28" GC9A01 TFTs driven by an ESP32-WRO
 
 - Renders **one eye** (left or right, selected at compile time) full-panel 466×466 on the AMOLED, NN-stretched from the 240-baked asset via a row expander. Per-pixel iris / sclera / eyelid logic still runs at source resolution (57.6K ops/frame); horizontal + vertical nearest-neighbour duplication happens at render resolution.
 - Autonomous eye motion, autoblink, eyelid tracking, autonomous iris scaling — all preserved from the original.
-- **Runtime eye gallery:** six photorealistic 240² cat eyes baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`) and ten computed designs (`fx_eyes.cpp`); **tap** the panel (CST9217) or send **`n`** / newline on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
+- **Runtime eye gallery:** six photorealistic 240² cat eyes baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`) and 13 computed designs (`fx_eyes.cpp`); **tap** the panel (CST9217) or send **`n`** / newline on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
 - **v2b:** Pixels leave the MCU through a **second `spi_device_handle_t`** on `SPI2_HOST` (DMA queue + ping-pong buffers in `display_async.cpp`), while `Arduino_CO5300` / `Arduino_ESP32QSPI` keep the cold path (`setAddrWindow`, init, `fillScreen`, brightness). The library bus is opened for sharing (`is_shared_interface=true`). See `docs/superpowers/specs/2026-04-19-v2b-async-qspi-design.md`.
 - **Frame rate:** 34-35 FPS with the almond eyes, 28-40 with the others, see [Performance](#performance).
 
@@ -116,7 +116,7 @@ Shows both displays at true scale in the cat head they are built into. It compil
 | Input | Effect |
 |-------|--------|
 | `←` / `→` | Previous / next eye |
-| Mouse drag on a display | Touch swipe: left/right changes the eye, up/down pushes `vinyl` and `sticker` and stirs `trippy` |
+| Mouse drag on a display | Touch swipe: left/right changes the eye, up/down pushes `vinyl` and `sticker` and stirs `trippy` and `kitties` |
 | `↑` / `↓` | Fast vertical swipe on the right half of the display under the mouse |
 | `v` | View: head, eyes close-up, photo, both panels, raw panel orientation |
 | `a` | Ambient light: room, dusk, night |
@@ -197,7 +197,7 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 
 ### Computed eyes
 
-`fx_eyes.cpp` computes these designs live instead of reading baked images, so each costs only a few KB of flash. They come after the baked eyes: swipe back once from the first eye to get to the last one, `trippy`.
+`fx_eyes.cpp` computes these designs live instead of reading baked images, so each costs only a few KB of flash. They come after the baked eyes: swipe back once from the first eye to get to the last one, `kitties`.
 
 | Name | What it does |
 |------|--------------|
@@ -215,10 +215,11 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 | `sticker` | The whole Grinsekatze logo on glitter foil: turns up to about three times to either side, stops upright, sideways, upside down or at any angle, winks once and goes on; each turn is random anew: both displays the same way, or mirrored; can be pushed |
 | `sticker_black` | The same on black, only the grin glitters (not in the firmware, commented out in `FX`) |
 | `trippy` | The logo as a neon sign in changing colors: it melts and ripples, the outline echoes outward, the pupils change shape (slit, star, disk, heart, X). Every 12 seconds something bigger, in turn: a swirl, or the cat fades until only eyes and grin are left. A vertical swipe stirs it |
+| `kitties` | About a hundred small neon cats stream out of a slit pupil in rings and grow on the way, without end, in two rainbow arms. Neighboring rings turn against each other, the heads sway, single cats wink, some have hearts or crosses for eyes, and all close their eyes when the big eye blinks. Every 14 seconds something bigger, in turn: a swirl, or the cats fade ring by ring until only eyes and grins are left. A vertical swipe stirs them |
 
 Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that both boards share. **To add a design:** write a begin function (once per frame) and a pixel function (integers and table lookups only, it runs about 45,000 times per frame), add an `FxId`, a `case` in `fx_begin_frame()` and an entry in `k_designs`, and add a line to `FX` in `tools/gen_eye_gallery_bundles.py`.
 
-**Pushing:** a vertical swipe on `vinyl`, `sticker` or `sticker_black` spins the picture like a disk that turns around its middle: down on the right half or up on the left half is clockwise. The faster the swipe, the more turns (1 to 6); more swipes add up. The other display joins in: the record turns the same way, the cat mirrored. `trippy` does not spin: it swirls and melts, first in the direction of the swipe, then swings back and forth until it rests; the faster the swipe, the stronger. On all other eyes a vertical swipe does nothing. The gesture is in `finish_push()` in `eye_gallery.cpp`. A new design takes part if `fx_can_spin()` names it and it adds `pushed()` to its angle or uses `pushed_wobble()`.
+**Pushing:** a vertical swipe on `vinyl`, `sticker` or `sticker_black` spins the picture like a disk that turns around its middle: down on the right half or up on the left half is clockwise. The faster the swipe, the more turns (1 to 6); more swipes add up. The other display joins in: the record turns the same way, the cat mirrored. `trippy` and `kitties` do not spin: they swirl and melt, first in the direction of the swipe, then swing back and forth until they rest; the faster the swipe, the stronger. On all other eyes a vertical swipe does nothing. The gesture is in `finish_push()` in `eye_gallery.cpp`. A new design takes part if `fx_can_spin()` names it and it adds `pushed()` to its angle or uses `pushed_wobble()`.
 
 **The logo** in `vinyl`, `sticker` and `trippy` comes from `assets/logo/grinsekatze.jpg`. `uv run tools/make_logo.py` turns it into `data/logo.h` (170 KB). For `trippy` that is a map with the distance to the next line instead of a picture, so that colors can run along the shape.
 
@@ -232,7 +233,7 @@ Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that
 |----------------------------|------|
 | cheshire_almond, amber_almond, emerald_almond, ember_almond | `data/*AlmondEye.h` (generated, 240²) |
 | cheshire, amber | `data/cheshireEye.h`, `data/amberEye.h` (generated, 240²) |
-| glitch, glitch_almond, disco, laser, tunnel, hypno, symbols, kaleido, vinyl, acid, sticker, trippy | `fx_eyes.cpp` (computed, see above) |
+| glitch, glitch_almond, disco, laser, tunnel, hypno, symbols, kaleido, vinyl, acid, sticker, trippy, kitties | `fx_eyes.cpp` (computed, see above) |
 
 Not in the firmware, but ready to use: cheshire_full, amber_full, emerald_full, ember_full (generated, 240²) and cat, default, doe, dragon, goat, nauga, newt, nosclera, owl, terminator (128²).
 
@@ -344,7 +345,7 @@ The computed eyes (`fx_eyes.cpp`), measured on the left board for 5 seconds each
 | `acid` | 14.9 | **32.2** | 31.4 ms | 8.0 ms | 5.8 ms |
 | `sticker` | - | **31.8** | 33.9 ms | - | - |
 
-`trippy` has not been measured on a board yet; on a Mac it takes about 5% longer than `sticker`. The glitter label of `vinyl` is newer, only its frame rate was measured. Selecting `glitch`, `symbols` or `vinyl` takes one slow frame (about 90, 130 and 75 ms), because their tables are computed then. `glitch` keeps its iris in PSRAM (173 KB). `glitch_almond` does too (161 KB) and has not been measured yet. About 98 KB of internal heap stay free with WiFi running.
+`trippy` has not been measured on a board yet; on a Mac it takes about 5% longer than `sticker`. Neither has `kitties`; on a Mac it takes about a quarter less time than `trippy`, but it also computes 961 grid points per frame with floats, which weighs more on the ESP32. The glitter label of `vinyl` is newer, only its frame rate was measured. Selecting `glitch`, `symbols` or `vinyl` takes one slow frame (about 90, 130 and 75 ms), because their tables are computed then. `glitch` keeps its iris in PSRAM (173 KB). `glitch_almond` does too (161 KB) and has not been measured yet. About 98 KB of internal heap stay free with WiFi running.
 
 Where the time goes with `cheshire_almond`, in ms per frame:
 

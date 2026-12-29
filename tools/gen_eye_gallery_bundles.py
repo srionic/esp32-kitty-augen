@@ -56,6 +56,7 @@ FX: list[tuple[str, str]] = [
     ("sticker", "FX_STICKER"),
     # ("sticker_black", "FX_STICKER_BLACK"),  # not in the firmware
     ("trippy", "FX_TRIPPY"),
+    ("kitties", "FX_KITTIES"),
 ]
 
 # Computed designs that have the shape of an almond eye and use its tables.
