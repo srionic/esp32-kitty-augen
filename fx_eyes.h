@@ -23,6 +23,7 @@ enum FxId : uint8_t {
   FX_STICKER_BLACK,
   FX_GLITCH_ALMOND,
   FX_TRIPPY,
+  FX_DISCO_GRIN,
 };
 
 // Source resolution; the row expander scales it up like the baked eyes.
