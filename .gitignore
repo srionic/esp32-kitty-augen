@@ -4,3 +4,5 @@
 sim/build/
 sim/build-san/
 eyesim.bmp
+tools/mic_test/build/
+tools/mic_test/recordings/
