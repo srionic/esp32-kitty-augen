@@ -5,6 +5,7 @@
 static const char* s_eye = nullptr;
 static uint32_t    s_start_us;
 static uint32_t    s_frames;
+static uint32_t    s_last_us, s_slowest_us;
 
 #if RENDER_PROFILE
 static const char* const k_names[PERF_PHASES] = {
@@ -26,8 +27,11 @@ void render_perf_frame(const char* eye_name) {
 
   if (s_eye == eye_name) {
     s_frames++;
+    if (now - s_last_us > s_slowest_us) s_slowest_us = now - s_last_us;
+    s_last_us = now;
     if (elapsed < RENDER_PERF_INTERVAL_MS * 1000u) return;
-    Serial.printf("FPS=%.1f eye=%s", s_frames * 1e6f / elapsed, eye_name);
+    Serial.printf("FPS=%.1f eye=%s slowest=%.1fms", s_frames * 1e6f / elapsed, eye_name,
+                  s_slowest_us / 1000.0f);
 #if RENDER_PROFILE
     Serial.printf(" frame=%.2fms", elapsed / 1000.0f / s_frames);
     for (int i = 0; i < PERF_PHASES; i++) {
@@ -39,7 +43,8 @@ void render_perf_frame(const char* eye_name) {
 
   s_eye      = eye_name;
   s_frames   = 0;
-  s_start_us = micros();
+  s_start_us = s_last_us = micros();
+  s_slowest_us = 0;
 #if RENDER_PROFILE
   for (uint32_t& us : s_phase_us) us = 0;
   s_lap_us = s_start_us;

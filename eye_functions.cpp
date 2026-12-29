@@ -38,6 +38,11 @@ extern uint16_t line_src[];
 #include "display_async.h"
 #include "display_sketch.h"
 
+// The Arduino core builds with -Os; the pixel loops need speed.
+#ifndef __clang__  // the simulator on the Mac
+#pragma GCC optimize("O2")
+#endif
+
 #if DISPLAY_ROTATE_CCW90
 // Software 90° CCW rotation: the CO5300 panel cannot rotate in hardware
 // (Arduino_CO5300.cpp:43, no MV bit in MADCTL), so we render the eye in

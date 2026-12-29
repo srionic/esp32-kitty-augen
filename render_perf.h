@@ -1,4 +1,4 @@
-// Frame rate per interval, and with RENDER_PROFILE 1 the time per frame split by
+// Frame rate and slowest frame per interval, and with RENDER_PROFILE 1 the time per frame split by
 // phase. A lap charges the time since the previous lap to one phase, so the
 // phases always add up to the whole frame.
 #pragma once
