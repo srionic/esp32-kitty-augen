@@ -1,0 +1,85 @@
+# Follow-ups: eyes that react to the music
+
+Status 2026-12-29: nothing here is started. Background on the designs:
+[eye-designs](eye-designs/README.md).
+
+Principles:
+
+- **Every design has to look good without sound.** The microphone only adds to it. If it clips,
+  fails or hears nothing, the eyes go on as they do today.
+- **No design changes the brightness of the whole eye more than three times per second**
+  (photosensitive epilepsy, see the project README). Beats can come faster than that, and a
+  misfiring beat detector certainly does, so limit it in the code, not by tuning. Movement, size
+  and color may follow every beat.
+
+## 1. Get the microphone running and test it
+
+Known so far:
+
+- According to Waveshare the board has two microphones on an ES7210 (I²C control, I²S data).
+  Their repository has an ES7210 example with a spectrum analyzer. Not tried yet.
+- The I²C bus (SDA 15, SCL 14) is shared with the touch controller.
+- I²S pins from Waveshare's `pin_config.h` are in [hardware-notes.md](hardware-notes.md):
+  BCLK 9, WS 45, data 10 and 8. **MCLK is listed twice, as 16 and as 42**: check the schematic.
+  Also check which data pin is the microphone and the ES7210's I²C address, then add the chip to
+  the hardware notes; it is missing there.
+
+Tasks:
+
+- [ ] Standalone test sketch, like `tools/hello_amoled/`: initialize the ES7210, read I²S, print
+      level, peak and clipping over serial
+- [ ] Add bands (bass, mids, highs) and a beat detector to the sketch, show them on the display
+- [ ] Record or log at the DJ booth, with the board inside the cat head. Open questions: does the
+      microphone clip, does enough sound get into the head, how much gain is right?
+- [ ] Automatic gain, so that quiet and loud sets both work; detect silence
+- [ ] Measure the cost in the firmware: frame rate, RAM, and whether touch still responds
+
+Done when: at real volume the kick is detected reliably, and the frame rate hardly suffers.
+
+## 2. Bring the sound to both eyes
+
+- [ ] Audio task on its own core or at low priority, so that rendering does not stutter
+- [ ] One small set of values for the designs, for example in `FxFrame`: bass, mids, highs, beat
+      (time since the last kick), a few spectrum bands, "is there music"
+- [ ] Only one board listens and sends the values to the other over ESP-NOW. Two microphones would
+      hear slightly different things and the eyes would drift apart. New message type in
+      `eye_sync.h`; messages are limited to 12 bytes (`EYE_SYNC_WIRE_MAX`)
+- [ ] Decide what the other eye does when the radio link is down: idle animation, no frozen values
+- [ ] Simulator: feed a fake beat or a WAV file, so that designs can be judged without a board
+
+Note: designs are currently a pure function of the shared clock and the gaze. Sound is the first
+input that is not, so both eyes must get it from the same source.
+
+## 3. Build the two missing designs
+
+- [ ] **Equalizer-Iris**: spectrum as bars around the pupil. Without music a calm wave runs
+      through the bars, so that it looks intended and not like a wrong beat
+- [ ] **Bass-Pupille**: neon cat eye whose pupil jumps open on the kick, with a ring running
+      outwards. Without music the pupil slowly widens and narrows and twitches now and then
+
+Drafts of both: [`ideas-preview.html`](eye-designs/ideas-preview.html).
+
+## 4. Make existing designs react, where it helps
+
+General mapping: kick = size and movement, mids = color, hi-hats = sparkle. Suggestions, best
+effect first:
+
+| Design | Reaction |
+|--------|----------|
+| `grin` | Mouth opens wider on the bass, laughs at the drop |
+| `glitch` | Bursts of errors on the kick instead of at random |
+| `disco` | Hi-hats make single tiles flash, the kick moves the spotlights |
+| `laser` | The fan opens on the kick, colors change with the bars |
+| `hypno` | Changes direction at the drop, speed follows the energy |
+| `tunnel` | Flight speed follows the bass; the shape changes on a beat |
+| `symbols` | Flips on the beat, the symbol pulses with the kick |
+| `sticker`, `sticker_black` | Glitter follows the hi-hats; turns start and winks land on a beat |
+| `vinyl` | Scratches at breaks, glitter follows the hi-hats |
+| `kaleido`, `acid` | Only subtle: color and flow speed follow the energy |
+
+Leave the photorealistic cat eyes alone, at most the pupil could follow the bass slightly.
+
+Across all designs:
+
+- [ ] **Drop:** after a quiet break the eyes close and tear open with a new design at the drop
+- [ ] **Silence:** without music the cat gets sleepy and blinks slowly
