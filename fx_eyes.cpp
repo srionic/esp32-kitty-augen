@@ -880,8 +880,8 @@ static void vinyl_begin(const FxFrame& f) {
     angle += env * 0.17f * fsin(scratch * 6);
   }
   glitter_begin(angle, f.t);
-  s_vi.sn = (int32_t)(fsin(-angle) * 16384);  // clockwise
-  s_vi.cs = (int32_t)(fcos(-angle) * 16384);
+  s_vi.sn = (int32_t)(fsin(angle) * 16384);  // clockwise
+  s_vi.cs = (int32_t)(fcos(angle) * 16384);
 
   const float hue = cycle(f.t, 24000), sway = 0.012f * fsin(angle * 2);
   for (int i = 0; i < 1024; i++) {
