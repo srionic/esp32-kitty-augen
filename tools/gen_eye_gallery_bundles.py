@@ -47,7 +47,7 @@ FX: list[tuple[str, str]] = [
     ("laser", "FX_LASER"),
     ("tunnel", "FX_TUNNEL"),
     ("hypno", "FX_HYPNO"),
-    ("grin", "FX_GRIN"),
+    # ("grin", "FX_GRIN"),  # not in the firmware
     ("symbols", "FX_SYMBOLS"),
     ("kaleido", "FX_KALEIDO"),
     ("vinyl", "FX_VINYL"),
