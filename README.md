@@ -245,6 +245,7 @@ flash_board1.sh, flash_board2.sh         Flash + monitor first / second ESP32 in
 
 sim/                                     Desktop simulator for both eyes (SDL2)
 tools/hello_amoled/                      Standalone RGB smoke test for the panel
+tools/mic_test/                          Microphone and beat detection test (own README)
 tools/render_eyes.py                     Renders the photorealistic eyes (assets/eyes, data)
 assets/eyes/                             High-resolution masters of those eyes
 tools/make_logo.py                       Turns assets/logo into data/logo.h for vinyl and sticker

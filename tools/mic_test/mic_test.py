@@ -105,6 +105,20 @@ def find_grid(x, expected=None):
     return best[1], best[2]
 
 
+def delay_of(recording, source):
+    """Seconds by which the recording lags behind the source (negative: it starts later)."""
+    def outline(x):
+        band = signal.sosfiltfilt(signal.butter(2, [60, 3000], "band", fs=RATE, output="sos"), x)
+        env = signal.sosfiltfilt(signal.butter(2, 60, fs=RATE, output="sos"), np.abs(band))[::16]
+        env = np.log(np.maximum(env, 1e-2 * env.max()))
+        return env - env.mean()
+    a, b = outline(recording), outline(source)
+    match = signal.correlate(a, b)
+    lags = signal.correlation_lags(len(a), len(b))
+    near = abs(lags) < 4000         # playing starts a second before the recording
+    return lags[near][match[near].argmax()] / 1000
+
+
 def with_kick(x, truth):
     """The true beats on which there is a kick, not just a grid running through a break."""
     band = signal.sosfiltfilt(signal.butter(3, [35, 130], "band", fs=RATE, output="sos"), x)
@@ -293,6 +307,9 @@ class Link:
         return link
 
     def record(self, seconds):
+        self.port.write(b"r")               # forget the previous track
+        self.port.reset_input_buffer()
+        self.data.clear()
         self.blocks, self.lines = {}, []
         end = time.time() + seconds
         while time.time() < end:
@@ -314,7 +331,7 @@ def report(path, bpm=None, source=None):
         head, *lines = events.read_text().splitlines()
         first = int(head.split()[1])
     fields = [line.split() for line in lines if line.startswith("S ")]
-    gains = [float(f[8]) for f in fields if len(f) > 8]
+    gains = [float(f[9]) for f in fields if len(f) > 15]
     print(f"\n== {Path(path).name}   {len(x) / RATE:.0f} s")
 
     peak, clipped = np.max(np.abs(x), axis=0), np.mean(np.abs(stereo.astype(int)) >= 32700, axis=0)
@@ -329,8 +346,10 @@ def report(path, bpm=None, source=None):
         print(f"   {name}: average {db[0]:6.1f} dBFS, peak {db[1]:6.1f} dBFS, "
               f"clipped {100 * clipped[c]:.2f}%{note}")
     if gains:
-        print(f"   gain {min(gains):g} to {max(gains):g} dB, "
-              f"hops lost on the board: {fields[-1][11] if len(fields[-1]) > 11 else '?'}")
+        lost = int(fields[-1][12]) - int(fields[0][12])
+        slowest = max(int(f[15]) for f in fields) / 1000
+        print(f"   gain {min(gains):g} to {max(gains):g} dB, blocks lost on the board: {lost}, "
+              f"slowest hop {slowest:.1f} of 8 ms")
 
     mono = x.mean(axis=1)
     edges = (31, 63, 125, 250, 500, 1000, 2000, 4000, 7900)
@@ -347,15 +366,21 @@ def report(path, bpm=None, source=None):
         print("   path  " + "".join(f"{v:+8.0f}   " for v in path_db - path_db[4])
               + "dB   speaker + room + head + microphone, 500 Hz = 0")
 
-    true_bpm, offset = find_grid(mono, bpm)
-    truth = with_kick(mono, np.arange(offset, len(x) / RATE, 60 / true_bpm))
-    print(f"   tempo of the recording {true_bpm:.2f} BPM" + (f", expected {bpm:g}" if bpm else ""))
+    # The true beats: from the source if it is known, a bad recording cannot spoil them then.
+    reference = mono if source is None else source
+    true_bpm, offset = find_grid(reference, bpm)
+    truth = with_kick(reference, np.arange(offset, len(reference) / RATE, 60 / true_bpm))
+    if source is None:
+        print(f"   {true_bpm:.2f} BPM, measured in the recording itself"
+              + (f", expected {bpm:g}" if bpm else ""))
+    else:
+        truth = truth + delay_of(mono, source)
+        print(f"   {true_bpm:.2f} BPM, beats taken from the played file")
     print(HEADER)
     ok = False
     if fields:
         beats, kicks, status = parse(lines)
         status[:, 0] -= first / RATE
-        # The board was running before: it may be locked already, on the previous track.
         live = judge(beats - first / RATE, kicks - first / RATE, status, truth, true_bpm)
         print(row("on the board", live))
         ok = live["ok"]
@@ -370,6 +395,8 @@ def save(link, sound, label):
     RECORDINGS.mkdir(exist_ok=True)
     label = re.sub(r"[^\w.-]+", "_", label)
     path = RECORDINGS / f"{time.strftime('%Y%m%d-%H%M%S')}_{label}.wav"
+    if not link.blocks:
+        sys.exit("The board stopped sending sound.")
     wavfile.write(path, RATE, sound)
     path.with_suffix(".txt").write_text("\n".join([f"first {min(link.blocks)}", *link.lines]) + "\n")
     lost = 1 - len(link.blocks) * HOP / len(sound)
@@ -444,7 +471,7 @@ def main():
     c.add_argument("--bpm", type=float)
     args = p.parse_args()
     build()
-    sys.exit(min(1, globals()[f"cmd_{args.command}"](args)))
+    sys.exit(1 if globals()[f"cmd_{args.command}"](args) else 0)
 
 
 if __name__ == "__main__":

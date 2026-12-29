@@ -1,6 +1,7 @@
 # Follow-ups: eyes that react to the music
 
-Status 2026-12-29: nothing here is started. Background on the designs:
+Status 2026-12-29: the microphone test is prepared in [`tools/mic_test/`](../tools/mic_test/README.md),
+but has not run on a board yet. Nothing else is started. Background on the designs:
 [eye-designs](eye-designs/README.md).
 
 Principles:
@@ -16,22 +17,19 @@ Principles:
 
 Known so far:
 
-- According to Waveshare the board has two microphones on an ES7210 (I²C control, I²S data).
-  Their repository has an ES7210 example with a spectrum analyzer. Not tried yet.
+- The board has two microphones on an ES7210 (I²C control, I²S data). Pins, address and the
+  question of the two MCLK pins are settled, see [hardware-notes.md](hardware-notes.md).
 - The I²C bus (SDA 15, SCL 14) is shared with the touch controller.
-- I²S pins from Waveshare's `pin_config.h` are in [hardware-notes.md](hardware-notes.md):
-  BCLK 9, WS 45, data 10 and 8. **MCLK is listed twice, as 16 and as 42**: check the schematic.
-  Also check which data pin is the microphone and the ES7210's I²C address, then add the chip to
-  the hardware notes; it is missing there.
 
 Tasks:
 
-- [ ] Standalone test sketch, like `tools/hello_amoled/`: initialize the ES7210, read I²S, print
+- [x] Written, not run on a board: standalone test sketch, like `tools/hello_amoled/`: initialize the ES7210, read I²S, print
       level, peak and clipping over serial
-- [ ] Add bands (bass, mids, highs) and a beat detector to the sketch, show them on the display
+- [x] Written, tested on the desktop with six real tracks: bands (bass, mids, highs) and a beat
+      detector in the sketch, shown on the display
 - [ ] Record or log at the DJ booth, with the board inside the cat head. Open questions: does the
       microphone clip, does enough sound get into the head, how much gain is right?
-- [ ] Automatic gain, so that quiet and loud sets both work; detect silence
+- [ ] Automatic gain, so that quiet and loud sets both work (written, not tried); detect silence
 - [ ] Measure the cost in the firmware: frame rate, RAM, and whether touch still responds
 
 Done when: at real volume the kick is detected reliably, and the frame rate hardly suffers.

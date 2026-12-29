@@ -33,7 +33,7 @@ static const int   CHANGE_UPDATES    = 8;       // for 2 s
 static const int   KEEP_WEAK_UPDATES = 32;      // about 8 s without a clear beat
 // The onset strength peaks this long after the kick starts (filters, averaging).
 // Measured with `mic_test.py`, the grid is moved forward by it.
-static const float ONSET_DELAY_HOPS  = 3.0f;
+static const float ONSET_DELAY_HOPS  = 4.5f;
 
 static float to_db(float energy) { return 10.0f * log10f(energy + 1e-12f); }
 static float amplitude(float db) { return powf(10.0f, db / 20); }
