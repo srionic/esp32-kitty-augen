@@ -55,20 +55,34 @@ For a full pair of eyes you need two of these boards. Each board is flashed with
 
 ## Build and flash
 
-The sketch folder must match the main `.ino` filename, so always run `arduino-cli` against the repo root `.`, not against an individual file.
-
 ```bash
-FQBN="esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio,FlashSize=16M,PSRAM=opi,PartitionScheme=huge_app"
-PORT=$(arduino-cli board list | awk '/ESP32 Family Device/{print $1; exit}')
-
-arduino-cli compile --fqbn "$FQBN" .
-arduino-cli upload  --fqbn "$FQBN" -p "$PORT" .
-arduino-cli monitor -p "$PORT" -c baudrate=115200
+./flash_board1.sh      # first board on USB: compile, upload, serial monitor
+./flash_board2.sh      # second board, in another terminal
+./flash_ota.sh         # both boards over WiFi, see below
 ```
 
-> **Why `huge_app`?** With pair sync (`EYE_SYNC_ENABLE 1`, default) the WiFi + ESP-NOW stack is linked, and the binary (~1.83 MB) overflows the standard `default` 1.31 MB app partition. `huge_app` provides a ~3 MB app partition and drops the unused OTA slot. Building with `EYE_SYNC_ENABLE 0` (single-eye fallback) fits in either partition scheme — see *Pair sync* below.
+The scripts copy the sketch to `build/esp32-kitty-augen` before they compile, because `arduino-cli` wants the folder to be named like the main `.ino`; worktrees are not. The board options (FQBN) are in `flash_common.sh`. To compile only:
 
-For pair-of-boards work, `flash_board1.sh` and `flash_board2.sh` at the repo root compile + upload + monitor the first / second `arduino-cli board list` entry — useful when both boards are plugged in simultaneously.
+```bash
+source ./flash_common.sh && stage_sketch && arduino-cli compile --fqbn "$FQBN" "$SKETCH"
+```
+
+> **Why `app3M_fat9M_16MB`?** The binary (~1.9 MB) overflows the standard 1.31 MB app partition. This scheme has two app partitions of 3 MB: an update over WiFi is written into the unused one. Up to December 2026 the project used `huge_app`, which has only one.
+
+### Updates over WiFi
+
+Set up once:
+
+1. `cp wifi_secrets.example.h wifi_secrets.h` and fill in the network and a password for the updates. Git ignores the file. The flash scripts copy it from another worktree if the current one has none.
+2. Set the router's 2.4 GHz band to the fixed channel `EYE_SYNC_CHANNEL` (`config.h`, 11). ESP-NOW and the network share one radio, so they need the same channel.
+3. Flash both boards over USB once. This also changes the partitions.
+
+After that `./flash_ota.sh` updates both boards while they are switched on at home (30-45 s for both together, plus compiling); `./flash_ota.sh left` or `right` only one. No touch is needed. The boards show a bar during the transfer and then restart. They are `kitty-left.local` and `kitty-right.local`.
+
+- **Away from home** nothing changes. The boards listen for the network for a quarter of a second once a minute, only on their own channel, so the pair sync goes on. Back at home they connect by themselves within about a minute.
+- **An interrupted update** leaves the old firmware running.
+- **Broken firmware** is undone: if the new one crashes, is switched off or does not reach the network within two minutes after its first start, the board returns to the previous one.
+- **USB is still needed** for the serial log, and after flashing a branch without these updates. Flashing such a branch over USB also brings back the old partitions.
 
 Expected serial output at 115200:
 
@@ -158,7 +172,7 @@ The main sketch links the styles listed in **`SPECS`** in `tools/gen_eye_gallery
 python3 tools/gen_eye_gallery_bundles.py
 ```
 
-Then `arduino-cli compile` as usual. With the `huge_app` partition the default set uses **58% of the app partition** (about 1.2 MB of 3 MB left). Another photorealistic color costs 65–100 KB, a classic style 130–190 KB. If that gets too tight, switch to a larger app partition; the board has 16 MB of flash.
+Then `arduino-cli compile` as usual. The default set uses **61% of the app partition** (about 1.2 MB of 3 MB left). Another photorealistic color costs 65–100 KB, a classic style 130–190 KB. If that gets too tight, switch to a larger app partition; the board has 16 MB of flash.
 
 ### Photorealistic cat eyes
 
@@ -243,7 +257,11 @@ generated/eye_gallery_limits.h           Generated max source width/height
 data/*.h, data/eye_asset.h               Per-eye headers; legacy single-include gallery
 eye_sync.cpp / eye_sync.h                Pair-board sync (phase C gallery + phase B motion)
 eye_anim.cpp / eye_anim.h                 Phase B: pulse-locked gaze + autoblink PRNG
+wifi_ota.cpp / wifi_ota.h                Updates over WiFi
+wifi_secrets.example.h                   Template for wifi_secrets.h (network, passwords)
 flash_board1.sh, flash_board2.sh         Flash + monitor first / second ESP32 in board list
+flash_ota.sh                             Update both boards over WiFi
+flash_common.sh                          Board options and helpers of the flash scripts
 
 sim/                                     Desktop simulator for both eyes (SDL2)
 tools/hello_amoled/                      Standalone RGB smoke test for the panel
@@ -270,7 +288,7 @@ Configure in `config.h`:
 
 ```c
 #define EYE_SYNC_ENABLE          1   // 0 = single-eye fallback (no WiFi linked)
-#define EYE_SYNC_CHANNEL         1   // both boards must agree
+#define EYE_SYNC_CHANNEL         11  // both boards must agree, for WiFi updates also the router
 #define EYE_SYNC_ANIM_ENABLE     1   // 0 = phase C only (independent motion per board)
 #define EYE_SYNC_ANIM_PULSE_MS   100 // leader pulse period (~10 Hz)
 #define EYE_SYNC_ANIM_FALLBACK_MS 4000
@@ -280,7 +298,7 @@ Configure in `config.h`:
 Expected serial on each board (with `EYE_SYNC_LOG 1`):
 
 ```
-eye_sync: init ok ch=1 mac=AA:BB:CC:DD:EE:FF
+eye_sync: init ok ch=11 mac=AA:BB:CC:DD:EE:FF
 eye_sync: tx idx=0 flag=hb rc=0
 eye_sync: rx idx=0 from=11:22:33:44:55:66 flag=hb
 ```

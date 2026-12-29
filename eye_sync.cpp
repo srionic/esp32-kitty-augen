@@ -15,6 +15,7 @@
 #include "eye_gallery.h"
 #include "eye_side.h"
 #include "fx_eyes.h"
+#include "wifi_ota.h"
 
 #ifndef EYE_SYNC_LOG
 #define EYE_SYNC_LOG 0
@@ -281,7 +282,9 @@ static void drain_one_rx(const EyeSyncRxSlot* slot) {
 
 
 void eye_sync_init(void) {
+  WiFi.persistent(false);  // the WiFi password stays out of the NVS
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);    // asleep between beacons, a connected board misses ESP-NOW
   esp_wifi_set_channel(EYE_SYNC_CHANNEL, WIFI_SECOND_CHAN_NONE);
 
   esp_wifi_get_mac(WIFI_IF_STA, s_sta_mac);
@@ -296,7 +299,7 @@ void eye_sync_init(void) {
   esp_now_peer_info_t peer;
   memset(&peer, 0, sizeof(peer));
   memcpy(peer.peer_addr, s_broadcast_addr, 6);
-  peer.channel = EYE_SYNC_CHANNEL;
+  peer.channel = 0;  // the current one, also if the router changes it
   peer.encrypt = false;
   if (esp_now_add_peer(&peer) != ESP_OK) {
 #if EYE_SYNC_LOG
@@ -342,7 +345,8 @@ void eye_sync_tick(void) {
     s_last_heartbeat_ms = now;
   }
 
-  if (g_eye_side == EYE_SIDE_LEFT &&
+  // A clock message that leaves late would set the other clock wrong.
+  if (g_eye_side == EYE_SIDE_LEFT && !wifi_ota_scanning() &&
       (uint32_t)(now - s_last_clock_tx_ms) >= EYE_SYNC_CLOCK_PERIOD_MS) {
     s_last_clock_tx_ms = now;
     EyeSyncMsgClock msg;
