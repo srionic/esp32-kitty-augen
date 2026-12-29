@@ -4,6 +4,7 @@
 #include "config.h"
 #include "eye_gallery.h"
 #include "eye_sync.h"
+#include "fx_eyes.h"
 
 // Lewis He SensorLib — CST9217 touch driver.
 // https://github.com/lewisxhe/SensorLib  (`arduino-cli lib install SensorLib`)
@@ -32,7 +33,6 @@ static size_t s_gallery_idx = 0;
 enum class GestureState {
   IDLE,
   PENDING,
-  SWIPE_H,
   SWIPE_V,
   DONE
 };
@@ -41,14 +41,13 @@ static TouchDrvCST92xx s_touch;
 static bool            s_touch_ok = false;
 static GestureState    s_gesture_state = GestureState::IDLE;
 static int16_t         s_touch_x0, s_touch_y0;
-static uint8_t         s_brightness_start;
-static uint8_t         s_current_brightness = DISPLAY_BRIGHTNESS;
-static uint32_t        s_last_brightness_broadcast_ms = 0;
+static int16_t         s_touch_x, s_touch_y;  // latest point
+static uint32_t        s_touch_start_ms = 0;
 static uint32_t        s_last_touch_ms = 0;
 
 static bool s_pending_next = false;
 static bool s_pending_prev = false;
-static bool s_pending_brightness = false;
+static int  s_pending_turns = 0;  // as in fx_push()
 
 // Rotate raw panel-native touch coords into image-space coords, so the
 // gesture state machine sees coordinates that match the user's view of
@@ -64,6 +63,24 @@ static inline void rotate_touch_ccw90(int16_t& x, int16_t& y) {
 #endif
 }
 
+// A vertical swipe pushes the picture like a disk that turns around its middle: downwards
+// on the right half is clockwise. The faster the swipe, the more turns.
+static void finish_push(void) {
+  s_gesture_state = GestureState::DONE;
+  const int32_t dx = s_touch_x - s_touch_x0, dy = s_touch_y - s_touch_y0;
+  const int32_t rx = (s_touch_x + s_touch_x0 - PANEL_WIDTH) / 2;
+  const int32_t ry = (s_touch_y + s_touch_y0 - PANEL_WIDTH) / 2;
+  const int32_t torque = rx * dy - ry * dx;
+  const uint32_t ms    = s_last_touch_ms - s_touch_start_ms;
+  const float    speed = sqrtf((float)(dx * dx + dy * dy)) / (ms ? ms : 1);  // px/ms
+  int turns = (int)lroundf(0.4f + 1.2f * speed);
+  turns = turns < 1 ? 1 : (turns > FX_MAX_TURNS ? FX_MAX_TURNS : turns);
+  s_pending_turns = (torque ? torque : dy) < 0 ? -turns : turns;
+#if EYE_GALLERY_TOUCH_LOG
+  Serial.printf("eye_gallery: push %.2f px/ms\n", speed);
+#endif
+}
+
 static void touch_poll_once(void) {
   if (!s_touch_ok) {
     return;
@@ -75,6 +92,10 @@ static void touch_poll_once(void) {
   // Debounce the touch release: only reset to IDLE if no touch is detected for 250ms.
   // This handles jitter in isPressed() during swipes.
   if (!pressed) {
+    // A short flick: do not wait for the debounce.
+    if (s_gesture_state == GestureState::SWIPE_V && now - s_last_touch_ms > 60) {
+      finish_push();
+    }
     if (now - s_last_touch_ms > 250) {
       if (s_gesture_state != GestureState::IDLE) {
 #if EYE_GALLERY_TOUCH_LOG
@@ -101,7 +122,7 @@ static void touch_poll_once(void) {
   if (s_gesture_state == GestureState::IDLE) {
     s_touch_x0         = px;
     s_touch_y0         = py;
-    s_brightness_start = s_current_brightness;
+    s_touch_start_ms   = now;
     s_gesture_state    = GestureState::PENDING;
     return;
   }
@@ -111,6 +132,11 @@ static void touch_poll_once(void) {
     return;
   }
 
+  // Resting before the swipe does not make it slower.
+  if (s_gesture_state == GestureState::PENDING &&
+      abs(px - s_touch_x0) < 5 && abs(py - s_touch_y0) < 5) {
+    s_touch_start_ms = now;
+  }
   const int16_t dx = px - s_touch_x0;
   const int16_t dy = py - s_touch_y0;
 
@@ -125,7 +151,6 @@ static void touch_poll_once(void) {
   if (s_gesture_state == GestureState::PENDING) {
     if (abs(dx) > 20 || abs(dy) > 20) {
       if (abs(dx) > abs(dy)) {
-        s_gesture_state = GestureState::SWIPE_H;
         if (dx > 0) {
           s_pending_next = true;
         } else {
@@ -138,29 +163,16 @@ static void touch_poll_once(void) {
 #endif
       } else {
         s_gesture_state = GestureState::SWIPE_V;
-#if EYE_GALLERY_TOUCH_LOG
-        Serial.println("eye_gallery: swipe brightness START");
-#endif
       }
     }
-    return;
   }
 
   if (s_gesture_state == GestureState::SWIPE_V) {
-    // Smooth brightness dragging.
-    // Map vertical travel to brightness range. ~300px for full range.
-    // Drag UP (dy negative) -> Brighter; Drag DOWN (dy positive) -> Dimmer.
-    int16_t b = (int16_t)s_brightness_start - (dy * 255 / 300);
-    if (b < 10) {
-      b = 10;
-    }
-    if (b > 255) {
-      b = 255;
-    }
-
-    if ((uint8_t)b != s_current_brightness) {
-      s_current_brightness = (uint8_t)b;
-      s_pending_brightness = true;
+    s_touch_x = px;
+    s_touch_y = py;
+    // Far enough to know the speed; the picture reacts while the finger still moves.
+    if (abs(dy) > 90 || now - s_touch_start_ms > 300) {
+      finish_push();
     }
   }
 }
@@ -176,16 +188,16 @@ void eye_gallery_apply_pending(void) {
     s_pending_prev = false;
     eye_gallery_prev();
   }
-  if (s_pending_brightness) {
-    s_pending_brightness = false;
-    display_setBrightness(s_current_brightness);
-
-    uint32_t now = millis();
-    if (now - s_last_brightness_broadcast_ms > 50) {
+  if (s_pending_turns) {
+    const int turns = s_pending_turns;
+    s_pending_turns = 0;
+    if (fx_can_spin(eye_gallery[s_gallery_idx].fx)) {
+      const uint32_t start_ms = eye_sync_clock_ms();
+      fx_push(start_ms, turns, /*remote=*/false);
+      Serial.printf("eye_gallery: push %+d turns\n", turns);
 #if EYE_SYNC_ENABLE
-      eye_sync_broadcast_brightness(s_current_brightness);
+      eye_sync_broadcast_push(start_ms, (int8_t)turns);
 #endif
-      s_last_brightness_broadcast_ms = now;
     }
   }
 #endif
@@ -229,16 +241,6 @@ void eye_gallery_apply_remote_index(uint8_t idx) {
   eye_renderer_set_active(&eye_gallery[s_gallery_idx]);
   Serial.print("eye_gallery: <- ");  // arrow distinguishes remote from local "->"
   Serial.println(eye_gallery[s_gallery_idx].name);
-}
-
-void eye_gallery_apply_remote_brightness(uint8_t brightness) {
-#if EYE_GALLERY_HAS_TOUCH
-  if (brightness == s_current_brightness) {
-    return;
-  }
-  s_current_brightness = brightness;
-#endif
-  display_setBrightness(brightness);
 }
 
 void eye_gallery_touch_begin(void) {

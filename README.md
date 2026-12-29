@@ -102,7 +102,8 @@ Shows both displays at true scale in the cat head they are built into. It compil
 | Input | Effect |
 |-------|--------|
 | `←` / `→` | Previous / next eye |
-| Mouse drag on a display | Touch swipe: left/right changes the eye, up/down the brightness |
+| Mouse drag on a display | Touch swipe: left/right changes the eye, up/down pushes `vinyl` and `sticker` |
+| `↑` / `↓` | Fast vertical swipe on the right half of the display under the mouse |
 | `v` | View: head, eyes close-up, photo, both panels, raw panel orientation |
 | `a` | Ambient light: room, dusk, night |
 | `n` | Serial `n` to the board under the mouse |
@@ -194,12 +195,14 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 | `grin` | Cheshire grin: the fur stripes fade away, now and then it laughs |
 | `symbols` | Heart, X, star, smiley, flipping like a coin |
 | `kaleido` | Kaleidoscope with twelve mirrored wedges |
-| `vinyl` | Record at 33 rpm with the Grinsekatze sticker as its label: the logo on glitter foil; sometimes someone scratches |
+| `vinyl` | Record at 33 rpm with the Grinsekatze sticker as its label: the logo on glitter foil; sometimes someone scratches; can be pushed |
 | `acid` | Flowing acid colors |
-| `sticker` | The whole Grinsekatze logo on glitter foil: turns up to about three times to either side, stops upright, sideways, upside down or at any angle, winks once and goes on |
+| `sticker` | The whole Grinsekatze logo on glitter foil: turns up to about three times to either side, stops upright, sideways, upside down or at any angle, winks once and goes on; can be pushed |
 | `sticker_black` | The same on black, only the grin glitters |
 
 Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that both boards share. **To add a design:** write a begin function (once per frame) and a pixel function (integers and table lookups only, it runs about 45,000 times per frame), add an `FxId`, a `case` in `fx_begin_frame()` and an entry in `k_designs`, and add a line to `FX` in `tools/gen_eye_gallery_bundles.py`.
+
+**Pushing:** a vertical swipe on `vinyl`, `sticker` or `sticker_black` spins the picture like a disk that turns around its middle: down on the right half or up on the left half is clockwise. The faster the swipe, the more turns (1 to 6); more swipes add up. The other display joins in: the record turns the same way, the cat mirrored. On all other eyes a vertical swipe does nothing. The gesture is in `finish_push()` in `eye_gallery.cpp`. A new design takes part if `fx_can_spin()` names it and it adds `pushed()` to its angle.
 
 **The logo** in `vinyl` and `sticker` comes from `assets/logo/grinsekatze.jpg`. `uv run tools/make_logo.py` turns it into `data/logo.h` (110 KB).
 

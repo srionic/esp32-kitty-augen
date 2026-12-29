@@ -291,8 +291,9 @@ static void draw() {
 
 // The single list of controls, for the overlay and for the terminal.
 static const struct { const char *key, *text; } kControls[] = {
-    {"drag", "on a display: left/right = eye, up/down = brightness"},
+    {"drag", "on a display: left/right = eye, up/down = push the record or cat"},
     {"<- ->", "previous / next eye"},
+    {"up dn", "push at the right edge"},
     {"v", "view (head, eyes, photo, panels, raw)"},
     {"a", "ambient light (room, dusk, night)"},
     {"n", "serial 'n' to the board under the mouse"},
@@ -425,24 +426,27 @@ static bool canvas_to_touch(int side, int cx, int cy, int* vx, int* vy) {
 static void touch_up(int side) { s_shm->board[side].touch_down = false; }
 
 // Simulated swipes, from the script or the arrow keys.
-static struct { bool active; int side, dx, dy; uint32_t start; } s_swipe;
+static struct { bool active; int side, x, dx, dy; uint32_t start, ms; } s_swipe;
 static uint32_t        s_swipe_until = 0;  // swipe and firmware debounce, ticks
-static std::deque<int> s_key_swipes;       // waiting arrow keys: side * 2 + (1 = next)
+static std::deque<int> s_key_swipes;       // waiting arrow keys: side * 4 + left, right, up, down
 
 static const uint32_t kSwipeMs = 200;
 
-static void swipe_start(int side, int dx, int dy, uint32_t now) {
-  s_swipe = {true, side, dx, dy, now};
-  touch_down(side, PANEL_WIDTH / 2, PANEL_HEIGHT / 2);
-  s_swipe_until = now + kSwipeMs + 100;  // hold briefly at the end
+// dir: left, right, up, down. x: where a vertical swipe takes place, in panel pixels.
+static void swipe_start(int side, int dir, uint32_t now, int x = PANEL_WIDTH / 2,
+                        uint32_t ms = kSwipeMs) {
+  const int d = dir % 2 ? 100 : -100;
+  s_swipe = {true, side, dir < 2 ? PANEL_WIDTH / 2 : x, dir < 2 ? d : 0, dir < 2 ? 0 : d, now, ms};
+  touch_down(side, s_swipe.x, PANEL_HEIGHT / 2);
+  s_swipe_until = now + ms + 100;  // hold briefly at the end
 }
 
 // Returns true while a swipe is running or the firmware still debounces it.
 static bool swipe_tick(uint32_t now) {
   if (s_swipe.active) {
-    const int t = (int)SDL_min(now - s_swipe.start, kSwipeMs);
-    touch_move(s_swipe.side, PANEL_WIDTH / 2 + s_swipe.dx * t / (int)kSwipeMs,
-               PANEL_HEIGHT / 2 + s_swipe.dy * t / (int)kSwipeMs);
+    const int t = (int)SDL_min(now - s_swipe.start, s_swipe.ms);
+    touch_move(s_swipe.side, s_swipe.x + s_swipe.dx * t / (int)s_swipe.ms,
+               PANEL_HEIGHT / 2 + s_swipe.dy * t / (int)s_swipe.ms);
     if (now >= s_swipe_until) {
       touch_up(s_swipe.side);
       s_swipe.active = false;
@@ -451,18 +455,20 @@ static bool swipe_tick(uint32_t now) {
     return true;
   }
   if (now < s_swipe_until) return true;
-  if (s_key_swipes.empty() || s_shm->board[s_key_swipes.front() / 2].touch_down) return false;
+  if (s_key_swipes.empty() || s_shm->board[s_key_swipes.front() / 4].touch_down) return false;
   const int k = s_key_swipes.front();
   s_key_swipes.pop_front();
-  swipe_start(k / 2, k % 2 ? 100 : -100, 0, now);
+  swipe_start(k / 4, k % 4, now, PANEL_WIDTH * 3 / 4, k % 4 < 2 ? kSwipeMs : 50);
   return true;
 }
 
 static void on_key(SDL_Keycode key, int hover_side) {
   switch (key) {
     // Swipes rather than serial 'n': that is only read every few seconds.
-    case SDLK_LEFT: s_key_swipes.push_back(hover_side * 2); break;
-    case SDLK_RIGHT: s_key_swipes.push_back(hover_side * 2 + 1); break;
+    case SDLK_LEFT: s_key_swipes.push_back(hover_side * 4); break;
+    case SDLK_RIGHT: s_key_swipes.push_back(hover_side * 4 + 1); break;
+    case SDLK_UP: s_key_swipes.push_back(hover_side * 4 + 2); break;
+    case SDLK_DOWN: s_key_swipes.push_back(hover_side * 4 + 3); break;
     case SDLK_n: board_serial(hover_side, 'n'); break;
     case SDLK_l: link_set(s_shm->link_down); break;
     case SDLK_1: board_reset(EYE_SIDE_LEFT); break;
@@ -493,6 +499,8 @@ static int index_of(const std::string& name, const char* const* names, int count
   return -1;
 }
 
+static const char* const kDirNames[] = {"left", "right", "up", "down"};
+
 static void script_tick(uint32_t now) {
   if (swipe_tick(now)) return;
   if (s_script.empty() || now < s_script_until) return;
@@ -506,10 +514,12 @@ static void script_tick(uint32_t now) {
   if (cmd.empty()) return;
   if (cmd == "wait") {
     s_script_until = now + (uint32_t)atoi(a.c_str());
-  } else if (cmd == "swipe" && has_side &&
-             (b == "left" || b == "right" || b == "up" || b == "down")) {
-    swipe_start(side, b == "right" ? 100 : b == "left" ? -100 : 0,
-                b == "down" ? 100 : b == "up" ? -100 : 0, now);
+  } else if (cmd == "swipe" && has_side && index_of(b, kDirNames, 4) >= 0) {
+    int x = PANEL_WIDTH / 2, ms = kSwipeMs;
+    in >> x;
+    if (!in) x = PANEL_WIDTH / 2;
+    else if (!(in >> ms) || ms < 1) ms = kSwipeMs;
+    swipe_start(side, index_of(b, kDirNames, 4), now, x, (uint32_t)ms);
   } else if (cmd == "next" && has_side) {
     board_serial(side, 'n');
   } else if (cmd == "link" && (a == "on" || a == "off")) {
@@ -556,7 +566,7 @@ int main(int argc, char** argv) {
       for (std::string c; std::getline(in, c, ';');) s_script.push_back(c);
     } else {
       printf("usage: eyesim [--fps N] [--exec \"cmd; cmd; ...\"]\n"
-             "--exec commands: wait MS | swipe L|R left|right|up|down | next L|R |\n"
+             "--exec commands: wait MS | swipe L|R left|right|up|down [X [MS]] | next L|R |\n"
              "  link on|off | reset L|R | view head|eyes|photo|panels|raw |\n"
              "  light room|dusk|night | key X|left|right | shot FILE.bmp | quit\n\nControls:\n");
       print_controls();

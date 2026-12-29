@@ -132,6 +132,42 @@ static float event(uint32_t t, uint32_t slot_ms, uint32_t length_ms, uint32_t sa
   return in >= start && in < start + length_ms ? (float)(in - start) / length_ms : -1;
 }
 
+// Pushes by swiping. They end after whole turns, so nothing is left over afterwards: the
+// design's own movement goes on without a jump, and the displays stay in step even if
+// one of them missed a push.
+static struct Push {
+  uint32_t start;
+  int8_t   turns;  // 0 = free
+  bool     remote;
+} s_push[4];
+
+static int32_t push_ms(const Push& p) { return 900 + 600 * abs(p.turns); }
+
+void fx_push(uint32_t start_ms, int turns, bool remote) {
+  if (turns == 0 || turns > FX_MAX_TURNS || turns < -FX_MAX_TURNS) return;
+  Push* free = nullptr;
+  for (Push& p : s_push) {
+    const int32_t age = (int32_t)(start_ms - p.start);
+    // Over, or the clock was set back.
+    if (p.turns && (age >= push_ms(p) || age < -1000)) p.turns = 0;
+    if (!p.turns) free = &p;
+    else if (age == 0 && p.remote == remote) return;
+  }
+  if (free) *free = {start_ms, (int8_t)turns, remote};
+}
+
+// Clockwise turns at time t. mirrored: the displays turn against each other.
+static float pushed(uint32_t t, bool mirrored) {
+  float sum = 0;
+  for (const Push& p : s_push) {
+    const int32_t age = (int32_t)(t - p.start);
+    if (!p.turns || age <= 0 || age >= push_ms(p)) continue;
+    const float left = 1 - (float)age / push_ms(p);
+    sum += (mirrored && p.remote ? -p.turns : p.turns) * (1 - left * left * left);
+  }
+  return sum;
+}
+
 static void make_tables(void) {
   static bool done = false;
   if (done) return;
@@ -805,7 +841,7 @@ static void glitter_begin(float angle, uint32_t t) {
 }
 
 // --- Vinyl record ----------------------------------------------------------
-// Turns at 33 rpm. The label is the Grinsekatze sticker: the logo (data/logo.h, made by
+// Turns at 33 rpm, a vertical swipe pushes it. The label is the Grinsekatze sticker: the logo (data/logo.h, made by
 // tools/make_logo.py) on glitter foil. Every few seconds someone scratches.
 
 static struct {
@@ -837,7 +873,7 @@ static void vinyl_begin(const FxFrame& f) {
     s_vi.label_ready = true;
     memcpy(s_mem.label, logo_label, sizeof(s_mem.label));
   }
-  float angle = cycle(f.t, 1800);
+  float angle = cycle(f.t, 1800) + pushed(f.t, false);
   const float scratch = event(f.t, 9000, 2600, 23);
   if (scratch >= 0) {
     const float env = smooth(0, 0.15f, scratch) * (1 - smooth(0.8f, 1, scratch));
@@ -940,7 +976,7 @@ static inline uint16_t acid_px(const Px& p) {
 // The whole logo on glitter foil, or on black with only the grin glittering. It turns up
 // to about three times to either side, stops upright, sideways, upside down or anywhere,
 // winks once and goes on. The pupils follow the shared gaze, the lids blink, and stars
-// flare up on the glitter.
+// flare up on the glitter. A vertical swipe pushes it on top of that.
 
 static struct {
   bool    ready;          // s_mem.sticker, top and bottom
@@ -1010,7 +1046,7 @@ static void sticker_begin(const FxFrame& f, bool black) {
   }
   // The two displays mirror each other.
   const StickerPose pose  = sticker_pose(f.t);
-  const float       turns = pose.turns * -s_side;
+  const float       turns = pose.turns * -s_side - pushed(f.t, true);
   s_st.sn = (int32_t)lroundf(sinf(turns * 2 * kPi) * 16384);  // the table would jerk
   s_st.cs = (int32_t)lroundf(cosf(turns * 2 * kPi) * 16384);
   glitter_begin(turns + cycle(f.t, 5200), f.t);
@@ -1107,6 +1143,10 @@ static inline uint16_t sticker_px(const Px& p) {
 // --- Lines -----------------------------------------------------------------
 
 static uint8_t s_fx = FX_NONE;
+
+bool fx_can_spin(uint8_t fx) {
+  return fx == FX_VINYL || fx == FX_STICKER || fx == FX_STICKER_BLACK;
+}
 
 void fx_begin_frame(uint8_t fx, const FxFrame& f) {
   make_tables();

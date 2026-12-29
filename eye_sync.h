@@ -18,8 +18,9 @@
 #define EYE_SYNC_TYPE_GALLERY   1u
 #define EYE_SYNC_TYPE_ANIM_SEED  2u
 #define EYE_SYNC_TYPE_ANIM_PULSE 3u
-#define EYE_SYNC_TYPE_BRIGHTNESS 4u
+// 4 was the brightness.
 #define EYE_SYNC_TYPE_CLOCK      5u
+#define EYE_SYNC_TYPE_PUSH       6u
 
 #define EYE_SYNC_WIRE_MAX        12u
 
@@ -61,6 +62,15 @@ struct __attribute__((packed)) EyeSyncMsgClock {
 };
 static_assert(sizeof(EyeSyncMsgClock) == 12, "EyeSyncMsgClock");
 
+struct __attribute__((packed)) EyeSyncMsgPush {
+  uint8_t  magic[4];
+  uint8_t  msg_type;   // EYE_SYNC_TYPE_PUSH
+  int8_t   turns;      // as in fx_push()
+  uint8_t  reserved[2];
+  uint32_t start_ms;   // LE, eye_sync_clock_ms() at the push
+};
+static_assert(sizeof(EyeSyncMsgPush) == 12, "EyeSyncMsgPush");
+
 // --- Public API ------------------------------------------------------------
 // All functions are no-ops when EYE_SYNC_ENABLE == 0.
 
@@ -81,9 +91,8 @@ void eye_sync_tick(void);
  *  EYE_SYNC_FLAG_TAP flag and resets the race-guard timer. */
 void eye_sync_broadcast_index(uint8_t idx);
 
-/** Broadcast a display brightness change. Call from the touch swipe
- *  handler when adjusting brightness locally. */
-void eye_sync_broadcast_brightness(uint8_t brightness);
+/** Broadcast a LOCAL push, see fx_push(). */
+void eye_sync_broadcast_push(uint32_t start_ms, int8_t turns);
 
 /** Milliseconds that run in step on both boards (a few ms apart): the left eye's
  *  millis(). Just millis() until the right eye has heard from the left one. */

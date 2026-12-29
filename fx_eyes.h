@@ -34,5 +34,15 @@ struct FxFrame {
 /** Prepare one frame. Call before the lines of that frame. */
 void fx_begin_frame(uint8_t fx, const FxFrame& f);
 
+/** True for designs that a vertical swipe can spin. */
+bool fx_can_spin(uint8_t fx);
+
+/** Spin the design on top of its own movement, slowing down over a few seconds.
+ *  turns: whole turns, > 0 = clockwise on the display that was touched, at most
+ *  FX_MAX_TURNS either way. start_ms: shared clock. remote: the other display was
+ *  touched. The same push twice counts once. */
+#define FX_MAX_TURNS 6
+void fx_push(uint32_t start_ms, int turns, bool remote);
+
 /** Render one column (top to bottom) or row (left to right) of FX_SIZE pixels. */
 void fx_render_line(bool column, uint16_t index, uint16_t* out);
