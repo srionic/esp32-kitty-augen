@@ -22,6 +22,7 @@ for rot in 1 0; do
     grep -q "^#define DISPLAY_ROTATE_CCW90 $rot" "$d/config.h"
     extra=""
     [ -f "$d/render_perf.cpp" ] && extra="$d/render_perf.cpp"
+    [ -f "$d/fx_eyes.cpp" ] && extra="$extra $d/fx_eyes.cpp"
     san=""; [ $v = old ] && san="-fno-sanitize=pointer-overflow"
     c++ $FLAGS $san -Isim/shim -I"$d" sim/pixel_hash.cpp "$d/eye_anim.cpp" \
         "$d/eye_gallery_bundles.cpp" $extra -o "$OUT/$v-$rot"
@@ -29,6 +30,19 @@ for rot in 1 0; do
     pids+=($!)
   done
   for pid in "${pids[@]}"; do wait "$pid"; done  # set -e: stop if one crashed
+  # Only eyes that both versions have can be compared.
+  only_in() {  # eyes in $1 that are not in $2
+    awk 'NR == FNR { known[$1]; next } !($1 in known) { print $1 }' "$2" "$1" | sort -u | wc -l | tr -d ' '
+  }
+  added=$(only_in "$OUT/new-$rot.txt" "$OUT/old-$rot.txt")
+  removed=$(only_in "$OUT/old-$rot.txt" "$OUT/new-$rot.txt")
+  [ "$added$removed" = 00 ] || echo "rotate=$rot: not compared: $added added and $removed removed eyes"
+  for v in old new; do
+    other=old; [ $v = old ] && other=new
+    awk 'NR == FNR { known[$1]; next } $1 in known' "$OUT/$other-$rot.txt" "$OUT/$v-$rot.txt" > "$OUT/common-$v.txt"
+  done
+  mv "$OUT/common-old.txt" "$OUT/old-$rot.txt"
+  mv "$OUT/common-new.txt" "$OUT/new-$rot.txt"
   frames=$(wc -l < "$OUT/new-$rot.txt" | tr -d ' ')
   distinct=$(awk '{print $NF}' "$OUT/new-$rot.txt" | sort -u | wc -l | tr -d ' ')
   if [ "$frames" -gt 0 ] && cmp -s "$OUT/old-$rot.txt" "$OUT/new-$rot.txt"; then

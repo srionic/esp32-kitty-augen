@@ -19,6 +19,7 @@
 #include "eye_side.h"
 #include "eye_sync.h"
 #include "eye_anim.h"
+#include "fx_eyes.h"
 #include "render_perf.h"
 
 // Active asset (runtime gallery index); set before first render.
@@ -198,8 +199,12 @@ static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
   for (int32_t sx = (int32_t)g_eye->screen_w - 1; sx >= 0; sx--) {
     eye_gallery_check_fast_touch();
     PERF_LAP(PERF_TOUCH);
-    drawEyeColumn((uint32_t)sx, scleraYsave, scleraX + (uint32_t)sx,
-                  irisXsave + sx, iScale, uT, lT);
+    if (g_eye->fx) {
+      fx_render_line(true, (uint16_t)sx, line_src);
+    } else {
+      drawEyeColumn((uint32_t)sx, scleraYsave, scleraX + (uint32_t)sx,
+                    irisXsave + sx, iScale, uT, lT);
+    }
     PERF_LAP(PERF_RENDER);
     emitLine(g_eye->screen_w - 1 - sx, g_eye->screen_w, g_eye->screen_h);
   }
@@ -222,8 +227,12 @@ static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
   for (uint32_t sy = 0; sy < g_eye->screen_h; sy++) {
     eye_gallery_check_fast_touch();
     PERF_LAP(PERF_TOUCH);
-    drawEyeRow(sy, scleraXsave, scleraY + sy, irisY + (int32_t)sy,
-               iScale, uT, lT);
+    if (g_eye->fx) {
+      fx_render_line(false, (uint16_t)sy, line_src);
+    } else {
+      drawEyeRow(sy, scleraXsave, scleraY + sy, irisY + (int32_t)sy,
+                 iScale, uT, lT);
+    }
     PERF_LAP(PERF_RENDER);
     emitLine(sy, g_eye->screen_h, g_eye->screen_w);
   }
@@ -357,6 +366,14 @@ static uint16_t syncedPupil(uint16_t local, bool synced, uint32_t t) {
   return constrain((smoothed + 128) / 256, g_eye->iris_min, g_eye->iris_max);
 }
 
+// How far the lids are open while blinking: 256 = open, 1 = closed.
+static int32_t blinkOpen(uint32_t t) {
+  if (!eye.blink.state) return 256;
+  uint32_t s = t - eye.blink.startTime;
+  s = s >= eye.blink.duration ? 255 : 255 * s / eye.blink.duration;
+  return eye.blink.state == DEBLINK ? 1 + s : 256 - s;
+}
+
 static void frame(uint16_t iScale) {
   // `split()` can call `frame()` many times before `loop()` returns — touch
   // and sync must be polled here, not only from `loop()`, or events are
@@ -445,6 +462,18 @@ static void frame(uint16_t iScale) {
     }
   }
 
+  if (g_eye->fx) {
+    FxFrame f;
+    f.t     = eye_sync_clock_ms();
+    f.gazeX = eyeX;
+    f.gazeY = eyeY;
+    f.pupil = use_sync_motion ? eye_anim_frame_pupil(t) : 512;
+    f.open  = blinkOpen(t);
+    fx_begin_frame(g_eye->fx, f);
+    drawEye(0, 0, 0, 0, 0);
+    return;
+  }
+
   eyeX = map(eyeX, 0, 1023, 0, g_eye->sclera_width - g_eye->screen_w);
   eyeY = map(eyeY, 0, 1023, 0, g_eye->sclera_height - g_eye->screen_h);
 
@@ -477,13 +506,7 @@ static void frame(uint16_t iScale) {
 
   int32_t lidOpen = 256;
   if (eye.blink.state) {
-    uint32_t s = (t - eye.blink.startTime);
-    if (s >= eye.blink.duration) {
-      s = 255;
-    } else {
-      s = 255 * s / eye.blink.duration;
-    }
-    s = (eye.blink.state == DEBLINK) ? 1 + s : 256 - s;
+    const uint32_t s = blinkOpen(t);
     lidOpen    = s;
     n          = (uThreshold * s + 254 * (257 - s)) / 256;
     lThreshold = (lThreshold * s + 254 * (257 - s)) / 256;

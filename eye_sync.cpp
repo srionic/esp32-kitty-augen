@@ -14,6 +14,7 @@
 #include "eye_anim.h"
 #include "eye_gallery.h"
 #include "eye_side.h"
+#include "fx_eyes.h"
 
 #ifndef EYE_SYNC_LOG
 #define EYE_SYNC_LOG 0
@@ -37,8 +38,14 @@ static uint32_t s_anim_step           = 0;
 static uint32_t s_last_anim_pulse_ms  = 0;
 #endif
 
+// Shared clock for computed eyes. The left eye sends its own once per second.
+#define EYE_SYNC_CLOCK_PERIOD_MS 1000u
+static uint32_t s_last_clock_tx_ms = 0;
+static uint32_t s_clock_offset_ms  = 0;  // right eye: add to millis()
+
 typedef struct {
-  uint8_t len;
+  uint8_t  len;
+  uint32_t rx_ms;
   uint8_t mac[6];
   uint8_t payload[EYE_SYNC_WIRE_MAX];
 } EyeSyncRxSlot;
@@ -113,7 +120,8 @@ static void on_recv_cb(const esp_now_recv_info_t* info, const uint8_t* data,
   if (next == s_rx_tail) {
     return;
   }
-  s_rx_queue[s_rx_head].len = (uint8_t)len;
+  s_rx_queue[s_rx_head].len   = (uint8_t)len;
+  s_rx_queue[s_rx_head].rx_ms = millis();
   memcpy((void*)s_rx_queue[s_rx_head].payload, data, (size_t)len);
   if (info != nullptr) {
     memcpy((void*)s_rx_queue[s_rx_head].mac, info->src_addr, 6);
@@ -244,17 +252,29 @@ static void drain_one_rx(const EyeSyncRxSlot* slot) {
   }
 #endif  // EYE_SYNC_ANIM_ENABLE
 
-  if (msg_type == EYE_SYNC_TYPE_BRIGHTNESS) {
-    if (len != (int)sizeof(EyeSyncMsg)) {
+  if (msg_type == EYE_SYNC_TYPE_PUSH) {
+    if (len != (int)sizeof(EyeSyncMsgPush)) {
       return;
     }
-    EyeSyncMsg m;
+    EyeSyncMsgPush m;
     memcpy(&m, p, sizeof(m));
-#if EYE_SYNC_LOG
-    Serial.printf("eye_sync: rx brightness=%u from=%02X:%02X:...\n",
-                  (unsigned)m.index, mac[0], mac[1]);
-#endif
-    eye_gallery_apply_remote_brightness(m.index);
+    fx_push(m.start_ms, m.turns, /*remote=*/true);
+    return;
+  }
+
+  if (msg_type == EYE_SYNC_TYPE_CLOCK) {
+    if (len != (int)sizeof(EyeSyncMsgClock) || g_eye_side == EYE_SIDE_LEFT) {
+      return;
+    }
+    EyeSyncMsgClock m;
+    memcpy(&m, p, sizeof(m));
+    // Counted from the arrival: this runs up to one frame later.
+    const int32_t error = (int32_t)(m.clock_ms - slot->rx_ms - s_clock_offset_ms);
+    if (error > 100 || error < -100) {
+      s_clock_offset_ms += (uint32_t)error;
+    } else {
+      s_clock_offset_ms += (uint32_t)(error / 4);  // average out radio delays
+    }
     return;
   }
 }
@@ -322,6 +342,17 @@ void eye_sync_tick(void) {
     s_last_heartbeat_ms = now;
   }
 
+  if (g_eye_side == EYE_SIDE_LEFT &&
+      (uint32_t)(now - s_last_clock_tx_ms) >= EYE_SYNC_CLOCK_PERIOD_MS) {
+    s_last_clock_tx_ms = now;
+    EyeSyncMsgClock msg;
+    fill_magic(msg.magic);
+    msg.msg_type = EYE_SYNC_TYPE_CLOCK;
+    memset(msg.reserved, 0, sizeof(msg.reserved));
+    msg.clock_ms = eye_sync_clock_ms();
+    (void)esp_now_send(s_broadcast_addr, (const uint8_t*)&msg, sizeof(msg));
+  }
+
 #if EYE_SYNC_ANIM_ENABLE
   if (g_eye_side == EYE_SIDE_LEFT) {
     if ((uint32_t)(now - s_last_anim_pulse_ms) >= (uint32_t)EYE_SYNC_ANIM_PULSE_MS) {
@@ -350,24 +381,30 @@ void eye_sync_broadcast_index(uint8_t idx) {
 #endif
 }
 
-void eye_sync_broadcast_brightness(uint8_t brightness) {
+void eye_sync_broadcast_push(uint32_t start_ms, int8_t turns) {
   if (!s_inited) {
     return;
   }
-  EyeSyncMsg msg;
+  EyeSyncMsgPush msg;
   fill_magic(msg.magic);
-  msg.msg_type = EYE_SYNC_TYPE_BRIGHTNESS;
-  msg.index    = brightness;
-  msg.flags    = 0;
-  msg.reserved = 0;
-  (void)esp_now_send(s_broadcast_addr, (const uint8_t*)&msg, sizeof(msg));
+  msg.msg_type = EYE_SYNC_TYPE_PUSH;
+  msg.turns    = turns;
+  memset(msg.reserved, 0, sizeof(msg.reserved));
+  msg.start_ms = start_ms;
+  // Broadcasts are not acknowledged; the receiver ignores the second one.
+  for (int i = 0; i < 2; i++) {
+    (void)esp_now_send(s_broadcast_addr, (const uint8_t*)&msg, sizeof(msg));
+  }
 }
+
+uint32_t eye_sync_clock_ms(void) { return millis() + s_clock_offset_ms; }
 
 #else  // EYE_SYNC_ENABLE == 0 — fallback no-ops, no WiFi code linked.
 
 void eye_sync_init(void)                    {}
 void eye_sync_tick(void)                    {}
 void eye_sync_broadcast_index(uint8_t idx)  { (void)idx; }
-void eye_sync_broadcast_brightness(uint8_t b) { (void)b; }
+void eye_sync_broadcast_push(uint32_t start_ms, int8_t turns) { (void)start_ms; (void)turns; }
+uint32_t eye_sync_clock_ms(void)            { return millis(); }
 
 #endif

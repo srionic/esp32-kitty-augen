@@ -25,6 +25,7 @@ using std::min;
 #define pgm_read_byte(p)  (*(const uint8_t*)(p))
 #define pgm_read_word(p)  (*(const uint16_t*)(p))
 #define pgm_read_dword(p) (*(const uint32_t*)(p))
+#define ps_malloc malloc
 #define constrain(v, lo, hi) ((v) < (lo) ? (lo) : ((v) > (hi) ? (hi) : (v)))
 
 #define LOW  0
