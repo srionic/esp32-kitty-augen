@@ -197,7 +197,7 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 | `kaleido` | Kaleidoscope with twelve mirrored wedges |
 | `vinyl` | Record at 33 rpm with the Grinsekatze sticker as its label: the logo on glitter foil; sometimes someone scratches; can be pushed |
 | `acid` | Flowing acid colors |
-| `sticker` | The whole Grinsekatze logo on glitter foil: turns up to about three times to either side, stops upright, sideways, upside down or at any angle, winks once and goes on; can be pushed |
+| `sticker` | The whole Grinsekatze logo on glitter foil: turns up to about three times to either side, stops upright, sideways, upside down or at any angle, winks once and goes on; each turn is random anew: both displays the same way, or mirrored; can be pushed |
 | `sticker_black` | The same on black, only the grin glitters (not in the firmware, commented out in `FX`) |
 
 Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that both boards share. **To add a design:** write a begin function (once per frame) and a pixel function (integers and table lookups only, it runs about 45,000 times per frame), add an `FxId`, a `case` in `fx_begin_frame()` and an entry in `k_designs`, and add a line to `FX` in `tools/gen_eye_gallery_bundles.py`.

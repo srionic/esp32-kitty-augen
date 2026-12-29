@@ -975,8 +975,9 @@ static inline uint16_t acid_px(const Px& p) {
 // --- Sticker ---------------------------------------------------------------
 // The whole logo on glitter foil, or on black with only the grin glittering. It turns up
 // to about three times to either side, stops upright, sideways, upside down or anywhere,
-// winks once and goes on. The pupils follow the shared gaze, the lids blink, and stars
-// flare up on the glitter. A vertical swipe pushes it on top of that.
+// winks once and goes on. Every turn is random anew: both displays the same way, or
+// mirrored. The pupils follow the shared gaze, the lids blink, and stars flare up on the
+// glitter. A vertical swipe pushes it on top of that.
 
 static struct {
   bool    ready;          // s_mem.sticker, top and bottom
@@ -1002,8 +1003,22 @@ static float sticker_stop_angle(uint32_t n) {  // turns
   return rnd(n * 8 + 3);
 }
 
+// The turn that ends at stop n: do both displays go the same way? Otherwise mirrored.
+static bool sticker_same_way(uint32_t n) { return rnd(n * 8 + 7) < 0.5f; }
+// Where this display stops. The right one leads, the left one ends in the same or in the
+// mirrored position.
+static float sticker_side_angle(uint32_t n) {
+  const float angle = sticker_stop_angle(n);
+  return s_side < 0 && !sticker_same_way(n) ? -angle : angle;
+}
+// Part of a turn from one angle to the other in direction dir, 0 .. 1.
+static float sticker_part(float from, float to, float dir) {
+  const float way = (to - from) * dir;
+  return way - floorf(way);
+}
+
 struct StickerPose {
-  float turns;    // > 0: to the left
+  float turns;    // of this display, > 0: clockwise
   float shut;     // winking eye: 0 = open, 1 = closed
   bool  other;    // which one winks
 };
@@ -1013,13 +1028,22 @@ static StickerPose sticker_pose(uint32_t t) {
   const uint32_t in   = t - sticker_stop_time(n);
   const uint32_t len  = sticker_stop_time(n + 1) - sticker_stop_time(n);  // 3.0 .. 7.8 s
   const uint32_t rest = 1400;
-  const float    from = sticker_stop_angle(n), dir = rnd(n * 8 + 4) < 0.5f ? -1 : 1;
+  float          dir  = rnd(n * 8 + 4) < 0.5f ? -1 : 1;
 
-  float way = (sticker_stop_angle(n + 1) - from) * dir;
-  way -= floorf(way);
+  float way = sticker_part(sticker_stop_angle(n), sticker_stop_angle(n + 1), dir);
   // Whole turns on top, as many as the time allows.
   way += min(3.0f, floorf(rnd(n * 8 + 5) * ((len - rest) * 0.00065f + 0.7f)));
   if (way < 0.2f) way += 1;
+
+  const float from = sticker_side_angle(n);
+  if (s_side < 0) {
+    if (!sticker_same_way(n + 1)) dir = -dir;
+    // After a change between same and mirrored the left display starts from another angle.
+    // It goes about as far as the right one (less than a turn off) and arrives with it.
+    const float part = sticker_part(from, sticker_side_angle(n + 1), dir);
+    way = part + floorf(way - part + 0.5f);
+    if (way < 0.2f) way += 1;
+  }
 
   StickerPose p;
   p.turns = from + dir * way * smooth(rest, len, in);
@@ -1044,9 +1068,8 @@ static void sticker_begin(const FxFrame& f, bool black) {
     }
     for (int i = 0; i < 64; i++) s_st.root[i] = (uint8_t)lroundf(sqrtf(i) * 16);
   }
-  // The two displays mirror each other.
   const StickerPose pose  = sticker_pose(f.t);
-  const float       turns = pose.turns * -s_side - pushed(f.t, true);
+  const float       turns = -pose.turns - pushed(f.t, true);  // pushes are always mirrored
   s_st.sn = (int32_t)lroundf(sinf(turns * 2 * kPi) * 16384);  // the table would jerk
   s_st.cs = (int32_t)lroundf(cosf(turns * 2 * kPi) * 16384);
   glitter_begin(turns + cycle(f.t, 5200), f.t);
