@@ -85,6 +85,54 @@ void updateEye(void) {
   oldIris = newIris;
 }
 
+// Lid edges of the current frame, for eyes with lid_curves (1/16 pixels).
+static int16_t s_lid_top[EYE_GALLERY_MAX_SCREEN_W];
+static int16_t s_lid_bottom[EYE_GALLERY_MAX_SCREEN_W];
+
+// drop: gap between the painted outline and the upper lid. open: 256 = open,
+// 0 = the upper lid has reached the lower one.
+static void placeLids(int32_t drop, int32_t open) {
+  const uint16_t w      = g_eye->screen_w;
+  const int16_t* top    = g_eye->lid_curves + (g_eye_side == EYE_SIDE_LEFT ? 0 : 2 * w);
+  const int16_t* bottom = top + w;
+  for (uint16_t x = 0; x < w; x++) {
+    const int32_t b = (int16_t)pgm_read_word(bottom + x);
+    const int32_t t = (int16_t)pgm_read_word(top + x) + drop;
+    s_lid_bottom[x] = b;
+    s_lid_top[x]    = b + 32 + (t - b - 32) * open / 256;
+  }
+}
+
+// How much light the lids let through to a pixel: 0 = covered .. 32 = all. There
+// is a shadow below the upper lid and a soft edge at the lower one. mapIndex: the
+// pixel in the lid maps, which are mirrored for the left eye.
+static inline uint32_t lidLight(uint32_t sx, uint32_t sy, uint32_t mapIndex,
+                                uint32_t uT, uint32_t lT) {
+  uint32_t du, dl, shade = g_eye->lid_shade;
+  if (g_eye->lid_curves) {
+    const int32_t y = sy * 16 + 8;
+    if (y <= s_lid_top[sx] || y >= s_lid_bottom[sx]) return 0;
+    du = y - s_lid_top[sx];
+    dl = s_lid_bottom[sx] - y;
+    shade *= 16;
+  } else {
+    const uint32_t lower = pgm_read_byte(g_eye->lower + mapIndex);
+    const uint32_t upper = pgm_read_byte(g_eye->upper + mapIndex);
+    if (lower <= lT || upper <= uT) return 0;
+    if (!shade || !uT) return 32;  // no shadow while the lids are fully open
+    du = upper - uT;
+    dl = lower - lT;
+  }
+  const uint32_t d = du < dl * 4 ? du : dl * 4;
+  return d < shade ? d * 32 / shade : 32;
+}
+
+static inline uint32_t dim(uint32_t p, uint32_t light) {
+  // Rounded per channel; truncating would tint dark orange green.
+  return ((((p & 0xF81F) * light + 0x8010) >> 5) & 0xF81F) |
+         ((((p & 0x07E0) * light + 0x0200) >> 5) & 0x07E0);
+}
+
 #if DISPLAY_ROTATE_CCW90
 // 90° CCW rotation: feed the chip's row-major framebuffer with image
 // columns read right-to-left. Panel row 0 = image column W-1 (rightmost);
@@ -173,11 +221,12 @@ static void drawEyeColumn(uint32_t sx, uint32_t scleraYsave, uint32_t scleraX,
   for (uint32_t sy = 0; sy < g_eye->screen_h;
        sy++, scleraY++, irisY++) {
     uint32_t p, a, d;
-    if ((pgm_read_byte(g_eye->lower + sy * g_eye->screen_w + lidX) <= lT) ||
-        (pgm_read_byte(g_eye->upper + sy * g_eye->screen_w + lidX) <= uT)) {
-      p = 0;
+    const uint32_t light = lidLight(sx, sy, sy * g_eye->screen_w + lidX, uT, lT);
+    if (light == 0) {
+      line_src[sy] = 0;
+      continue;
     } else if (!irisXok || (irisY < 0) || (irisY >= g_eye->iris_height)) {
-      p = pgm_read_word(g_eye->sclera + scleraY * g_eye->sclera_width + scleraX);
+      p = g_eye->sclera ? pgm_read_word(g_eye->sclera + scleraY * g_eye->sclera_width + scleraX) : 0;
     } else {
       p = pgm_read_word(g_eye->polar + irisY * g_eye->iris_width + irisX);
       d = (iScale * (p & 0x7F)) / 128;
@@ -185,9 +234,10 @@ static void drawEyeColumn(uint32_t sx, uint32_t scleraYsave, uint32_t scleraX,
         a = (g_eye->iris_map_width * (p >> 7)) / 512;
         p = pgm_read_word(g_eye->iris + d * g_eye->iris_map_width + a);
       } else {
-        p = pgm_read_word(g_eye->sclera + scleraY * g_eye->sclera_width + scleraX);
+        p = g_eye->sclera ? pgm_read_word(g_eye->sclera + scleraY * g_eye->sclera_width + scleraX) : 0;
       }
     }
+    if (light < 32) p = dim(p, light);
     line_src[sy] = (uint16_t)p;
   }
 }
@@ -217,10 +267,6 @@ static void drawEyeRow(uint32_t sy, uint32_t scleraXsave, uint32_t scleraY,
       (int32_t)scleraXsave - (g_eye->sclera_width - g_eye->iris_width) / 2;
   uint16_t lidX = lidX_start;
 
-  const uint8_t* const lower_row =
-      g_eye->lower + sy * g_eye->screen_w;
-  const uint8_t* const upper_row =
-      g_eye->upper + sy * g_eye->screen_w;
   const uint16_t* const sclera_row =
       g_eye->sclera + scleraY * g_eye->sclera_width;
   const bool irisYok =
@@ -232,11 +278,12 @@ static void drawEyeRow(uint32_t sy, uint32_t scleraXsave, uint32_t scleraY,
   for (uint32_t sx = 0; sx < g_eye->screen_w;
        sx++, scleraX++, irisX++, lidX += lidX_step) {
     uint32_t p, a, d;
-    if ((pgm_read_byte(lower_row + lidX) <= lT) ||
-        (pgm_read_byte(upper_row + lidX) <= uT)) {
-      p = 0;
+    const uint32_t light = lidLight(sx, sy, sy * g_eye->screen_w + lidX, uT, lT);
+    if (light == 0) {
+      line_src[sx] = 0;
+      continue;
     } else if (!irisYok || (irisX < 0) || (irisX >= g_eye->iris_width)) {
-      p = pgm_read_word(sclera_row + scleraX);
+      p = g_eye->sclera ? pgm_read_word(sclera_row + scleraX) : 0;
     } else {
       p = pgm_read_word(polar_row + irisX);
       d = (iScale * (p & 0x7F)) / 128;
@@ -244,9 +291,10 @@ static void drawEyeRow(uint32_t sy, uint32_t scleraXsave, uint32_t scleraY,
         a = (g_eye->iris_map_width * (p >> 7)) / 512;
         p = pgm_read_word(g_eye->iris + d * g_eye->iris_map_width + a);
       } else {
-        p = pgm_read_word(sclera_row + scleraX);
+        p = g_eye->sclera ? pgm_read_word(sclera_row + scleraX) : 0;
       }
     }
+    if (light < 32) p = dim(p, light);
     line_src[sx] = (uint16_t)p;
   }
 }
@@ -305,6 +353,19 @@ static const uint8_t ease[] = {
 uint32_t timeOfLastBlink = 0L, timeToNextBlink = 0L;
 #endif
 
+// Pupil size of full-disc eyes: the same on both boards while they are in sync,
+// otherwise the local one. Smoothed, so that switching between them never jumps.
+static uint16_t syncedPupil(uint16_t local, bool synced, uint32_t t) {
+  static int32_t smoothed = 0;  // iScale * 256
+  int32_t target = (int32_t)local * 256;
+  if (synced) {
+    target = g_eye->iris_min * 256 +
+             (g_eye->iris_max - g_eye->iris_min) * eye_anim_frame_pupil(t) / 4;
+  }
+  smoothed += (target - smoothed) / 4;
+  return constrain((smoothed + 128) / 256, g_eye->iris_min, g_eye->iris_max);
+}
+
 static void frame(uint16_t iScale) {
   // `split()` can call `frame()` many times before `loop()` returns — touch
   // and sync must be polled here, not only from `loop()`, or events are
@@ -334,6 +395,8 @@ static void frame(uint16_t iScale) {
 #else
   const bool use_sync_motion = false;
 #endif
+
+  if (g_eye->full_disc) iScale = syncedPupil(iScale, use_sync_motion, t);
 
   int32_t dt = t - eyeMoveStartTime;
   if (use_sync_motion) {
@@ -409,7 +472,7 @@ static void frame(uint16_t iScale) {
   int16_t sampleX = g_eye->sclera_width / 2 - (eyeX / 2);
   int16_t sampleY =
       g_eye->sclera_height / 2 - (eyeY + g_eye->iris_height / 4);
-  if (sampleY < 0) {
+  if (sampleY < 0 || g_eye->full_disc) {
     n = 0;
   } else {
     n = (pgm_read_byte(g_eye->upper + sampleY * g_eye->screen_w + sampleX) +
@@ -422,7 +485,9 @@ static void frame(uint16_t iScale) {
 #else
   uThreshold = lThreshold = 0;
 #endif
+  if (g_eye->full_disc) uThreshold = lThreshold = 0;
 
+  int32_t lidOpen = 256;
   if (eye.blink.state) {
     uint32_t s = (t - eye.blink.startTime);
     if (s >= eye.blink.duration) {
@@ -431,10 +496,21 @@ static void frame(uint16_t iScale) {
       s = 255 * s / eye.blink.duration;
     }
     s = (eye.blink.state == DEBLINK) ? 1 + s : 256 - s;
+    lidOpen    = s;
     n          = (uThreshold * s + 254 * (257 - s)) / 256;
     lThreshold = (lThreshold * s + 254 * (257 - s)) / 256;
   } else {
     n = uThreshold;
+  }
+
+  if (g_eye->lid_curves) {
+    // The upper lid keeps the painted outline and sinks when the eye looks down.
+    static int32_t drop = 0;  // 1/16 pixels
+    const int32_t  range  = g_eye->sclera_height - g_eye->screen_h;
+    const int32_t  target = 16 * (g_eye->lid_drop_max -
+                                 (g_eye->lid_drop_max - g_eye->lid_drop_min) * eyeY / range);
+    drop = (drop * 3 + target) / 4;
+    placeLids(drop, lidOpen);
   }
 
   drawEye(iScale, eyeX, eyeY, n, lThreshold);

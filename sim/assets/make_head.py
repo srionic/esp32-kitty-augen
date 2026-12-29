@@ -200,7 +200,8 @@ def flatten(img, mask, target, radius, detail):
 
 
 # Paint colors (sRGB): photo average of the left and right half of the head.
-BLACK, PEACH, GOLD, GLASS, MIRROR = (36, 34, 33), (240, 170, 136), (178, 140, 78), (9, 9, 11), (128, 128, 126)
+# GOLD is metallic and varies with the light; darkened to match the head indoors.
+BLACK, PEACH, GOLD, GLASS, MIRROR = (36, 34, 33), (240, 170, 136), (145, 110, 56), (9, 9, 11), (128, 128, 126)
 
 
 def neutral_photo(raw):
