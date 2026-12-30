@@ -74,7 +74,7 @@ source ./flash_common.sh && stage_sketch && arduino-cli compile --fqbn "$FQBN" "
 Set up once:
 
 1. `cp wifi_secrets.example.h wifi_secrets.h` and fill in the network and a password for the updates. Git ignores the file. The flash scripts copy it from another worktree if the current one has none.
-2. Set the router's 2.4 GHz band to the fixed channel `EYE_SYNC_CHANNEL` (`config.h`, 11). ESP-NOW and the network share one radio, so they need the same channel.
+2. Set the router's 2.4 GHz band to a fixed channel and choose the same one in the [settings menu](#settings-menu) (default: `EYE_SYNC_CHANNEL` in `config.h`, 11). ESP-NOW and the network share one radio, so they need the same channel.
 3. Flash both boards over USB once. This also changes the partitions.
 
 After that `./flash_ota.sh` updates both boards while they are switched on at home (30-45 s for both together, plus compiling); `./flash_ota.sh left` or `right` only one. No touch is needed. The boards show a bar during the transfer and then restart. They are `kitty-left.local` and `kitty-right.local`.
@@ -122,7 +122,9 @@ Shows both displays at true scale in the cat head they are built into. It compil
 | `a` | Ambient light: room, dusk, night |
 | `n` | Serial `n` to the board under the mouse |
 | `1` / `2` | Reset left / right board |
+| Mouse held still for 3 s | [Settings menu](#settings-menu) |
 | `l` | Radio link off/on (sync fallback, re-sync) |
+| `w` | Home network on channel 11, on channel 6, none; only for the status in the menu |
 | `f` | Board speed / uncapped |
 | `s` | Save `sim/eyesim.bmp` |
 | `h` | Show / hide the help overlay |
@@ -145,7 +147,7 @@ SDL_VIDEODRIVER=dummy make -C sim run ARGS='--exec "wait 1500; swipe L right; li
 
 **Colors:** the AMOLED looks brighter and more saturated than the same values on a monitor. All views except raw imitate this with `kPanelGlow`, `kPanelSaturation` and `kPanelToSrgb` in `sim/main.cpp`. These are estimates; correct them if the simulator and the real eyes differ.
 
-**Still needs real hardware:** `display.ino` and `display_async.cpp` (QSPI/DMA) are replaced, the real touch controller and radio are not modelled, and the frame rate is a fixed setting (default 22 FPS), so the simulator says nothing about performance, flash size or RAM. If the firmware starts using a new Arduino or ESP-IDF function, the simulator build fails until it is added to `sim/shim/`.
+**Still needs real hardware:** `display.ino`, `display_async.cpp` (QSPI/DMA) and `wifi_ota.cpp` are replaced, the real touch controller and radio are not modelled, and the frame rate is a fixed setting (default 22 FPS), so the simulator says nothing about performance, flash size or RAM. If the firmware starts using a new Arduino or ESP-IDF function, the simulator build fails until it is added to `sim/shim/`.
 
 ## Picking left vs. right eye
 
@@ -163,6 +165,22 @@ This controls two things: the eyelid-map mirror direction (so the caruncle ends 
 touch input 90° CCW from the panel's native orientation, for skull
 mounting where the panel sits sideways. Set to `0` for native orientation.
 Both boards must use the same value.
+
+## Settings menu
+
+Hidden: keep a finger still on one eye for **3 seconds**. The menu covers this eye, the other one goes on. **FERTIG** closes it, or 30 seconds without a touch.
+
+| Entry | Values |
+|-------|--------|
+| `HELLIGKEIT` | Brightness, 2 to 100 % (default 100 %) |
+| `WLAN-KANAL` | 1 to 13, for the pair sync and the updates over WiFi. Both eyes change together about 1.5 seconds after the last tap |
+| `WECHSEL` | Shows the next eye automatically: off, or after 15 s to 30 min (default 2 min). Every touch on either eye starts the time over, also turning a picture |
+
+Below that is the status: the home network (signal, or on which channel it is instead), the signal of the other eye, and the frame rate of the eye before the menu was opened. While the menu is open, the board searches for the network on all channels every few seconds.
+
+Changes apply to both eyes. The channel is saved (NVS) and survives switching off and updates; brightness and `WECHSEL` begin every start with the defaults. Each change gets a higher revision number and the higher one wins, so an eye that restarts alone takes over the values of the other one. **If one eye missed a channel change** (`2. AUGE FEHLT`), open the menu there and set the same channel. A new channel also needs to match the router, otherwise updates over WiFi stop working. Do not change it in the first two minutes after an update, before the board has reached the network: it would go back to the old firmware.
+
+The defaults are in `config.h` (`DISPLAY_BRIGHTNESS`, `EYE_AUTO_CHANGE_S`, `EYE_SYNC_CHANNEL`). `EYE_SYNC_CHANNEL` only counts until a channel is chosen in the menu. The values to choose from are in `settings.cpp`, the layout in `menu.cpp`.
 
 ## Eye gallery (runtime, default firmware)
 
@@ -258,6 +276,9 @@ eye_functions.cpp                        Scanline-streaming renderer + animation
 eyes.h                                   Shared blink state + init/update prototypes
 eye_gallery.cpp / eye_gallery.h          Runtime style index, serial + touch poll
 fx_eyes.cpp / fx_eyes.h                  Computed designs (disco ball, lasers, ...)
+menu.cpp / menu.h                        Hidden settings menu
+settings.cpp / settings.h                Values of the menu, the same on both boards; saves the channel
+font5x7.h                                Font of the menu and the simulator
 eye_runtime.h                            Per-style dimensions + PROGMEM pointers
 eye_gallery_bundles.cpp                  Generated PROGMEM tables (run tools/gen_eye_gallery_bundles.py)
 generated/eye_gallery_limits.h           Generated max source width/height
@@ -295,7 +316,7 @@ Configure in `config.h`:
 
 ```c
 #define EYE_SYNC_ENABLE          1   // 0 = single-eye fallback (no WiFi linked)
-#define EYE_SYNC_CHANNEL         11  // both boards must agree, for WiFi updates also the router
+#define EYE_SYNC_CHANNEL         11  // until it is changed in the settings menu
 #define EYE_SYNC_ANIM_ENABLE     1   // 0 = phase C only (independent motion per board)
 #define EYE_SYNC_ANIM_PULSE_MS   100 // leader pulse period (~10 Hz)
 #define EYE_SYNC_ANIM_FALLBACK_MS 4000

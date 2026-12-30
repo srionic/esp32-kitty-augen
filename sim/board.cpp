@@ -3,6 +3,7 @@
 // firmware's setup()/loop().
 
 #include <Arduino.h>
+#include <Preferences.h>
 #include <TouchDrv.hpp>
 #include <WiFi.h>
 #include <errno.h>
@@ -18,7 +19,9 @@
 
 #include "display_async.h"
 #include "display_sketch.h"
+#include "eye_sync.h"
 #include "sim_shared.h"
+#include "wifi_ota.h"
 
 void setup();
 void loop();
@@ -34,6 +37,10 @@ static int               s_radio_fd;
 static uint64_t          s_boot_us;
 static esp_now_recv_cb_t s_recv_cb;
 static int               s_touch_irq = -1;
+static uint8_t           s_channel   = 1;
+
+// What goes over the simulated radio: sender, channel, data.
+static const size_t kRadioHeader = 7;
 
 // --- Time ------------------------------------------------------------------
 
@@ -47,13 +54,17 @@ static uint64_t host_us() {
 static void background() {
   if (getppid() == 1) _exit(0);  // simulator window is gone
 
-  uint8_t buf[6 + ESP_NOW_MAX_DATA_LEN];
+  uint8_t buf[kRadioHeader + ESP_NOW_MAX_DATA_LEN];
   ssize_t n;
-  while ((n = recv(s_radio_fd, buf, sizeof(buf), MSG_DONTWAIT)) > 6) {
+  while ((n = recv(s_radio_fd, buf, sizeof(buf), MSG_DONTWAIT)) > (ssize_t)kRadioHeader) {
     if (!s_recv_cb) continue;  // not listening yet: packet is lost
+    if (buf[6] != s_channel) continue;
+    wifi_pkt_rx_ctrl_t ctrl = {};
+    ctrl.rssi               = -38;
     esp_now_recv_info_t info = {};
     info.src_addr            = buf;
-    s_recv_cb(&info, buf + 6, (int)(n - 6));
+    info.rx_ctrl             = &ctrl;
+    s_recv_cb(&info, buf + kRadioHeader, (int)(n - kRadioHeader));
   }
 }
 
@@ -172,7 +183,11 @@ esp_err_t esp_read_mac(uint8_t* mac, esp_mac_type_t) {
 esp_err_t esp_wifi_get_mac(wifi_interface_t, uint8_t mac[6]) {
   return esp_read_mac(mac, ESP_MAC_WIFI_STA);
 }
-esp_err_t esp_wifi_set_channel(uint8_t, wifi_second_chan_t) { return ESP_OK; }
+esp_err_t esp_wifi_set_channel(uint8_t primary, wifi_second_chan_t) {
+  s_channel = primary;
+  return ESP_OK;
+}
+esp_err_t esp_wifi_set_country_code(const char*, bool) { return ESP_OK; }
 
 esp_err_t esp_now_init(void) { return ESP_OK; }
 esp_err_t esp_now_add_peer(const esp_now_peer_info_t*) { return ESP_OK; }
@@ -184,11 +199,49 @@ esp_err_t esp_now_register_recv_cb(esp_now_recv_cb_t cb) {
 esp_err_t esp_now_send(const uint8_t*, const uint8_t* data, size_t len) {
   if (len > ESP_NOW_MAX_DATA_LEN) return ESP_FAIL;
   if (s_shm->link_down) return ESP_OK;  // broadcasts are never acknowledged
-  uint8_t buf[6 + ESP_NOW_MAX_DATA_LEN];
+  uint8_t buf[kRadioHeader + ESP_NOW_MAX_DATA_LEN];
   esp_read_mac(buf, ESP_MAC_WIFI_STA);
-  memcpy(buf + 6, data, len);
-  (void)send(s_radio_fd, buf, len + 6, MSG_DONTWAIT);
+  buf[6] = s_channel;
+  memcpy(buf + kRadioHeader, data, len);
+  (void)send(s_radio_fd, buf, len + kRadioHeader, MSG_DONTWAIT);
   return ESP_OK;
+}
+
+// --- Home network ----------------------------------------------------------
+// Instead of wifi_ota.cpp: only the status, with rough times for search and login.
+
+static uint32_t s_net_ms = 0;  // start of the search
+
+void wifi_ota_init(void) {}
+void wifi_ota_poll(void) {}
+bool wifi_ota_scanning(void) { return false; }
+void wifi_ota_leave(void) { s_net_ms = millis(); }
+WifiStatus wifi_ota_status(void) {
+  const uint8_t router = (uint8_t)s_shm->router;
+  if (millis() - s_net_ms < 1500) return {WifiNet::SEARCHING, 0, 0};
+  if (!router) return {WifiNet::NOT_FOUND, 0, 0};
+  if (router != eye_sync_channel()) return {WifiNet::ELSEWHERE, -58, router};
+  if (millis() - s_net_ms < 3500) return {WifiNet::CONNECTING, -58, router};
+  return {WifiNet::CONNECTED, -58, router};
+}
+
+// --- Settings memory -------------------------------------------------------
+
+uint32_t Preferences::getUInt(const char* key, uint32_t fallback) {
+  for (const auto& e : s_shm->nvs[s_side].entry) {
+    if (!strcmp(e.key, key)) return e.value;
+  }
+  return fallback;
+}
+
+size_t Preferences::putUInt(const char* key, uint32_t v) {
+  for (auto& e : s_shm->nvs[s_side].entry) {
+    if (e.key[0] && strcmp(e.key, key)) continue;
+    strncpy(e.key, key, sizeof(e.key) - 1);
+    e.value = v;
+    return 4;
+  }
+  return 0;
 }
 
 // --- Display ---------------------------------------------------------------

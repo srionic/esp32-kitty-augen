@@ -10,6 +10,7 @@
 #include "eye_gallery.h"
 #include "eye_side.h"
 #include "eye_sync.h"
+#include "settings.h"
 #include "wifi_ota.h"
 
 // One rendered source line, enlarged into the DMA buffers by the renderer.
@@ -23,12 +24,13 @@ void setup() {
   Serial.println("uncanny-eyes: boot");
 
   eye_side_init();
+  settings_init();
   initEyes();
 
   Serial.println("uncanny-eyes: display_begin()");
   display_begin();
   display_fillScreen(0x0000);
-  display_setBrightness(DISPLAY_BRIGHTNESS);
+  display_setBrightness((uint8_t)(settings().brightness * 255 / 100));
 
   eye_gallery_touch_begin();
 
