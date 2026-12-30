@@ -1913,7 +1913,6 @@ static struct {
   bool     blinks, lids;            // lids: they are visible
   uint32_t blink_t;                 // start of the latest blink
   int16_t  top[FX_SIZE], bottom[FX_SIZE];  // edges of the lids, as Px::y
-  uint8_t  lid_hue;
   uint32_t rot_t;
 } s_ki;
 
@@ -2005,8 +2004,8 @@ static void kitties_prepare(void) {
   }
 }
 
-// Blinks at the same time as the other eyes, but slower: there is a neon line to see. Returns
-// how far the lids are open, 0 .. 1.
+// Blinks at the same time as the other eyes, but slower: half a second.
+// Returns how far the lids are open, 0 .. 1.
 static float kitties_blink(const FxFrame& f) {
   static constexpr int32_t kClose = 130, kShut = 90, kOpen = 280;  // ms
   const bool blinks = f.open < 256;
@@ -2019,7 +2018,6 @@ static float kitties_blink(const FxFrame& f) {
   const float open = age < 0 ? 1 : max(1 - smooth(0, kClose, age), smooth(kClose + kShut, kClose + kShut + kOpen, age));
   s_ki.lids   = open < 1;
   if (!s_ki.lids) return 1;
-  s_ki.lid_hue = (uint8_t)(int)(cycle(f.t, 5000) * 256);
   for (int sx = 0; sx < FX_SIZE; sx++) {
     const float x = (2 * sx - (FX_SIZE - 1)) / (float)FX_SIZE, wide = open * (1 - 0.45f * x * x);
     const float shut = -50 + 55 * x * x + 18 * x * s_side;  // where they meet: a smile, outer corner higher
@@ -2162,14 +2160,11 @@ static void kitties_line(const KitNode* node, int side, int step, int part, int 
     }
   }
 }
-// The lids: black, with a neon tube along the edge that shines on them.
+// Black lids, with one half lit pixel as a softer edge.
 static inline uint16_t kitties_lid(int sx, int sy, uint16_t eye) {
-  const int32_t y = (FX_SIZE - 1) - 2 * sy;
+  const int32_t y  = (FX_SIZE - 1) - 2 * sy;
   const int32_t in = min(s_ki.top[sx] - y, y - s_ki.bottom[sx]);  // half pixels, < 0 on the lid
-  if (in >= 4) return eye;
-  const int hue = (s_ki.lid_hue + sx * s_side / 2) & 255;
-  if (in >= -2) return s_neon_color[4][hue];
-  return in > -24 ? dim(s_neon_color[0][hue], (24 + in) * (24 + in) / 22) : 0;
+  return in <= 0 ? 0 : in <= 2 ? dim(eye, 16) : eye;
 }
 static void kitties_column(int sx, int from, int to, uint16_t* out) {
   kitties_line(&s_mem.kit.node[sx / KIT_GRID][0], KIT_NODES, 1, sx % KIT_GRID, from, to, out);
