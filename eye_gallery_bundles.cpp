@@ -35663,14 +35663,6 @@ extern const EyeRuntime eye_gallery[] = {
     .polar = eye_cheshire_polar,
   },
   {
-    .name = "glitch",
-    .screen_w = FX_SIZE,
-    .screen_h = FX_SIZE,
-    .iris_min = 90,
-    .iris_max = 130,
-    .fx = FX_GLITCH,
-  },
-  {
     .name = "glitch_almond",
     .screen_w = FX_SIZE,
     .screen_h = FX_SIZE,

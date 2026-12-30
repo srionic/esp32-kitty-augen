@@ -9,7 +9,6 @@ struct EyeRuntime;
 
 enum FxId : uint8_t {
   FX_NONE = 0,  // baked eye
-  FX_GLITCH,
   FX_DISCO,
   FX_LASER,
   FX_TUNNEL,

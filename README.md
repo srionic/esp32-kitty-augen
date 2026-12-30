@@ -174,7 +174,7 @@ Hidden: keep a finger still on one eye for **3 seconds**. The menu covers this e
 |-------|--------|
 | `HELLIGKEIT` | Brightness, 2 to 100 % (default 100 %) |
 | `WLAN-KANAL` | 1 to 13, for the pair sync and the updates over WiFi. Both eyes change together about 1.5 seconds after the last tap |
-| `WECHSEL` | Shows the next eye automatically: off, or after 15 s to 30 min (default 2 min). Every touch on either eye starts the time over, also turning a picture |
+| `WECHSEL` | Shows another eye, picked at random, automatically: off, or after 15 s to 30 min (default 2 min). Every touch on either eye starts the time over, also turning a picture |
 
 Below that is the status: the home network (signal, or on which channel it is instead), the signal of the other eye, and the frame rate of the eye before the menu was opened. While the menu is open, the board searches for the network on all channels every few seconds.
 
@@ -219,10 +219,9 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 
 | Name | What it does |
 |------|--------------|
-| `glitch` | Neon cat eye on a bad video connection: follows the shared gaze, blinks like an old TV being switched off, now and then a burst of errors |
-| `glitch_almond` | The same with the pointed pupil and the lids of the almond eyes; it uses their tables |
+| `glitch_almond` | Neon cat eye on a bad video connection, with the pointed pupil and the lids of the almond eyes (the upper one a little higher): follows the shared gaze, blinks like an old TV being switched off, now and then a burst of errors |
 | `disco` | Mirror ball; every tile reflects moving spotlights |
-| `laser` | Fan of beams that opens, closes and turns |
+| `laser` | Fan of beams that opens, closes and turns; the beams leave light behind that fades, so movement gets smeared (`kTrailMs` sets how long, `kTrailGlow` how bright); can be turned by touch |
 | `tunnel` | Flight through frames that change shape |
 | `hypno` | Spirals that turn against each other and change direction |
 | `grin` | Cheshire grin: the fur stripes fade away, now and then it laughs (not in the firmware, commented out in `FX`) |
@@ -239,7 +238,7 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 
 Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that both boards share. **To add a design:** write a begin function (once per frame) and a pixel function (integers and table lookups only, it runs about 45,000 times per frame), add an `FxId`, a `case` in `fx_begin_frame()` and an entry in `k_designs`, and add a line to `FX` in `tools/gen_eye_gallery_bundles.py`.
 
-**Turning by touch:** `vinyl`, `disco_grin`, `cat_tunnel`, `kitties` and the `sticker` designs can be turned like a record. A finger on the display stops the picture, it follows the finger around the middle in any direction, and when it is let go it keeps the speed (after a fast flick even more) and slows down. After that it finds back to its own movement: the record almost unnoticeably, the cat by rolling to its next stop, `disco_grin` by turning upright again. `kitties` rolls on, swings back and forth a few times, and drifts back unnoticed. The other display follows by radio, the record in the same direction, the cat mirrored. When the two cats were not mirrored at that moment, the other one turns from the angle it had.
+**Turning by touch:** `vinyl`, `laser`, `disco_grin`, `cat_tunnel`, `kitties` and the `sticker` designs can be turned like a record. A finger on the display stops the picture, it follows the finger around the middle in any direction, and when it is let go it keeps the speed (after a fast flick even more) and slows down. After that it finds back to its own movement: the record almost unnoticeably, the laser within a few seconds, the cat by rolling to its next stop, `disco_grin` by turning upright again. `kitties` rolls on, swings back and forth a few times, and drifts back unnoticed. The other display follows by radio, the record in the same direction, the laser and the cat mirrored. When the two cats were not mirrored at that moment, the other one turns from the angle it had.
 
 `trippy` does not spin: the finger pulls its middle into a swirl and melts it, and when it is let go it swings back and forth like jelly until it rests.
 
@@ -259,7 +258,7 @@ Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that
 |----------------------------|------|
 | cheshire_almond, amber_almond, emerald_almond, ember_almond | `data/*AlmondEye.h` (generated, 240²) |
 | cheshire, amber | `data/cheshireEye.h`, `data/amberEye.h` (generated, 240²) |
-| glitch, glitch_almond, disco, laser, tunnel, hypno, symbols, kaleido, vinyl, acid, sticker, trippy, disco_grin, cat_tunnel, kitties | `fx_eyes.cpp` (computed, see above) |
+| glitch_almond, disco, laser, tunnel, hypno, symbols, kaleido, vinyl, acid, sticker, trippy, disco_grin, cat_tunnel, kitties | `fx_eyes.cpp` (computed, see above) |
 
 Not in the firmware, but ready to use: cheshire_full, amber_full, emerald_full, ember_full (generated, 240²) and cat, default, doe, dragon, goat, nauga, newt, nosclera, owl, terminator (128²).
 
@@ -362,7 +361,6 @@ The computed eyes (`fx_eyes.cpp`), measured on the left board for 5 seconds each
 
 | Eye | Before | Now | Slowest frame | Prepare | Render |
 |-----|-------:|----:|--------------:|--------:|-------:|
-| `glitch` | 15.8 FPS | **32.0 FPS** | 33.4 ms | 0.6 ms | 21.8 ms |
 | `disco` | 37.9 | **40.1** | 26.7 ms | 1.8 ms | 8.9 ms |
 | `laser` | 22.9 | **26.4** | 38.7 ms | 0.4 ms | 29.0 ms |
 | `tunnel` | 35.7 | **39.0** | 26.2 ms | 1.2 ms | 14.4 ms |
@@ -374,7 +372,7 @@ The computed eyes (`fx_eyes.cpp`), measured on the left board for 5 seconds each
 | `acid` | 14.9 | **32.2** | 31.4 ms | 8.0 ms | 5.8 ms |
 | `sticker` | - | **31.8** | 33.9 ms | - | - |
 
-`trippy` has not been measured on a board yet; on a Mac it takes about 5% longer than `sticker`. Neither has `disco_grin`; on a Mac it takes about as long as `laser`. Nor has `cat_tunnel`; on a Mac it takes about 20% longer than `laser`, so it is probably the slowest design (a guess: 20-25 FPS). `kitties` has not been measured either; on a Mac it takes about a third less time than `trippy`, but it also computes 961 grid points per frame with floats, which weighs more on the ESP32. The glitter label of `vinyl` is newer, only its frame rate was measured. Selecting `glitch`, `symbols` or `vinyl` takes one slow frame (about 90, 130 and 75 ms), because their tables are computed then. `glitch` keeps its iris in PSRAM (173 KB). `glitch_almond` does too (161 KB) and has not been measured yet. About 98 KB of internal heap stay free with WiFi running.
+`laser` was measured before it got its trails and a faster column loop; on a Mac it now takes about 40% less time than before, on a board it has not been measured again. `trippy` has not been measured on a board yet; on a Mac it takes about 5% longer than `sticker`. Neither has `disco_grin`; on a Mac it takes about as long as `laser` did then. Nor has `cat_tunnel`; on a Mac it takes about 20% longer than that, so it is probably the slowest design (a guess: 20-25 FPS). `kitties` has not been measured either; on a Mac it takes about a third less time than `trippy`, but it also computes 961 grid points per frame with floats, which weighs more on the ESP32. The glitter label of `vinyl` is newer, only its frame rate was measured. Selecting `symbols` or `vinyl` takes one slow frame (about 130 and 75 ms), because their tables are computed then. `glitch_almond` keeps its iris in PSRAM (161 KB) and has not been measured yet. About 98 KB of internal heap stay free with WiFi running.
 
 Where the time goes with `cheshire_almond`, in ms per frame:
 

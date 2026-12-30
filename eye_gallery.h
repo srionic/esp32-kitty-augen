@@ -19,7 +19,7 @@ void eye_gallery_poll(void);
  *  this one does the same. */
 void eye_gallery_touched(void);
 
-/** Shows the next eye when the time set in the menu is over. Call once per frame. */
+/** Shows another eye, picked at random, when the time set in the menu is over. Call once per frame. */
 void eye_gallery_auto_change(void);
 
 /** CST9217 on the Waveshare AMOLED — call after `display_begin()` (Wire up). */
