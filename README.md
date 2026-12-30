@@ -219,8 +219,7 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 
 | Name | What it does |
 |------|--------------|
-| `glitch` | Neon cat eye on a bad video connection: follows the shared gaze, blinks like an old TV being switched off, now and then a burst of errors |
-| `glitch_almond` | The same with the pointed pupil and the lids of the almond eyes; it uses their tables |
+| `glitch_almond` | Neon cat eye on a bad video connection, with the pointed pupil and the lids of the almond eyes (the upper one a little higher): follows the shared gaze, blinks like an old TV being switched off, now and then a burst of errors |
 | `disco` | Mirror ball; every tile reflects moving spotlights |
 | `laser` | Fan of beams that opens, closes and turns; the beams leave light behind that fades, so movement gets smeared (`kTrailMs` sets how long, `kTrailGlow` how bright); can be turned by touch |
 | `tunnel` | Flight through frames that change shape |
@@ -258,7 +257,7 @@ Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that
 |----------------------------|------|
 | cheshire_almond, amber_almond, emerald_almond, ember_almond | `data/*AlmondEye.h` (generated, 240²) |
 | cheshire, amber | `data/cheshireEye.h`, `data/amberEye.h` (generated, 240²) |
-| glitch, glitch_almond, disco, laser, tunnel, hypno, symbols, kaleido, vinyl, acid, sticker, trippy, disco_grin, cat_tunnel | `fx_eyes.cpp` (computed, see above) |
+| glitch_almond, disco, laser, tunnel, hypno, symbols, kaleido, vinyl, acid, sticker, trippy, disco_grin, cat_tunnel | `fx_eyes.cpp` (computed, see above) |
 
 Not in the firmware, but ready to use: cheshire_full, amber_full, emerald_full, ember_full (generated, 240²) and cat, default, doe, dragon, goat, nauga, newt, nosclera, owl, terminator (128²).
 
@@ -361,7 +360,6 @@ The computed eyes (`fx_eyes.cpp`), measured on the left board for 5 seconds each
 
 | Eye | Before | Now | Slowest frame | Prepare | Render |
 |-----|-------:|----:|--------------:|--------:|-------:|
-| `glitch` | 15.8 FPS | **32.0 FPS** | 33.4 ms | 0.6 ms | 21.8 ms |
 | `disco` | 37.9 | **40.1** | 26.7 ms | 1.8 ms | 8.9 ms |
 | `laser` | 22.9 | **26.4** | 38.7 ms | 0.4 ms | 29.0 ms |
 | `tunnel` | 35.7 | **39.0** | 26.2 ms | 1.2 ms | 14.4 ms |
@@ -373,7 +371,7 @@ The computed eyes (`fx_eyes.cpp`), measured on the left board for 5 seconds each
 | `acid` | 14.9 | **32.2** | 31.4 ms | 8.0 ms | 5.8 ms |
 | `sticker` | - | **31.8** | 33.9 ms | - | - |
 
-`laser` was measured before it got its trails and a faster column loop; on a Mac it now takes about 40% less time than before, on a board it has not been measured again. `trippy` has not been measured on a board yet; on a Mac it takes about 5% longer than `sticker`. Neither has `disco_grin`; on a Mac it takes about as long as `laser` did then. Nor has `cat_tunnel`; on a Mac it takes about 20% longer than that, so it is probably the slowest design (a guess: 20-25 FPS). The glitter label of `vinyl` is newer, only its frame rate was measured. Selecting `glitch`, `symbols` or `vinyl` takes one slow frame (about 90, 130 and 75 ms), because their tables are computed then. `glitch` keeps its iris in PSRAM (173 KB). `glitch_almond` does too (161 KB) and has not been measured yet. About 98 KB of internal heap stay free with WiFi running.
+`laser` was measured before it got its trails and a faster column loop; on a Mac it now takes about 40% less time than before, on a board it has not been measured again. `trippy` has not been measured on a board yet; on a Mac it takes about 5% longer than `sticker`. Neither has `disco_grin`; on a Mac it takes about as long as `laser` did then. Nor has `cat_tunnel`; on a Mac it takes about 20% longer than that, so it is probably the slowest design (a guess: 20-25 FPS). The glitter label of `vinyl` is newer, only its frame rate was measured. Selecting `symbols` or `vinyl` takes one slow frame (about 130 and 75 ms), because their tables are computed then. `glitch_almond` keeps its iris in PSRAM (161 KB) and has not been measured yet. About 98 KB of internal heap stay free with WiFi running.
 
 Where the time goes with `cheshire_almond`, in ms per frame:
 

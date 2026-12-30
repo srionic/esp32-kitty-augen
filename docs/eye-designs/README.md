@@ -10,7 +10,7 @@ starting point: the designs in the firmware have moved on (`fx_eyes.cpp`, projec
 
 | # | Design | Idea | Without microphone | Status |
 |---|--------|------|--------------------|--------|
-| 1 | Glitch-Katze | Neon cat eye with a disturbed video signal | very good | `glitch` |
+| 1 | Glitch-Katze | Neon cat eye with a disturbed video signal | very good | `glitch_almond` |
 | 2 | Discokugel | Mirror ball, continues the mirror mosaic of the head | very good | `disco` |
 | 3 | Equalizer-Iris | The iris is the frequency spectrum, bars around the pupil | hardly: the bars visibly miss the music | **open** |
 | 4 | Bass-Pupille | Neon cat eye, the pupil jumps open on the kick and sends out a ring | limited: pumping off the beat is noticeable | **open** |

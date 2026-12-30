@@ -67,7 +67,7 @@ effect first:
 | Design | Reaction |
 |--------|----------|
 | `grin` | Mouth opens wider on the bass, laughs at the drop |
-| `glitch` | Bursts of errors on the kick instead of at random |
+| `glitch_almond` | Bursts of errors on the kick instead of at random |
 | `disco` | Hi-hats make single tiles flash, the kick moves the spotlights |
 | `laser` | The fan opens on the kick, colors change with the bars |
 | `hypno` | Changes direction at the drop, speed follows the energy |

@@ -42,7 +42,6 @@ SPECS: list[tuple[str, str]] = [
 
 # Computed designs (fx_eyes.cpp), after the baked ones: (name, FxId).
 FX: list[tuple[str, str]] = [
-    ("glitch", "FX_GLITCH"),
     ("glitch_almond", "FX_GLITCH_ALMOND"),
     ("disco", "FX_DISCO"),
     ("laser", "FX_LASER"),
