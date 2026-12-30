@@ -1,7 +1,7 @@
 # Microphone test: can the displays follow techno?
 
-Status 2026-12-29: prepared, **not tried on a board yet**. The firmware compiles, the beat
-detector is tested on the desktop, and recording and evaluation ran against a simulated board.
+Status 2026-12-30: works on a board lying next to the speaker at moderate volume, see
+[Measured on a board](#measured-on-a-board). **Not tried yet:** inside the cat head, at real volume.
 
 ## On the board
 
@@ -72,6 +72,24 @@ uv run tools/mic_test/mic_test.py check tools/mic_test/recordings/*.wav
 together with the board's capacitors should cut the bass below about 50 Hz. That is calculated
 from schematic and datasheet, not measured, so automatic gain stops at 12 dB. To check: play the
 same track with 12 and with 15 dB (`+` on the serial port) and compare the 31-63 Hz column.
+
+## Measured on a board
+
+2026-12-30, one board next to a speaker, steps 2 and 3, 45 s each, gain 12 dB:
+
+- **All 11 good:** five synthetic beats (100-140 BPM) and the six real tracks. 100 % of the beats on
+  time, at most 0.24 BPM off, offset -2 to +25 ms, locked after 5 to 6 s. `Mother` followed a
+  track of the same tempo and kept its lock; started fresh on the recording it needs 9 s.
+- **`Say Yaah`**, weak on the desktop, was right too, in this one 45 s passage.
+- **Microphones:** both work and are equal within 0.2 dB with music. Loudest peak -22 dBFS, so
+  22 dB left before clipping, and 12 dB more when the gain goes down to 0.
+- **Bass:** arrives well. 31-63 Hz is only 0 to 3 dB below 500 Hz, speaker and room included.
+  12 against 15 dB gain was not compared.
+- **Kicks heard one by one** are less reliable than the grid: up to 24 % false, in `Roman d'Amour`
+  73 %. Designs should follow the grid.
+- **Processing:** no block lost, but the tempo update takes 15 ms in one piece four times per
+  second, two blocks long. The columns above count samples and do not show that delay. Spread
+  it over several blocks before it goes into the eyes.
 
 ## What the desktop tests say
 

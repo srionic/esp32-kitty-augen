@@ -1,7 +1,8 @@
 # Follow-ups: eyes that react to the music
 
-Status 2026-12-29: the microphone test is prepared in [`tools/mic_test/`](../tools/mic_test/README.md),
-but has not run on a board yet. Nothing else is started. Background on the designs:
+Status 2026-12-30: microphones and beat detector work on a board next to a speaker, measurements in
+[`tools/mic_test/`](../tools/mic_test/README.md#measured-on-a-board). Open: inside the head, at real
+volume. Nothing else is started. Background on the designs:
 [eye-designs](eye-designs/README.md).
 
 Principles:
@@ -23,9 +24,9 @@ Known so far:
 
 Tasks:
 
-- [x] Written, not run on a board: standalone test sketch, like `tools/hello_amoled/`: initialize the ES7210, read I²S, print
+- [x] Works on a board: standalone test sketch, like `tools/hello_amoled/`: initialize the ES7210, read I²S, print
       level, peak and clipping over serial
-- [x] Written, tested on the desktop with six real tracks: bands (bass, mids, highs) and a beat
+- [x] Works on a board with six real tracks: bands (bass, mids, highs) and a beat
       detector in the sketch, shown on the display
 - [ ] Record or log at the DJ booth, with the board inside the cat head. Open questions: does the
       microphone clip, does enough sound get into the head, how much gain is right?
@@ -36,7 +37,9 @@ Done when: at real volume the kick is detected reliably, and the frame rate hard
 
 ## 2. Bring the sound to both eyes
 
-- [ ] Audio task on its own core or at low priority, so that rendering does not stutter
+- [ ] Audio task next to the rendering, which now uses both cores (`render_cores.h`). Spread the
+      tempo update over several blocks first: it takes 15 ms in one piece
+- [ ] Let the designs follow the beat grid; single kicks are reported wrongly too often
 - [ ] One small set of values for the designs, for example in `FxFrame`: bass, mids, highs, beat
       (time since the last kick), a few spectrum bands, "is there music"
 - [ ] Only one board listens and sends the values to the other over ESP-NOW. Two microphones would

@@ -61,7 +61,8 @@ Known 7-bit addresses on the bus (for reference):
 ## Microphones (ES7210)
 
 Added 2026-12-29 from the schematic, Waveshare's board package (`bsp/esp32_s3_touch_amoled_1_75`
-in waveshareteam/Waveshare-ESP32-components) and the ES7210 datasheet. Not tried on a board yet.
+in waveshareteam/Waveshare-ESP32-components) and the ES7210 datasheet. Works on a board since
+2026-12-30, both microphones equally loud.
 
 | Signal | GPIO | |
 | ------ | ---- | - |
