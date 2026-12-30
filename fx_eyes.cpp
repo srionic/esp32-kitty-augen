@@ -2156,7 +2156,7 @@ static void dive_clean(void) {
 // copies, otherwise it would flicker.
 static constexpr int   kIrisCols = 512;
 static constexpr float kIrisReach = 33;  // from the middle to the last row, in pixels of the logo
-static constexpr float kIrisLight = 0.26f;  // of its brightest spots, 0 = black .. 1
+static constexpr float kIrisLight = 0.32f;  // of its brightest spots, 0 = black .. 1
 
 static void dive_iris(void) {
   static bool done = false;
