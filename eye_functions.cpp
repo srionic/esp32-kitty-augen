@@ -138,6 +138,10 @@ static inline uint32_t dim(uint32_t p, uint32_t light) {
 // Nearest neighbour; anything smoother only has to replace this function and the
 // repetition of rows in emitLine().
 static void scaleLine(const uint16_t* src, uint16_t n, uint16_t* dst) {
+  if (n == RENDER_WIDTH) {
+    for (uint32_t i = 0; i < RENDER_WIDTH; i++) dst[i] = __builtin_bswap16(src[i]);
+    return;
+  }
   static uint16_t source_of[RENDER_WIDTH];  // panel pixel -> source pixel
   static uint16_t source_n = 0;
   if (source_n != n) {
@@ -242,7 +246,7 @@ static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
   const uint32_t lines  = DISPLAY_ROTATE_CCW90 ? g_eye->screen_w : g_eye->screen_h;
   const uint16_t length = DISPLAY_ROTATE_CCW90 ? g_eye->screen_h : g_eye->screen_w;
   s_frame = {iScale, scleraX, scleraY, uT, lT};
-  render_lines_begin(renderLine, lines);
+  render_lines_begin(renderLine, lines, fx_lines_independent(g_eye->fx));
   for (uint32_t i = 0; i < lines; i++) {
     eye_gallery_check_fast_touch();
     PERF_LAP(PERF_TOUCH);

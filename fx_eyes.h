@@ -24,10 +24,20 @@ enum FxId : uint8_t {
   FX_TRIPPY,
   FX_DISCO_GRIN,
   FX_CAT_TUNNEL,
+  FX_KITTIES,
+  FX_AURORA,
+  FX_PLASMA,
+  FX_DMT,
+  FX_STORM,
+  FX_DRAGON,
+  FX_CHROME,
 };
 
-// Source resolution; the row expander scales it up like the baked eyes.
+// Standard source resolution; the row expander scales it up like the baked eyes.
 #define FX_SIZE 240
+#define FX_AURORA_SIZE 466
+#define FX_SHOW_SIZE 320
+#define FX_DRAGON_SIZE 466
 
 struct FxFrame {
   uint32_t t;             // shared clock, ms
@@ -60,5 +70,9 @@ void fx_spin_release(uint32_t t, bool stop);  // stop: without momentum
 bool fx_spin_state(FxSpin* out);
 void fx_spin_follow(const FxSpin& other);
 
-/** Render one column (top to bottom) or row (left to right) of FX_SIZE pixels. */
+/** False for designs that keep something from line to line: their lines have to be rendered
+ *  in order and by one core. All others may be rendered by both cores at the same time. */
+bool fx_lines_independent(uint8_t fx);
+
+/** Render one column (top to bottom) or row (left to right) of screen_w pixels. */
 void fx_render_line(bool column, uint16_t index, uint16_t* out);

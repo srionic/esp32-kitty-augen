@@ -21,6 +21,8 @@
 #include "eye_gallery.h"
 #include "eye_runtime.h"
 #include "fx_eyes.h"
+#include "fx_aurora.h"
+#include "fx_show.h"
 
 // The Arduino core builds with -Os; the pixel loops need speed.
 #ifndef __clang__  // the simulator on the Mac
@@ -40,13 +42,43 @@ static int16_t  s_sin[1024];          // * 16384
 static int16_t  s_log[1024];          // ln(r + 0.05) * 1024
 static uint16_t s_hue[256];           // color wheel
 
+// For the neon designs.
+struct Neon {
+  uint8_t hue, tint, light;  // tint: 0 = saturated .. 7 = almost white; light: 0 .. 32
+};
+
+// For FX_KITTIES.
+static constexpr int KIT_N     = 22;  // cats per ring, even; the colors repeat after as many rings
+static constexpr int KIT_FACES = 5;
+static constexpr int KIT_TILE  = 64;
+static constexpr int KIT_SIZES = 16;
+static constexpr int KIT_GRID  = 8;  // pixels
+static constexpr int KIT_NODES = FX_SIZE / KIT_GRID + 1;
+struct KitNode {
+  uint16_t u, v;  // outward and around the pupil; 65536 = as far as once around
+  uint16_t size;  // of a cat, 1/256 pixels
+};
+struct Kitty {
+  uint8_t hue, body, face;  // body, face: light, 0 .. 32
+  uint8_t look;             // KitFace
+  int8_t  tilt;
+};
+
 // Working memory of the active design.
 static union {
+  Aurora   aurora;
+  Show     show;
   int8_t   sdf[2][HALF][FX_SIZE];  // the symbol on show and the next one
   uint16_t wedge[64][128];
   int16_t  field[HALF + 1][HALF + 1];
   uint8_t  label[LOGO_SIZE][LOGO_SIZE];
   uint8_t  sticker[FX_SIZE][FX_SIZE];
+  struct {
+    uint8_t tile[KIT_FACES][KIT_TILE][KIT_TILE];  // pictures of the cats, material * 32 + step
+    KitNode node[KIT_NODES][KIT_NODES];           // where on them the pixels of a grid lie
+    Neon    neon[KIT_SIZES][256];                 // [size of the cat][texel]
+    Kitty   cat[KIT_N][KIT_N];                    // [ring][place]
+  } kit;
   struct {
     uint32_t beam[5][256];    // light at this distance from the beam, see light_pack()
     uint16_t left[512][3];    // light left behind per direction, 255 * 128 = full
@@ -258,11 +290,35 @@ static bool spin_lost(uint32_t t) {
   return age < -1000 || age > 60000 || (s_sp.mode == SPIN_HELD && s_sp.remote && age > (int32_t)kLostMs);
 }
 
+// Another way to lose the momentum: rolls on, and then swings back and forth around the
+// place where it ends, a few times and softer each time. All from the time since it was
+// let go, so it looks the same at any frame rate. speed: turns per second.
+struct Swing {
+  float speed, roll, last;  // last: speed after the roll, where the swinging starts
+  explicit Swing(float pushed) {
+    speed = pushed / (1 + 0.25f * fabsf(pushed));  // hard pushes are too fast to look at
+    roll  = 0.9f + 0.9f * fabsf(speed);
+    last  = 0.9f * speed / (1 + 0.9f * fabsf(speed));
+  }
+  static constexpr float kPeriod = 1.6f, kLength = 10;  // seconds
+  float way() const { return last * roll + (speed - last) * roll / 3; }
+  float at(float sec) const {
+    if (sec < roll) {
+      const float left = 1 - sec / roll;
+      return last * sec + (speed - last) * roll / 3 * (1 - left * left * left);
+    }
+    sec -= roll;
+    const float a = 2 * kPi / kPeriod;
+    return way() + last / a * sinf(a * sec) * expf(-0.42f * sec) * smooth(kLength, 0.7f * kLength, sec);
+  }
+};
+
 // Angle at time t. own(t): the design's own movement on this display. mirrored: the
 // displays turn against each other. settle: seconds per turn to find back to it. pause: if
 // given, the own movement only goes on at the first pause(time) after the momentum is gone.
+// swings: see Swing.
 static float spin_target(uint32_t t, float (*own)(uint32_t), bool mirrored, float settle,
-                         uint32_t (*pause)(uint32_t)) {
+                         uint32_t (*pause)(uint32_t), bool swings) {
   float angle = own(t);
   if (s_sp.mode != SPIN_OFF) {
     const float sign = mirrored && s_sp.remote ? -1 : 1;
@@ -288,11 +344,17 @@ static float spin_target(uint32_t t, float (*own)(uint32_t), bool mirrored, floa
         return fabsf(speed) > 0.12f && fabsf(drive) < kRecordDrive && turns * dir < -0.12f ? turns + dir : turns;
       };
 
+      const Swing swing(speed);
+      if (swings) {
+        run = swing.roll + Swing::kLength;
+        way = swing.way();
+      }
       uint32_t from  = s_sp.t;  // the own movement goes on
       float    start = 0, rest = 0;
       if (!pause) {
         start = wrap(held - own(from));
-        rest  = onwards(-wrap(start + way));
+        rest  = -wrap(start + way);
+        if (!swings) rest = onwards(rest);
       } else if (fabsf(speed) < 0.6f) {
         from  = pause(s_sp.t + (uint32_t)((run + 0.5f + settle) * 1000));
         start = wrap(held - own(from));
@@ -314,7 +376,9 @@ static float spin_target(uint32_t t, float (*own)(uint32_t), bool mirrored, floa
       const float end  = rest == 0 ? run : run + 0.5f + settle * fabsf(rest);
       const float left = 1 - min(1.0f, sec / run);
       if (sec >= end && (int32_t)(t - from) >= 0) s_sp.mode = SPIN_OFF;
-      else angle += start + way * (1 - left * left * left * (held_back ? 1 : left * left)) + rest * smooth(0, end, sec);
+      else angle += start +
+                    (swings ? swing.at(sec) : way * (1 - left * left * left * (held_back ? 1 : left * left))) +
+                    rest * smooth(0, end, sec);
     }
   }
   return angle;
@@ -341,8 +405,8 @@ static float spin_show(uint32_t t, bool circle, Target target) {
 }
 
 static float spin_angle(uint32_t t, float (*own)(uint32_t), bool mirrored, float settle,
-                        uint32_t (*pause)(uint32_t) = nullptr) {
-  const auto target = [=](uint32_t at) { return spin_target(at, own, mirrored, settle, pause); };
+                        uint32_t (*pause)(uint32_t) = nullptr, bool swings = false) {
+  const auto target = [=](uint32_t at) { return spin_target(at, own, mirrored, settle, pause, swings); };
   if (s_sp.news && s_sp.first) {
     s_sp.first = false;
     s_sp.apart = 0;
@@ -1582,12 +1646,8 @@ static inline uint16_t sticker_px(const Px& p) {
 
 enum NeonMaterial { NEON_BODY_LINE = LOGO_GRIN + 1, NEON_FACE_LINE, NEON_NOSE };
 
-struct Neon {
-  uint8_t hue, tint, light;  // tint: 0 = saturated .. 7 = almost white; light: 0 .. 32
-};
 static struct {
   bool     ready;                 // s_mem.sticker: logo_neon, top row first
-  uint16_t color[8][256];         // [tint][hue]
   float    away[32];              // step -> distance in pixels
   Neon     neon[256];
   int16_t  sn[256], cs[256];      // turn and size, by r / 4
@@ -1600,6 +1660,25 @@ static struct {
   int32_t  px[2], py;             // 1/16 pixels
   uint8_t  eye_hue;
 } s_tr;
+
+// Neon colors, closer together than on a color wheel where that one turns brown when dark.
+static uint16_t s_neon_color[8][256];  // [tint][hue]
+static void neon_colors(void) {
+  static bool done = false;
+  if (done) return;
+  done = true;
+  static const uint8_t stop[8][3] = {{255, 20, 140}, {255, 0, 255}, {130, 20, 255}, {20, 90, 255},
+                                     {0, 255, 255}, {0, 255, 110}, {190, 255, 0}, {255, 110, 10}};
+  for (int i = 0; i < 256; i++) {
+    const uint8_t *a = stop[i >> 5], *b = stop[((i >> 5) + 1) & 7];
+    int32_t c[3];
+    for (int k = 0; k < 3; k++) c[k] = a[k] + (b[k] - a[k]) * (i & 31) / 32;
+    for (int tint = 0; tint < 8; tint++) {
+      s_neon_color[tint][i] = rgb(c[0] + (255 - c[0]) * tint / 8, c[1] + (255 - c[1]) * tint / 8,
+                                c[2] + (255 - c[2]) * tint / 8);
+    }
+  }
+}
 
 // Radius of pupil shape n in direction a (turns), about 1.
 static float pupil_shape(int n, float a) {
@@ -1631,18 +1710,7 @@ static void trippy_prepare(void) {
   for (int n = 0; n < 5; n++) {
     for (int i = 0; i < 256; i++) s_tr.shape[n][i] = (uint8_t)min(255.0f, pupil_shape(n, i / 256.0f) * 128);
   }
-  // Neon colors, closer together than on a color wheel where that one turns brown when dark.
-  static const uint8_t stop[8][3] = {{255, 20, 140}, {255, 0, 255}, {130, 20, 255}, {20, 90, 255},
-                                     {0, 255, 255}, {0, 255, 110}, {190, 255, 0}, {255, 110, 10}};
-  for (int i = 0; i < 256; i++) {
-    const uint8_t *a = stop[i >> 5], *b = stop[((i >> 5) + 1) & 7];
-    int32_t c[3];
-    for (int k = 0; k < 3; k++) c[k] = a[k] + (b[k] - a[k]) * (i & 31) / 32;
-    for (int tint = 0; tint < 8; tint++) {
-      s_tr.color[tint][i] = rgb(c[0] + (255 - c[0]) * tint / 8, c[1] + (255 - c[1]) * tint / 8,
-                                c[2] + (255 - c[2]) * tint / 8);
-    }
-  }
+  neon_colors();
 }
 
 static void trippy_begin(const FxFrame& f) {
@@ -1775,19 +1843,313 @@ static inline uint16_t trippy_px(const Px& p) {
   if (m >> 5 == LOGO_EYE) {
     const int32_t below = y - s_tr.lid[sx];
     if (below >= 0) {
-      if (below < 24) return s_tr.color[4][(s_tr.neon[NEON_FACE_LINE * 32].hue + shift) & 255];  // edge of the lid
+      if (below < 24) return s_neon_color[4][(s_tr.neon[NEON_FACE_LINE * 32].hue + shift) & 255];  // edge of the lid
       const int32_t dx = (x - s_tr.px[sx >= HALF]) >> 1, dy = (s_tr.py - y) >> 1;
       int32_t r, a;
       to_polar(dx, dy, &r, &a);  // r: 1024 = 240 * 1/8 pixels
       const int32_t q = (r * 15 * s_tr.pupil[a >> 4]) >> 13;  // 256 = edge of the pupil
       if (q < 256) return 0;
       // Rings in the shape of the pupil that run outward.
-      return s_tr.color[q < 330 ? 5 : 0][((q >> 1) - s_tr.eye_hue) & 255];
+      return s_neon_color[q < 330 ? 5 : 0][((q >> 1) - s_tr.eye_hue) & 255];
     }
     m = LOGO_FUR * 32 + 6;  // closed
   }
   const Neon& n = s_tr.neon[m];
-  return dim(s_tr.color[n.tint][(n.hue + shift) & 255], n.light);
+  return dim(s_neon_color[n.tint][(n.hue + shift) & 255], n.light);
+}
+
+// --- Kitties ---------------------------------------------------------------
+// A swarm of small neon cats, faces cut out like in a pumpkin, that streams out of a slit pupil and grows on the way, ring
+// after ring, without end. The rings have the pointed shape of the pupil and get rounder on
+// the way (Karman-Trefftz transform: a conformal map, so the cats only change their size,
+// not their shape). That map, bent
+// by a few waves, is computed for a coarse grid once per frame; the pixels in between are
+// interpolated. A finger turns the swarm around the pupil.
+
+static constexpr int   KIT_RINGS = 10;     // more than ever fit on the glass
+static constexpr float KIT_EDGE  = 0.12f;  // KitNode.u / 65536 at the edge of the pupil
+
+enum KitMaterial { KIT_OUT, KIT_FUR, KIT_EAR, KIT_EYE, KIT_GRIN };
+enum KitFace { KIT_OPEN, KIT_HAPPY, KIT_WINK, KIT_HEARTS, KIT_CROSSED };
+
+static struct {
+  bool     ready;
+  uint16_t slide[KIT_N];          // each ring turns on its own
+  uint16_t flow;
+  int32_t  pupil;                 // its edge, in the units of KitNode.u
+  float    rot, speed;  // by touch, clockwise turns (per second)
+  bool     blinks, covers;          // covers: the lid is visible
+  uint32_t blink_t;                 // start of the latest blink
+  int16_t  lid[FX_SIZE];            // edge of the upper lid, as Px::y
+  uint32_t rot_t;
+} s_ki;
+
+static float kit_distance(int step) { return step * 0.012f + step * step * 0.0004f; }
+
+// Distance to the outline of the head, < 0 inside. The tile goes from -1 to 1, x >= 0.
+static float kit_head(float x, float y) {
+  static const float at[][2] = {{0, 0.36f},      {0.20f, 0.38f},  {0.62f, 0.86f},  {0.74f, 0.30f},
+                                {0.80f, -0.06f}, {0.90f, -0.22f}, {0.76f, -0.32f}, {0.74f, -0.50f},
+                                {0.52f, -0.68f}, {0.24f, -0.82f}, {0, -0.86f}};
+  const int n    = sizeof(at) / sizeof(at[0]);
+  float     best = 9;
+  bool      in   = false;
+  for (int i = 0; i + 1 < n; i++) {
+    const float ax = at[i][0], ay = at[i][1], bx = at[i + 1][0] - ax, by = at[i + 1][1] - ay;
+    const float l  = clamp01(((x - ax) * bx + (y - ay) * by) / (bx * bx + by * by));
+    const float dx = x - ax - bx * l, dy = y - ay - by * l;
+    best = min(best, dx * dx + dy * dy);
+    if ((ay > y) != (ay + by > y) && x < ax + bx * (y - ay) / by) in = !in;
+  }
+  return in ? -sqrtf(best) : sqrtf(best);
+}
+
+static uint8_t kit_texel(int look, float x, float y) {
+  const bool  right = x > 0;
+  float       d     = kit_head(fabsf(x), y);
+  int         m     = d > 0 ? KIT_OUT : KIT_FUR;
+  x = fabsf(x);
+  if (d < 0) {
+    // Features: distance to their edge, > 0 inside.
+    const float ear = min(min((x - 0.36f) * 0.75f - (y - 0.42f) * 0.66f, (y - 0.36f) * 0.8f), 0.62f - x);
+    const float ex = x - 0.37f, ey = y + 0.08f;
+    const bool  shut = look == KIT_HAPPY || (look == KIT_WINK && right);
+    float       eye;
+    if (shut) eye = 0.07f - fabsf(ey + 2.6f * ex * ex - 0.08f) - max(0.0f, fabsf(ex) - 0.20f);
+    else if (look == KIT_HEARTS) eye = -0.30f * symbol_distance(0, fabsf(ex) / 0.27f, ey / 0.27f);
+    else if (look == KIT_CROSSED) eye = -0.30f * symbol_distance(1, fabsf(ex) / 0.25f, ey / 0.25f);
+    else {  // almond, the outer corner higher, with a slit pupil
+      const float s = ey - 0.35f * ex;
+      eye = min(0.9f * (0.21f - fabsf(s) - 2.6f * ex * ex), fabsf(ex) * 1.2f + fabsf(s) * 0.22f - 0.055f);
+    }
+    const float grin = min(-0.42f + 0.72f * x * x - y, y + 0.67f - 1.22f * x * x) * 0.85f;
+    // A bit smaller than drawn, so that the color wins.
+    d = max(max(ear - 0.03f, eye - 0.015f), grin - 0.01f);
+    if (d > 0) m = eye > 0.015f ? KIT_EYE : grin > 0.01f ? KIT_GRIN : KIT_EAR;
+    else d = -d;  // fur: how far the next feature is
+  }
+  int step = 0;
+  while (step < 31 && kit_distance(step + 1) <= d) step++;
+  return (uint8_t)(m * 32 + step);
+}
+
+// Pixels per cat, for the middle of a size step.
+static float kit_pixels(int size) { return 2.5f * size + 1.25f; }
+
+static void kitties_prepare(void) {
+  s_ki.ready = true;
+  neon_colors();
+  for (int look = 0; look < KIT_FACES; look++) {
+    for (int v = 0; v < KIT_TILE; v++) {
+      for (int u = 0; u < KIT_TILE; u++) {
+        s_mem.kit.tile[look][v][u] =
+            kit_texel(look, (2 * u + 1) / (float)KIT_TILE - 1, (2 * v + 1) / (float)KIT_TILE - 1);
+      }
+    }
+  }
+  for (int size = 0; size < KIT_SIZES; size++) {
+    const float px   = kit_pixels(size);
+    const float in   = smooth(4, 10, px);         // too small for details
+    const float seen = smooth(2, 6, px);          // smaller ones melt into a glow: sharp tips
+    for (int i = 0; i < 256; i++) {
+      const float cell = kit_distance(i & 31), d = cell * px / 2;
+      float h = 0, tint = 0, light = 0;
+      switch (i >> 5) {
+        case KIT_OUT: {
+          const float glow = smooth(0.26f, 0, cell);
+          light = 0.4f + (0.75f * glow * glow - 0.4f) * seen;
+          break;
+        }
+        case KIT_FUR:  light = 0.4f + (0.2f + 0.4f * smooth(0, 0.5f, d)) * seen; break;  // softer edge
+        case KIT_EAR:  light = 0.4f * (1 - seen); break;
+        // Usually black, see Kitty::face.
+        case KIT_EYE:  h = 0.42f; tint = 1; light = (0.8f + 0.2f * smooth(0, 0.7f, d)) * in; break;
+        case KIT_GRIN: h = 0.10f; tint = 6; light = (0.55f + 0.45f * smooth(0, 0.8f, d)) * in; break;
+      }
+      s_mem.kit.neon[size][i] = {(uint8_t)(int)(h * 256), (uint8_t)clampi((int)(tint + 0.5f), 0, 7),
+                            (uint8_t)clampi((int)(light * 32 + 0.5f), 0, 32)};
+    }
+  }
+}
+
+// Blinks at the same time as the other eyes, but slower: a quarter of a second.
+// Returns how far the lid is open, 0 .. 1.
+static float kitties_blink(const FxFrame& f) {
+  static constexpr int32_t kClose = 80, kShut = 40, kOpen = 130;  // ms
+  const bool blinks = f.open < 256;
+  int32_t    age    = (int32_t)(f.t - s_ki.blink_t);
+  if (blinks && !s_ki.blinks && (age < 0 || age > kClose + kShut + kOpen)) {
+    s_ki.blink_t = f.t - 30;  // it has already begun
+    age          = 30;
+  }
+  s_ki.blinks = blinks;
+  const float open = age < 0 ? 1 : max(1 - smooth(0, kClose, age), smooth(kClose + kShut, kClose + kShut + kOpen, age));
+  s_ki.covers = open < 1;
+  if (!s_ki.covers) return 1;
+  for (int sx = 0; sx < FX_SIZE; sx++) {
+    // Only the upper lid moves, from the upper rim of the glass to the lower one: it bends
+    // like the rim it is near. The outer corner is a bit higher.
+    const float x = 2 * sx - (FX_SIZE - 1), rim = sqrtf(250.0f * 250 - x * x);
+    s_ki.lid[sx] = (int16_t)(rim * (2 * open - 1) + 0.3f * x * s_side * open * (1 - open));
+  }
+  return open;
+}
+
+static void kitties_begin(const FxFrame& f) {
+  if (!s_ki.ready) {
+    kitties_prepare();
+    s_ki.blink_t = f.t - 100000;
+  }
+  const uint32_t t    = f.t;
+  const float    open = kitties_blink(f);
+
+  // Turned by touch: it rolls on, swings back and forth, and finds back so slowly (40 s per
+  // turn) that nobody notices. While it turns, the middle lags behind a little.
+  const float   rot = spin_angle(t, [](uint32_t) { return 0.0f; }, true, 40, nullptr, true);
+  const int32_t ms  = (int32_t)(t - s_ki.rot_t);
+  if (ms < 0 || ms > 500) s_ki.speed = 0;
+  else if (ms > 0) s_ki.speed += (wrap(rot - s_ki.rot) * 1000 / ms - s_ki.speed) * (1 - expf(-ms / 150.0f));
+  s_ki.rot   = rot;
+  s_ki.rot_t = t;
+  const float drag   = 0.13f * soft_limit(s_ki.speed);
+  const float energy = fabsf(soft_limit(s_ki.speed / 2));
+
+  // Every 14 s something bigger, in turn: a swirl, or the cats fade ring by ring until
+  // only their eyes and grins are left.
+  const bool  fades = t / 14000 & 1;
+  const float big   = event(t, 14000, 7000, 83);
+  const float wind  = fades || big < 0 ? 0 : smooth(0, 0.5f, big) * (1 - smooth(0.5f, 1, big));
+
+  // The pupil: two arcs that meet in pointed tips. Half its height and width, units of Px.
+  const float tall = 140 + 10.0f * f.pupil / 1024;
+  const float wide = 22 + 36.0f * f.pupil / 1024 + 2 * fsin(cycle(t, 3100));
+  const float bend = 1 / (2 - 4 * atanf(wide / tall) / kPi);  // straightens the corner at the tips
+  const float cx = -(f.gazeX - 512) * 26.0f / 512 - 6 * s_side, cy = (f.gazeY - 512) * 24.0f / 512;
+  s_ki.pupil = (int32_t)(KIT_EDGE * 65536);
+
+  // Outward one ring in 0.6 s, sometimes a bit faster or slower.
+  const float breath = 0.33f * fsin(cycle(t, 9100));
+  s_ki.flow = (uint16_t)(int32_t)(cycle(t, 600 * KIT_N) * 65536 + (breath + 0.5f * energy) * 65536 / KIT_N);
+
+  const float melt = 3 + 5 * wander(t, 4900, 401) + 5 * energy;
+  const float w0 = cycle(t, 5300), w1 = cycle(t, 6700), w2 = cycle(t, 4100), w3 = cycle(t, 7900);
+  const float swirl = 0.10f * fsin(cycle(t, 12700)) + 0.85f * wind;
+  for (int i = 0; i < KIT_NODES; i++) {
+    for (int j = 0; j < KIT_NODES; j++) {
+      const float x0 = i * 2.0f * KIT_GRID - FX_SIZE, y0 = FX_SIZE - j * 2.0f * KIT_GRID;
+      // Calm near the pupil: that one keeps its shape.
+      const float soft = melt * clamp01((x0 * x0 + y0 * y0) / 30000.0f);
+      const float mx = x0 * s_side;
+      const float x = (x0 - cx) * s_side + soft * (fsin(y0 * 0.0040f + w0) + 0.6f * fsin((mx + y0) * 0.0052f - w1));
+      const float y = y0 - cy + soft * (fsin(mx * 0.0043f - w2) + 0.6f * fsin((mx - y0) * 0.0048f + w3));
+      // z = along + i across, tips at 1 and -1. s = ((z - 1) / (z + 1)) ^ bend, w = (1 + s) / (1 - s):
+      // the pupil becomes the circle |w| = 1.
+      const float along = y / tall, across = x / tall, rr = along * along + across * across;
+      const float d1 = max((along - 1) * (along - 1) + across * across, 1e-4f);  // squared
+      const float d2 = max((along + 1) * (along + 1) + across * across, 1e-4f);
+      const float ps = atan2f(2 * across, rr - 1) * bend / (2 * kPi);
+      const float s  = expf(0.5f * bend * logf(d1 / d2));
+      const float re = 2 * s * fsin(ps + 0.25f), im = 2 * s * fsin(ps), ss = 1 + s * s;
+      const float e1 = ss + re, e2 = max(ss - re, 1e-6f);  // |1 + s|, |1 - s| squared
+      const float u  = logf(e1 / e2) / (4 * kPi) + KIT_EDGE;
+      const float v  = atan2f(im, 1 - s * s) / (2 * kPi);
+      KitNode& n = s_mem.kit.node[i][j];
+      n.u    = (uint16_t)(u * 65536);
+      n.v    = (uint16_t)(int32_t)((v + swirl * u - (rot - drag * (1 - (u - KIT_EDGE) / 0.22f)) * s_side) * 65536);
+      n.size = (uint16_t)min(tall * sqrtf(d1 * d2 * e1 * e2) / (4 * s * bend) * (kPi / KIT_N) * 256, 65535.0f);
+    }
+  }
+
+  const int   first = (uint16_t)(s_ki.pupil - s_ki.flow) * KIT_N >> 16;
+  const float into  = ((uint16_t)(s_ki.pupil - s_ki.flow) * KIT_N & 0xFFFF) / 65536.0f;
+  const float hue   = cycle(t, 15000) + 0.15f * energy;
+  const float dance = fsin(cycle(t, 1700));
+  for (int k = 0; k < KIT_RINGS; k++) {
+    const int   ring = (first + k) % KIT_N;
+    const float out  = k - into;  // rings away from the pupil
+    // Neighbors turn against each other, half a cat apart at first.
+    const int32_t way = turn(t, 90000) * 16;
+    s_ki.slide[ring]  = (uint16_t)(ring & 1 ? way + 32768 / KIT_N : -way);
+
+    float body = 1;
+    if (fades && big >= 0) {  // runs outward, and later the bodies come back the same way
+      const float at = big * 1.5f - out * 0.06f;
+      body = 1 - smooth(0.05f, 0.30f, at) * (1 - smooth(0.75f, 1.05f, at));
+    }
+    for (int i = 0; i < KIT_N; i++) {
+      const uint32_t id = (uint32_t)(ring * KIT_N + i);
+      Kitty& c = s_mem.kit.cat[ring][i];
+      // Two rainbow arms; every cat a bit off.
+      const float h = hue + (3.0f * ring + 2.0f * i) / KIT_N + 0.08f * rnd(id);
+      c.hue  = (uint8_t)(int)((h - floorf(h)) * 256);
+      const float shine = 0.95f + 0.05f * fsin(cycle(t, 3300) - out * 0.22f + 2.0f * i / KIT_N);
+      c.face = (uint8_t)clampi((int)(32 * (1 - body) + 0.5f), 0, 32);  // lights up without the body
+      c.body = (uint8_t)clampi((int)(32 * shine * body), 0, 32);
+      c.tilt = (int8_t)(dance * ((ring + i) & 1 ? 15 : -15));
+      const uint32_t kind = hash32(id + 5000) % 12;
+      c.look = kind == 0 ? KIT_HEARTS : kind == 1 ? KIT_CROSSED : KIT_OPEN;
+      // Now and then one winks or smiles; when the big eye blinks, all close their eyes.
+      const uint32_t slot = t / 1300 + id * 7;
+      if (rnd(slot * 193 + id) < 0.16f) c.look = hash32(slot + id) & 1 ? KIT_WINK : KIT_HAPPY;
+      if (open < 0.7f) c.look = KIT_HAPPY;
+    }
+  }
+}
+
+static inline uint16_t kitties_at(uint32_t u, uint32_t v, uint32_t size) {
+  // Only from here on the cats are computed.
+  if ((int32_t)u < s_ki.pupil) return 0;
+  // Distance to the pupil, 1/16 pixels.
+  const int32_t edge = ((int32_t)u - s_ki.pupil) * (int32_t)(size >> 4) / (65536 / KIT_N);
+  int32_t light = edge < 48 ? edge * 32 / 48 : 32;  // they appear out of the dark
+  const uint32_t ring = (uint32_t)(uint16_t)(u - s_ki.flow) * KIT_N;
+  const uint32_t at   = (uint32_t)(uint16_t)(v + s_ki.slide[ring >> 16]) * KIT_N;
+  const Kitty&   c    = s_mem.kit.cat[ring >> 16][at >> 16];
+  const int32_t  tv   = (ring & 0xFFFF) * KIT_TILE >> 16;
+  const int32_t  tu   = clampi((int32_t)((at & 0xFFFF) * KIT_TILE >> 16) + ((tv - KIT_TILE / 2) * c.tilt >> 6),
+                               0, KIT_TILE - 1);
+  const uint32_t m    = s_mem.kit.tile[c.look][tv][tu];
+  const uint32_t s    = size / 640;  // kit_pixels()
+  const Neon&    n    = s_mem.kit.neon[s < KIT_SIZES ? s : KIT_SIZES - 1][m];
+  light = light * n.light * (m >> 5 >= KIT_EYE ? c.face : c.body) >> 10;
+  return dim(s_neon_color[n.tint][(n.hue + c.hue) & 255], light);
+}
+
+// A column or a row: step is the way to the next node along it, side to the next line.
+static void kitties_line(const KitNode* node, int side, int step, int part, int from, int to, uint16_t* out) {
+  const int32_t q = 2 * part + 1;  // 1/16 of the way
+  for (int i = from; i < to;) {
+    const int      k = i / KIT_GRID, end = min(to, (k + 1) * KIT_GRID);
+    const KitNode *a = node + k * step, *b = a + step;
+    // * 16. v wraps around: differences are signed.
+    const int32_t u0 = a->u * 16 + (a[side].u - a->u) * q, u1 = b->u * 16 + (b[side].u - b->u) * q;
+    const int32_t s0 = a->size * 16 + (a[side].size - a->size) * q, s1 = b->size * 16 + (b[side].size - b->size) * q;
+    const int32_t v0 = a->v * 16 + (int16_t)(a[side].v - a->v) * q;
+    const int32_t v1 = v0 + (int16_t)(b->v - a->v) * 16 +
+                       ((int16_t)(b[side].v - b->v) - (int16_t)(a[side].v - a->v)) * q;
+    int32_t w = 2 * (i - k * KIT_GRID) + 1;
+    for (; i < end; i++, w += 2) {
+      out[i] = kitties_at((uint32_t)(u0 * 16 + (u1 - u0) * w) >> 8, (uint32_t)(v0 * 16 + (v1 - v0) * w) >> 8,
+                          (uint32_t)(s0 * 16 + (s1 - s0) * w) >> 8);
+    }
+  }
+}
+
+// A black lid, with one half lit pixel as a softer edge.
+static inline uint16_t kitties_lid(int sx, int sy, uint16_t eye) {
+  const int32_t in = s_ki.lid[sx] - ((FX_SIZE - 1) - 2 * sy);  // half pixels, < 0 on the lid
+  return in <= 0 ? 0 : in <= 2 ? dim(eye, 16) : eye;
+}
+
+static void kitties_column(int sx, int from, int to, uint16_t* out) {
+  kitties_line(&s_mem.kit.node[sx / KIT_GRID][0], KIT_NODES, 1, sx % KIT_GRID, from, to, out);
+  if (!s_ki.covers) return;
+  for (int sy = from; sy < to; sy++) out[sy] = kitties_lid(sx, sy, out[sy]);
+}
+static void kitties_row(int sy, int from, int to, uint16_t* out) {
+  kitties_line(&s_mem.kit.node[0][sy / KIT_GRID], 1, KIT_NODES, sy % KIT_GRID, from, to, out);
+  if (!s_ki.covers) return;
+  for (int sx = from; sx < to; sx++) out[sx] = kitties_lid(sx, sy, out[sx]);
 }
 
 // --- Disco grin ------------------------------------------------------------
@@ -2352,17 +2714,26 @@ static uint8_t s_fx = FX_NONE;
 
 bool fx_can_spin(uint8_t fx) {
   return fx == FX_LASER || fx == FX_VINYL || fx == FX_STICKER || fx == FX_STICKER_BLACK ||
-         fx == FX_TRIPPY || fx == FX_DISCO_GRIN || fx == FX_CAT_TUNNEL;
+         fx == FX_TRIPPY || fx == FX_DISCO_GRIN || fx == FX_CAT_TUNNEL ||
+         fx == FX_KITTIES || fx == FX_AURORA || fx == FX_PLASMA || fx == FX_DMT;
 }
+
+static float aurora_own(uint32_t t) {
+  return s_side * cycle(t, 24000);
+}
+
+static float plasma_own(uint32_t t) { return s_side * cycle(t, 9200); }
+static float dmt_own(uint32_t t) { return -s_side * cycle(t, 14600); }
 
 void fx_begin_frame(uint8_t fx, const FxFrame& f) {
   make_tables();
   s_side = g_eye_side == EYE_SIDE_LEFT ? -1 : 1;
-  if (fx != s_fx) {
+  const bool firstFrame = fx != s_fx;
+  if (firstFrame) {
     s_fx        = fx;
     // s_mem belongs to someone else now.
     s_sy.loaded = s_sy.next = -1;
-    s_vi.label_ready = s_st.ready = s_tr.ready = s_la.running = false;
+    s_vi.label_ready = s_st.ready = s_tr.ready = s_ki.ready = s_la.running = false;
     s_sp.mode = SPIN_OFF;
   }
   switch (fx) {
@@ -2381,6 +2752,20 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
     case FX_TRIPPY:  trippy_begin(f);  break;
     case FX_DISCO_GRIN: maw_begin(f);  break;
     case FX_CAT_TUNNEL: dive_begin(f); break;
+    case FX_KITTIES: kitties_begin(f); break;
+    case FX_PLASMA:
+    case FX_DMT:
+    case FX_STORM:
+    case FX_DRAGON:
+    case FX_CHROME: {
+      const float roll = fx == FX_PLASMA ? spin_angle(f.t, plasma_own, true, 3) :
+                         fx == FX_DMT ? spin_angle(f.t, dmt_own, true, 3) : 0;
+      s_mem.show.begin(fx, f, s_side, s_side * roll, firstFrame);
+      break;
+    }
+    case FX_AURORA:
+      s_mem.aurora.begin(f.t, s_side, spin_angle(f.t, aurora_own, true, 3), s_sin);
+      break;
   }
 }
 
@@ -2438,10 +2823,22 @@ static const Design k_designs[] = {
     FX_PIXEL(trippy_px),
     {maw_column, maw_row},
     FX_PIXEL(dive_px),
+    {kitties_column, kitties_row},
 };
-static_assert(sizeof(k_designs) / sizeof(k_designs[0]) == FX_CAT_TUNNEL + 1, "one entry per FxId");
+static_assert(sizeof(k_designs) / sizeof(k_designs[0]) == FX_KITTIES + 1, "one entry per FxId");
+
+// These draw several lines ahead into a strip.
+bool fx_lines_independent(uint8_t fx) { return fx != FX_AURORA && fx != FX_PLASMA && fx != FX_STORM; }
 
 void fx_render_line(bool column, uint16_t index, uint16_t* out) {
+  if (s_fx >= FX_PLASMA && s_fx <= FX_CHROME) {
+    s_mem.show.render(s_fx, column, index, out);
+    return;
+  }
+  if (s_fx == FX_AURORA) {
+    s_mem.aurora.render(column, index, out);
+    return;
+  }
   // The part of the line that is inside the round glass. The table is symmetric.
   const Polar* const pol = s_polar[index < HALF ? HALF - 1 - index : index - HALF];
   int n = HALF;

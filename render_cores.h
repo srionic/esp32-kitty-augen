@@ -9,9 +9,10 @@
  *  write to nothing but out and its own stack. */
 typedef void (*RenderLineFn)(uint32_t i, uint16_t* out);
 
-/** Starts a frame. Everything the function reads must stay unchanged until the last line
+/** Starts a frame. shared: false for functions that depend on the order of the lines or
+ *  keep something between them; then only the calling core renders. Everything the function reads must stay unchanged until the last line
  *  has been released. */
-void render_lines_begin(RenderLineFn fn, uint32_t lines);
+void render_lines_begin(RenderLineFn fn, uint32_t lines, bool shared);
 
 /** Line i, for i = 0 .. lines - 1 in this order. Valid until it is released. */
 const uint16_t* render_lines_take(uint32_t i);

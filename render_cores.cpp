@@ -29,6 +29,7 @@ static std::atomic<uint32_t> s_next{0};       // the first one that nobody rende
 static std::atomic<uint32_t> s_limit{0};      // lines before this one have a free slot
 static uint32_t     s_first = 0, s_end = 0;   // of this frame
 static RenderLineFn s_fn    = nullptr;
+static bool         s_shared = false;         // only for the sending core
 
 static bool render_one(void) {
   uint32_t n = s_next.load();
@@ -90,9 +91,11 @@ static void helper_wake(void) {}
 
 // --- The sending core --------------------------------------------------------
 
-void render_lines_begin(RenderLineFn fn, uint32_t lines) {
+void render_lines_begin(RenderLineFn fn, uint32_t lines, bool shared) {
   helper_start();
-  s_fn    = fn;
+  s_shared = shared;
+  s_fn     = fn;
+  if (!shared) return;  // the helper sees no new lines
   s_first = s_end;
   s_end   = s_first + lines;
   s_limit.store(s_first + (lines < kSlots ? lines : kSlots));
@@ -100,12 +103,17 @@ void render_lines_begin(RenderLineFn fn, uint32_t lines) {
 }
 
 const uint16_t* render_lines_take(uint32_t i) {
+  if (!s_shared) {
+    s_fn(i, s_line[0]);
+    return s_line[0];
+  }
   const uint32_t n = s_first + i;
   while (s_done[n % kSlots].load(std::memory_order_acquire) != n + 1) render_one();
   return s_line[n % kSlots];
 }
 
 void render_lines_release(uint32_t i) {
+  if (!s_shared) return;
   const uint32_t n = s_first + i + 1 + kSlots;
   if ((int32_t)(s_end - n) < 0) return;
   s_limit.store(n);

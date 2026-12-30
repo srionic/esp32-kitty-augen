@@ -23,6 +23,8 @@ for rot in 1 0; do
     extra=""
     [ -f "$d/render_perf.cpp" ] && extra="$d/render_perf.cpp"
     [ -f "$d/fx_eyes.cpp" ] && extra="$extra $d/fx_eyes.cpp"
+    [ -f "$d/fx_aurora.cpp" ] && extra="$extra $d/fx_aurora.cpp"
+    [ -f "$d/fx_show.cpp" ] && extra="$extra $d/fx_show.cpp"
     # With a second thread, like the second core of the board.
     [ -f "$d/render_cores.cpp" ] && extra="$extra $d/render_cores.cpp -DRENDER_TEST_THREAD"
     san=""; [ $v = old ] && san="-fno-sanitize=pointer-overflow"
