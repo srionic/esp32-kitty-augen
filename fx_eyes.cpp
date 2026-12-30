@@ -614,7 +614,7 @@ static struct {
 
 static constexpr int kScanEdge = 40;  // half height of the bright line, 1/16 pixels
 // Of the gap between the painted outline and the upper lid that the almond eyes have:
-// glitch_almond and kitties are open a little further.
+// this one is open a little further.
 static constexpr float kGlitchDrop = 0.5f;
 
 static inline uint16_t almond_texel(int col, int row) {
@@ -1873,12 +1873,9 @@ static struct {
   uint16_t flow;
   int32_t  pupil;                 // its edge, in the units of KitNode.u
   float    rot, speed;  // by touch, clockwise turns (per second)
-  bool     blinks;
+  bool     blinks, covers;          // covers: the lid is visible
   uint32_t blink_t;                 // start of the latest blink
-  // As for glitch_almond: edges of the lids in 1/16 pixels from the top, depth of their shadow.
-  int16_t  top[FX_SIZE], bottom[FX_SIZE];
-  int32_t  shade;
-  float    drop;
+  int16_t  lid[FX_SIZE];            // edge of the upper lid, as Px::y
   uint32_t rot_t;
 } s_ki;
 
@@ -1970,10 +1967,10 @@ static void kitties_prepare(void) {
   }
 }
 
-// Blinks at the same time as the other eyes, but slower: half a second.
-// Returns how far the lids are open, 0 .. 1.
+// Blinks at the same time as the other eyes, but slower: a quarter of a second.
+// Returns how far the lid is open, 0 .. 1.
 static float kitties_blink(const FxFrame& f) {
-  static constexpr int32_t kClose = 130, kShut = 90, kOpen = 280;  // ms
+  static constexpr int32_t kClose = 80, kShut = 40, kOpen = 130;  // ms
   const bool blinks = f.open < 256;
   int32_t    age    = (int32_t)(f.t - s_ki.blink_t);
   if (blinks && !s_ki.blinks && (age < 0 || age > kClose + kShut + kOpen)) {
@@ -1982,18 +1979,13 @@ static float kitties_blink(const FxFrame& f) {
   }
   s_ki.blinks = blinks;
   const float open = age < 0 ? 1 : max(1 - smooth(0, kClose, age), smooth(kClose + kShut, kClose + kShut + kOpen, age));
-  // At rest the lids continue the outline painted on the head, and the upper one sinks when
-  // the eye looks down. To blink it comes all the way down to the lower one.
-  const EyeRuntime& e = *f.eye;
-  const float target = kGlitchDrop * (e.lid_drop_max - (e.lid_drop_max - e.lid_drop_min) * f.gazeY / 1023.0f);
-  s_ki.drop += (target - s_ki.drop) / 4;
-  s_ki.shade = max((int32_t)1, (int32_t)(e.lid_shade * 16 * open));
-  const int16_t* const top = e.lid_curves + (s_side < 0 ? 0 : 2 * FX_SIZE);
+  s_ki.covers = open < 1;
+  if (!s_ki.covers) return 1;
   for (int sx = 0; sx < FX_SIZE; sx++) {
-    const int32_t shut = (int16_t)pgm_read_word(top + FX_SIZE + sx);
-    s_ki.bottom[sx]    = (int16_t)shut;
-    const int32_t gap  = (int32_t)((shut - (int16_t)pgm_read_word(top + sx) - s_ki.drop * 16) * open);
-    s_ki.top[sx]       = (int16_t)(gap < 32 ? shut : shut - gap);  // no thin line of dots
+    // Only the upper lid moves, from the upper rim of the glass to the lower one: it bends
+    // like the rim it is near. The outer corner is a bit higher.
+    const float x = 2 * sx - (FX_SIZE - 1), rim = sqrtf(250.0f * 250 - x * x);
+    s_ki.lid[sx] = (int16_t)(rim * (2 * open - 1) + 0.3f * x * s_side * open * (1 - open));
   }
   return open;
 }
@@ -2002,7 +1994,6 @@ static void kitties_begin(const FxFrame& f) {
   if (!s_ki.ready) {
     kitties_prepare();
     s_ki.blink_t = f.t - 100000;
-    s_ki.drop    = kGlitchDrop * (f.eye->lid_drop_min + f.eye->lid_drop_max) / 2.0f;
   }
   const uint32_t t    = f.t;
   const float    open = kitties_blink(f);
@@ -2139,25 +2130,20 @@ static void kitties_line(const KitNode* node, int side, int step, int part, int 
   }
 }
 
-// Black lids with a soft shadow, over a finished pixel.
+// A black lid, with one half lit pixel as a softer edge.
 static inline uint16_t kitties_lid(int sx, int sy, uint16_t eye) {
-  const int32_t y = sy * 16 + 8, du = y - s_ki.top[sx], dl = s_ki.bottom[sx] - y;
-  if (du <= 0 || dl <= 0) return 0;
-  const int32_t d = min(du, dl * 4);
-  return d < s_ki.shade ? dim(eye, d * 32 / s_ki.shade) : eye;
+  const int32_t in = s_ki.lid[sx] - ((FX_SIZE - 1) - 2 * sy);  // half pixels, < 0 on the lid
+  return in <= 0 ? 0 : in <= 2 ? dim(eye, 16) : eye;
 }
 
 static void kitties_column(int sx, int from, int to, uint16_t* out) {
-  // Only the rows between the lids need a picture.
-  const int open = clampi(s_ki.top[sx] >> 4, from, to), shut = clampi((s_ki.bottom[sx] >> 4) + 1, open, to);
-  for (int sy = from; sy < open; sy++) out[sy] = 0;
-  for (int sy = shut; sy < to; sy++) out[sy] = 0;
-  kitties_line(&s_mem.kit.node[sx / KIT_GRID][0], KIT_NODES, 1, sx % KIT_GRID, open, shut, out);
-  for (int sy = open; sy < shut; sy++) out[sy] = kitties_lid(sx, sy, out[sy]);
+  kitties_line(&s_mem.kit.node[sx / KIT_GRID][0], KIT_NODES, 1, sx % KIT_GRID, from, to, out);
+  if (!s_ki.covers) return;
+  for (int sy = from; sy < to; sy++) out[sy] = kitties_lid(sx, sy, out[sy]);
 }
-
 static void kitties_row(int sy, int from, int to, uint16_t* out) {
   kitties_line(&s_mem.kit.node[0][sy / KIT_GRID], 1, KIT_NODES, sy % KIT_GRID, from, to, out);
+  if (!s_ki.covers) return;
   for (int sx = from; sx < to; sx++) out[sx] = kitties_lid(sx, sy, out[sx]);
 }
 
