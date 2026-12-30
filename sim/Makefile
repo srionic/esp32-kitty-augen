@@ -33,14 +33,21 @@ $(BUILD)/%.o: %.cpp Makefile
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-.PHONY: run aurora clean
+.PHONY: run aurora show check-show clean
 run: $(BIN)
 	$(BIN) $(ARGS)
 
+show: $(BIN)
+	$(BIN) --exec "view panels; wait 1300; swipe L left; wait 6800; swipe L left; wait 7000; swipe L left; wait 7200; swipe L left; wait 6500; swipe L left"
+
 aurora: $(BIN)
-	$(BIN) --exec "view panels; wait 1300; swipe L left"
+	$(BIN) --exec "view panels; wait 1300; swipe L left; swipe L left; swipe L left; swipe L left; swipe L left; swipe L left"
+
+check-show: $(BUILD)/show_check.o $(addprefix $(BUILD)/fw/,fx_eyes.o fx_aurora.o fx_show.o eye_gallery_bundles.o)
+	$(CXX) $(LDFLAGS) $^ -o $(BUILD)/show_check
+	$(BUILD)/show_check
 
 clean:
 	rm -rf build build-san
 
--include $(OBJS:.o=.d)
+-include $(OBJS:.o=.d) $(BUILD)/show_check.d

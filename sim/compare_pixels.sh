@@ -24,6 +24,7 @@ for rot in 1 0; do
     [ -f "$d/render_perf.cpp" ] && extra="$d/render_perf.cpp"
     [ -f "$d/fx_eyes.cpp" ] && extra="$extra $d/fx_eyes.cpp"
     [ -f "$d/fx_aurora.cpp" ] && extra="$extra $d/fx_aurora.cpp"
+    [ -f "$d/fx_show.cpp" ] && extra="$extra $d/fx_show.cpp"
     san=""; [ $v = old ] && san="-fno-sanitize=pointer-overflow"
     c++ $FLAGS $san -Isim/shim -I"$d" sim/pixel_hash.cpp "$d/eye_anim.cpp" \
         "$d/eye_gallery_bundles.cpp" $extra -o "$OUT/$v-$rot"

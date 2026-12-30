@@ -59,7 +59,19 @@ FX: list[tuple[str, str]] = [
     ("cat_tunnel", "FX_CAT_TUNNEL"),
     ("kitties", "FX_KITTIES"),
     ("aurora", "FX_AURORA"),
+    # A left swipe from the boot eye visits these in reverse order.
+    ("liquid_chrome", "FX_CHROME"),
+    ("dragon_awakening", "FX_DRAGON"),
+    ("storm", "FX_STORM"),
+    ("dmt", "FX_DMT"),
+    ("plasma", "FX_PLASMA"),
 ]
+
+FX_WIDTH = {
+    "FX_AURORA": "FX_AURORA_SIZE", "FX_DRAGON": "FX_DRAGON_SIZE",
+    "FX_PLASMA": "FX_SHOW_SIZE", "FX_DMT": "FX_SHOW_SIZE",
+    "FX_STORM": "FX_SHOW_SIZE", "FX_CHROME": "FX_SHOW_SIZE",
+}
 
 # Computed designs that have the shape of an almond eye and use its tables.
 FX_ALMOND = {"glitch_almond"}
@@ -202,7 +214,7 @@ def main() -> int:
         max_sh = max(max_sh, d["SCREEN_HEIGHT"])
         rows.append((slug, rel, d))
 
-    if any(fx == "FX_AURORA" for _, fx in FX):
+    if any(fx in FX_WIDTH for _, fx in FX):
         max_sw, max_sh = max(466, max_sw), max(466, max_sh)
 
     gen_dir = ROOT / "generated"
@@ -282,7 +294,7 @@ constexpr unsigned EYE_GALLERY_MAX_SCREEN_H = {max_sh};
             print(f"error: {name} needs an almond eye in SPECS", file=sys.stderr)
             return 1
         size, shape = almond if name in FX_ALMOND else ("", "")
-        width = "FX_AURORA_SIZE" if fx == "FX_AURORA" else "FX_SIZE"
+        width = FX_WIDTH.get(fx, "FX_SIZE")
         inits.append(
             f"""  {{
     .name = "{name}",

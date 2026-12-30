@@ -26,11 +26,18 @@ enum FxId : uint8_t {
   FX_CAT_TUNNEL,
   FX_KITTIES,
   FX_AURORA,
+  FX_PLASMA,
+  FX_DMT,
+  FX_STORM,
+  FX_DRAGON,
+  FX_CHROME,
 };
 
 // Standard source resolution; the row expander scales it up like the baked eyes.
 #define FX_SIZE 240
 #define FX_AURORA_SIZE 466
+#define FX_SHOW_SIZE 320
+#define FX_DRAGON_SIZE 466
 
 struct FxFrame {
   uint32_t t;             // shared clock, ms
