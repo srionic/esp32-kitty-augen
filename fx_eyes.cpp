@@ -269,27 +269,36 @@ static float spin_target(uint32_t t, float (*own)(uint32_t), bool mirrored, floa
       // Relative to the own movement, so that the record does not stop first.
       const float drive = pause ? 0 : wrap(own(s_sp.t + 10) - own(s_sp.t - 10)) * 50;
       const float speed = sign * s_sp.speed - drive;
-      float run = 0.6f + 0.8f * fabsf(speed);  // seconds until the momentum is gone
-      float way = speed * run / 3;             // turns until then
+      // The momentum fades with the 4th power: fast turns slow down soon, slow ones roll on.
+      // Only a record that was held back is at its speed again at once.
+      const bool  held_back = fabsf(drive) > 0.1f && speed * drive < 0;
+      const int   power = held_back ? 3 : 5;  // of the angle
+      float run = held_back ? 0.6f + 0.8f * fabsf(speed) : 3.5f + 0.9f * fabsf(speed);  // seconds until it is gone
+      float way = speed * run / power;        // turns until then
+      const float dir = speed < 0 ? -1 : 1;
+      // Rather rolls on to where it has to go than back, unless it has its own speed.
+      const auto onwards = [&](float turns) {
+        return fabsf(speed) > 0.12f && fabsf(drive) < 0.1f && turns * dir < -0.12f ? turns + dir : turns;
+      };
 
       uint32_t from  = s_sp.t;  // the own movement goes on
       float    start = 0, rest = 0;
       if (!pause) {
         start = wrap(held - own(from));
-        rest  = -wrap(start + way);
+        rest  = onwards(-wrap(start + way));
       } else if (fabsf(speed) < 0.6f) {
-        from  = pause(s_sp.t + (uint32_t)((run + 0.5f + settle / 2) * 1000));
+        from  = pause(s_sp.t + (uint32_t)((run + 0.5f + settle) * 1000));
         start = wrap(held - own(from));
-        rest  = -wrap(start + way);
+        rest  = onwards(-wrap(start + way));
       } else {
         // Roll a little shorter or longer, so that it ends exactly at a pause.
-        const float dir = speed < 0 ? -1 : 1, shortest = 0.6f * way * dir;
+        const float shortest = 0.6f * way * dir;
         for (int i = 0; i < 6; i++) {
           from  = pause(from + 1);
           start = wrap(held - own(from));
           way   = -start * dir;
           while (way < shortest) way += 1;
-          run = 3 * way / fabsf(speed);
+          run = power * way / fabsf(speed);
           way *= dir;
           if (run * 1000 < from - s_sp.t + 300) break;
         }
@@ -298,7 +307,7 @@ static float spin_target(uint32_t t, float (*own)(uint32_t), bool mirrored, floa
       const float end  = rest == 0 ? run : run + 0.5f + settle * fabsf(rest);
       const float left = 1 - min(1.0f, sec / run);
       if (sec >= end && (int32_t)(t - from) >= 0) s_sp.mode = SPIN_OFF;
-      else angle += start + way * (1 - left * left * left) + rest * smooth(0, end, sec);
+      else angle += start + way * (1 - left * left * left * (held_back ? 1 : left * left)) + rest * smooth(0, end, sec);
     }
   }
   return angle;
