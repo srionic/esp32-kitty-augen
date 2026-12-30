@@ -4,7 +4,7 @@
 #include "fx_eyes.h"
 
 struct Show {
-  void begin(uint8_t fx, const FxFrame& f, int side, float roll);
+  void begin(uint8_t fx, const FxFrame& f, int side, float roll, bool firstFrame);
   void render(uint8_t fx, bool column, int index, uint16_t* out);
 
  private:
@@ -37,6 +37,9 @@ struct Show {
     int16_t pupil[Size], tex[Size], heat[Size], lid[Size];
     uint16_t colors[512];
     int cx, cy, dx, dy;
+    uint32_t blinkStart;
+    bool blinking;
+    float lidOpening(const FxFrame& f);
     void begin(const FxFrame& f, int side);
     void render(bool column, int index, uint16_t* out);
   };
