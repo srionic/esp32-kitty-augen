@@ -184,6 +184,8 @@ The defaults are in `config.h` (`DISPLAY_BRIGHTNESS`, `EYE_AUTO_CHANGE_S`, `EYE_
 
 ## Eye gallery (runtime, default firmware)
 
+**[All eyes with picture, frame rate and flash use](docs/eye-styles.md)**
+
 The main sketch links the styles listed in **`SPECS`** in `tools/gen_eye_gallery_bundles.py`, in that order; the first one is shown at startup. Styles that are not in the firmware are listed there commented out. After a change, flash both boards: they synchronize the style by its position in the list. Tables that several styles have in common are stored once. Regenerate after edits:
 
 ```bash
@@ -321,6 +323,7 @@ tools/render_eyes.py                     Renders the photorealistic eyes (assets
 assets/eyes/                             High-resolution masters of those eyes
 tools/make_logo.py                       Turns assets/logo into data/logo.h for the designs with the logo
 tools/gen_eye_gallery_bundles.py         Builds eye_gallery_bundles.cpp + limits header
+tools/make_eye_overview.py               Writes docs/eye-styles.md, the overview of all eyes
 docs/hardware-notes.md                   Waveshare pin map + init notes
 docs/superpowers/specs/                  Design specs (v2a row-expand, v2b async QSPI, …)
 docs/superpowers/plans/                  Implementation plans
