@@ -117,7 +117,8 @@ are called `table` by mistake. How the cat stood to the speaker was not written 
   there is only this one message, and `depth` grows from 0 to 1 over 8 bars.
 - **Is there a kick?** In every beat, how strong the bass hit is and how much it has the usual shape
   (70 : 30). Strength alone took quiet kicks for missing ones, and off-beat basses for kicks.
-  A kick that is always weaker at this place of the bar counts as there.
+  A kick that is always weaker at this place of the bar counts as there. The usual kick is the
+  median of the last 16: single loud hits must not make all others look weak.
 - **Turned down:** if all bands fall by the same amount it was the volume, not the kick.
 - **Music off:** more than 30 dB below usual. No message, and after 8 beats it starts over.
 - **Back:** with the length of the gap; from 20 beats on it is called a drop. Mostly 0.3 to 0.4
@@ -131,13 +132,13 @@ Measured with 50 tracks (120-130 BPM), 24 of them by other artists and held back
 
 | | gaps found | false | drops | false | 1 known | right when known | jumps |
 |-|------------|-------|-------|-------|---------|------------------|-------|
-| 26 tracks for tuning (180 min) | 137 of 142 | 4 | 60 of 63 | 0 | 84 % | 91 % | 56 |
-| the same, as heard in the cat | 134 of 142 | 1 | 58 of 63 | 0 | 83 % | 91 % | 57 |
-| **24 held back** (169 min) | **101 of 104** | **7** | **46 of 48** | **3** | **77 %** | **91 %** | **80** |
-| **held back, as heard in the cat** | **96 of 104** | **1** | **41 of 48** | **1** | **70 %** | **89 %** | **82** |
-| held back, club noise | 100 of 104 | 12 | 48 of 48 | 2 | 77 % | 89 % | 67 |
-| held back, 96-102 BPM | 93 of 99 | 27 | 40 of 48 | 3 | 72 % | 90 % | 97 |
-| held back, 132-141 BPM | 102 of 105 | 9 | 46 of 48 | 3 | 75 % | 90 % | 81 |
+| 26 tracks for tuning (180 min) | 135 of 142 | 5 | 61 of 63 | 1 | 84 % | 91 % | 52 |
+| the same, as heard in the cat | 132 of 142 | 2 | 58 of 63 | 0 | 83 % | 89 % | 58 |
+| **24 held back** (169 min) | **101 of 104** | **8** | **46 of 48** | **2** | **77 %** | **93 %** | **80** |
+| **held back, as heard in the cat** | **93 of 104** | **3** | **35 of 48** | **3** | **69 %** | **89 %** | **82** |
+| held back, club noise | 100 of 104 | 14 | 48 of 48 | 3 | 77 % | 91 % | 68 |
+| held back, 96-102 BPM | 93 of 99 | 27 | 40 of 48 | 4 | 72 % | 90 % | 92 |
+| held back, 132-141 BPM | 102 of 105 | 8 | 47 of 48 | 1 | 76 % | 92 % | 80 |
 
 - **gaps:** six or more beats without a kick. Whether there is one says the file itself, looked at as
   a whole (`kick_levels` in `host/labels.py`), so this is no independent label. **false:** reported
@@ -146,11 +147,14 @@ Measured with 50 tracks (120-130 BPM), 24 of them by other artists and held back
 - **"As heard in the cat"** (`cat`) is simulated: the path of speaker, head and microphone from the
   measurements below, some reverb and noise. For the four recorded tracks the kick levels agree
   with the real recordings (correlation 0.88 to 0.99).
-- One held back track, `Unknown Touch Two`, led to the rule about kicks that are always weaker: it
-  alone had 65 false ones. So the held back numbers are not quite untouched.
+- One held back track, `Unknown Touch Two`, led to the rules about weaker kicks and about the median.
+  So the held back numbers are not quite untouched.
+- **Drops missed in the cat:** in the simulated sound some basses in a gap are as strong as a kick, so
+  it counts as back too early. It is close: 35 to 41 of the 48 are found when only the simulated
+  reverb and noise differ.
 - **By ear:** 15 places that had been reported as breaks. In two of them the kick went on; both are
   no longer reported.
-- **Volume turned down** by 4 to 10 dB: 13 of 99 simulated steps are still taken for a missing kick.
+- **Volume turned down** by 4 to 10 dB: 15 of 99 simulated steps are still taken for a missing kick.
 - **Not heard:** drops without a gap before them, where only more sounds come in.
 - **Finding the 1** takes about a minute on an unknown track. In a mix it should go on across the
   tracks; not tested.
@@ -161,18 +165,23 @@ uv run tools/mic_test/mic_test.py labels --conditions clean,cat,club     # --tra
 
 ### With the microphones in the cat
 
-2026-12-30, cat leaning against the speaker, display in front of the woofer, gain 12 dB: the first five
-minutes of four held back tracks and a part of one again. All five recordings replayed with the
-present version on the desktop:
+2026-12-30 and 31, cat leaning against the speaker, display in front of the woofer, gain 12 dB: the
+first five minutes of five held back tracks and a part of one again. All six recordings replayed
+with the present version on the desktop:
 
-- **20 of 20 gaps, none false; 8 of 9 drops, none false**, all within 0.3 beats. The recordings also
+- **24 of 24 gaps, none false; 10 of 10 drops, none false**, all within 0.3 beats. The recordings also
   helped to choose the threshold, so this is no independent test.
+- **Live, version before the median:** `Unknown Touch Two` had 24 false `NO KICK` in five minutes and
+  missed its drop. On the same recording the present version has none and finds it.
 - During `Rave` the volume was turned down by 6 dB. The first version then heard no kick for the
   last 40 s, the present one does.
 - The beat grid was right in all: 99 to 100 % on time. Peaks at least 23 dB below full scale.
 - **Weak:** the count. In `Rave` the 1 is known 1 to 10 % of the time, from the file as well; in `Dusty`
   it is right only 70 % when known.
 - The present version runs on the display, but **has not been tried live with music yet**.
+- **Connection lost:** the recording of `Ocean Drive` ends after 30 s, and some minutes later the board
+  vanished from USB during a test without music. Cable, power or firmware: not known yet. The boot
+  line now tells the reset reason, and `play` stops with a message.
 - Recordings made before 23:30 that day can begin with seconds of silence too much (fixed).
 
 **The labels** are from [Raveform](https://mir-aidj.github.io/raveform/) (CC BY 4.0): drops and

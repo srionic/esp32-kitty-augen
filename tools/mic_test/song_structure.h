@@ -29,8 +29,8 @@ struct SongOutput {
 };
 
 struct SongTuning {
-  float kick_gone      = 0.65f;  // of the usual kick: weaker is no kick
-  float kick_back      = 0.69f;
+  float kick_gone      = 0.68f;  // of the usual kick: weaker is no kick
+  float kick_back      = 0.72f;
   float as_always      = 0.85f;  // of the same beat one or two bars ago: nothing has gone
   float shape_share    = 0.3f;   // how much the shape of the hit counts against its strength
   float gone_after     = 3;      // beats without a kick
@@ -66,9 +66,11 @@ public:
 private:
   static const int HOPS  = 128;       // ring buffer: 1.45 beats at the slowest tempo
   static const int SHAPE = 16;        // parts of a beat
+  static const int KICKS = 16;        // so many make the usual kick
   static const int BEATS = 32;        // the same per beat
   void follow(const BeatOutput &in);
   void judge_beat();
+  void learn_kick(const float *shape, float kick);
   bool turned_down();
   void judge_change();
   void hint(long beat, float weight);
@@ -84,7 +86,9 @@ private:
   bool     judged_;                   // the last beat has been looked at
   long     beat_;                     // number of the beat, -1 = none yet
   float    db_[BEATS][BAND_COUNT];
-  float    usual_;                    // usual kick strength
+  float    kicks_[KICKS];             // strength of the last kicks
+  int      kick_count_;
+  float    usual_;                    // their median
   float    shape_[SHAPE];             // usual course of the bass over one beat, without its mean
   int      gone_, back_, played_;     // beats in a row without / with kick, kicks so far
   long     gone_since_;

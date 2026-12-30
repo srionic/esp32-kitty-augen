@@ -20,6 +20,7 @@ void SongStructure::reset() {
   memset(rise_, 0, sizeof(rise_));
   memset(shape_, 0, sizeof(shape_));
   memset(levels_, 0, sizeof(levels_));
+  memset(kicks_, 0, sizeof(kicks_));
   memset(db_, 0, sizeof(db_));
   memset(places_, 0, sizeof(places_));
   memset(&out_, 0, sizeof(out_));
@@ -29,6 +30,7 @@ void SongStructure::reset() {
   judged_ = true;
   beat_ = gone_since_ = -1;
   gone_ = back_ = played_ = one_ = silent_ = 0;
+  kick_count_ = 0;
   was_known_ = false;
   move_wait_ = 0;
 }
@@ -94,7 +96,8 @@ void SongStructure::follow(const BeatOutput &in) {
   } else if (++other_place_ >= PATIENCE) {
     clock_ -= ahead;
     other_place_ = 0;
-    memset(shape_, 0, sizeof(shape_));     // learned at the wrong place
+    kick_count_ = 0;                       // learned at the wrong place
+    memset(shape_, 0, sizeof(shape_));
   }
 }
 
@@ -120,7 +123,6 @@ void SongStructure::judge_beat() {
     for (int k = 0; k < SHAPE; k++) same += shape[k] * shape_[(k + shift + SHAPE) % SHAPE];
     level = fmaxf(level, same / norm);
   }
-  if (norm <= 0) level = 1;
   float kick = 0, bass = 0;
   for (int i = 0; i < whole; i++) {
     const int at = (hops_ - 1 - i) % HOPS;
@@ -128,19 +130,13 @@ void SongStructure::judge_beat() {
     bass += power_[at][BAND_LOW];
   }
   kick = sqrtf(kick * sqrtf(bass / whole));
-  const float strength = usual_ > 0 ? kick / usual_ : 1;
-  level = powf(fminf(level, 2), tuning.shape_share) * powf(strength, 1 - tuning.shape_share);
-
-  // Both usual values follow stronger kicks quickly, weaker ones slowly, and are nearly kept
-  // through a break. A much quieter track is accepted after about two minutes.
-  float rate = 0;
-  if (norm <= 0) rate = 1;
-  else if (played_ < 8 || level > 1.2f) rate = 0.3f;
-  else if (level > tuning.kick_gone) rate = 0.05f;
-  const float fade = rate > 0 ? 1 : gone_ > 160 ? 0.98f : 0.999f;
-  for (int k = 0; k < SHAPE; k++) shape_[k] = fade * (shape_[k] + rate * (shape[k] - shape_[k]));
-  if (kick > usual_) usual_ += 0.3f * (kick - usual_);
-  else usual_ = fade * (usual_ + fminf(rate, 0.05f) * (kick - usual_));
+  // Both compared with the usual kick. shape_ belongs to a kick of strength 1.
+  if (norm > 0 && usual_ > 0) {
+    level = powf(fminf(level / usual_, 2), tuning.shape_share) *
+            powf(kick / usual_, 1 - tuning.shape_share);
+  } else {
+    level = 1;
+  }
   out_.kick_level = level;
 
   // Music off: far below the usual loudness in all bands. That is no missing kick.
@@ -175,6 +171,7 @@ void SongStructure::judge_beat() {
   } else if (!out_.gone) {
     gone_ = 0;
   }
+  learn_kick(shape, kick);
 
   if (!out_.gone) {
     if (played_ >= 16 && gone_ >= tuning.gone_after && !silent_ && back_ == 0) {
@@ -196,6 +193,26 @@ void SongStructure::judge_beat() {
   if (length >= tuning.hint_after) hint(first, tuning.back_weight);
 }
 
+// The usual kick is the median of the last ones: single loud hits do not make the others look
+// weak. It is nearly kept through a break; a much quieter track is accepted after two minutes.
+void SongStructure::learn_kick(const float *shape, float kick) {
+  if (gone_ > 0) {
+    for (float &k : kicks_) k *= gone_ > 160 ? 0.98f : 0.999f;
+  } else if (kick > 0) {
+    kicks_[kick_count_++ % KICKS] = kick;
+    const float rate = kick_count_ == 1 ? 1 : kick_count_ < 8 ? 0.3f : 0.05f;
+    for (int k = 0; k < SHAPE; k++) shape_[k] += rate * (shape[k] / kick - shape_[k]);
+  }
+  float sorted[KICKS];
+  const int n = kick_count_ < KICKS ? kick_count_ : KICKS;
+  for (int i = 0; i < n; i++) {
+    int at = i;
+    for (; at > 0 && sorted[at - 1] > kicks_[i]; at--) sorted[at] = sorted[at - 1];
+    sorted[at] = kicks_[i];
+  }
+  usual_ = n ? sorted[n / 2] : 0;
+}
+
 // Somebody turned the volume down: all bands fell by the same amount. Without a kick it is
 // mostly the bass that falls. The usual values move along, so the kick is there again.
 bool SongStructure::turned_down() {
@@ -214,7 +231,7 @@ bool SongStructure::turned_down() {
   }
   if (least < tuning.volume_step || most - least > tuning.volume_spread) return false;
   const float factor = amplitude(-sum);
-  for (float &s : shape_) s *= factor;
+  for (float &k : kicks_) k *= factor;
   usual_ *= factor;
   for (float &l : levels_) l = 1;
   loud_db_ -= sum;

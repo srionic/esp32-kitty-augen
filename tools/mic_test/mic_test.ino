@@ -347,7 +347,8 @@ void setup() {
   Serial.begin(115200);
   Serial.setTimeout(200);
   delay(300);
-  Serial.println("mic_test: boot, ? for help");
+  // 1 power, 3 software, 4 crash, 5-7 watchdog, 9 brownout, 11 USB (esp_reset_reason_t)
+  Serial.printf("mic_test: boot, reset reason %d, ? for help\n", (int)esp_reset_reason());
   Wire.begin(15, 14, 400000);
 
   s_bus = new Arduino_ESP32QSPI(12, 38, 4, 5, 6, 7);

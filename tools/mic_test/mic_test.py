@@ -277,6 +277,10 @@ class Link:
 
     def __init__(self, port):
         self.port, self.data, self.blocks, self.lines = port, bytearray(), {}, []
+        self.last = b""
+
+    def length(self):
+        return (max(self.blocks) - min(self.blocks)) / RATE if self.blocks else 0
 
     def feed(self, data):
         self.data += data
@@ -352,8 +356,19 @@ class Link:
             self.feed(self.port.read(8192))
         self.blocks, self.lines = {}, []
         end = time.time() + seconds - 0.5
+        heard = time.time()
         while time.time() < end:
-            self.feed(self.port.read(8192))
+            data = self.port.read(8192)
+            self.feed(data)
+            if self.blocks and data:
+                heard = time.time()
+                boot = re.search(rb"boot, reset reason (\d+)", self.last + data)
+                if boot:
+                    sys.exit(f"The board restarted after {self.length():.0f} s, "
+                             f"reset reason {int(boot[1])} (see setup() in mic_test.ino).")
+                self.last = data[-40:]
+            if time.time() - heard > 3:
+                sys.exit(f"The board stopped sending after {self.length():.0f} s. Cable?")
         return self.sound()
 
     def close(self):
