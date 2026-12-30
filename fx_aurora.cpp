@@ -34,7 +34,7 @@ uint32_t pigment(Tint a, Tint b, float f, float v) {
 inline void add(uint8_t& p, int light) { p = min(255, p + light); }
 }  // namespace
 
-void Aurora::begin(uint32_t t, int side, float turns, const int16_t (&sine)[1024]) {
+void Aurora::begin(uint32_t t, bool column, int side, float turns, const int16_t (&sine)[1024]) {
   // Interpolate the shared sine table. Whole steps move the tips by over
   // a pixel and make the fine strands shimmer as the shape turns.
   auto wave = [&](float angle) {
@@ -42,7 +42,7 @@ void Aurora::begin(uint32_t t, int side, float turns, const int16_t (&sine)[1024
     const int i = (int)floorf(phase);
     return mix(sine[i & 1023], sine[(i + 1) & 1023], phase - i) / 16384;
   };
-  first = -1;
+  for (Strip& strip : strips) strip.first = -Rows;  // none
   memset(glow, 0, sizeof(glow));
   const float time = (t % 24000) * 0.001f;
   const int scene = (int)time / 8, next = (scene + 1) % 3;
@@ -145,11 +145,23 @@ void Aurora::begin(uint32_t t, int side, float turns, const int16_t (&sine)[1024
     star.size = random01() > 0.95f ? 5 : 1;
     star.light = (uint8_t)(ease(5 * min(z, 1 - z)) * (90 + 75 * shine));
   }
+
+  // Transpose once for the normal, column-major stream.
+  if (column) {
+    for (auto& ribbon : sheet) for (Section& v : ribbon) {
+      std::swap(v.a.x, v.a.y);
+      std::swap(v.b.x, v.b.y);
+    }
+    for (Star& star : stars) std::swap(star.p.x, star.p.y);
+    for (auto& field : glow) for (int y = 0; y < Grid; y++)
+      for (int x = 0; x < y; x++) std::swap(field[x * Grid + y], field[y * Grid + x]);
+  }
 }
 
 // Wu line in 1/64 pixel coordinates. Advance along the major axis, giving the
 // two nearest pixels complementary weights. Half-open ends join without dots.
-void Aurora::line(Point a, Point b, int light, int layer) {
+void Aurora::line(Strip& strip, Point a, Point b, int light, int layer) {
+  const int first = strip.first;
   const bool steep = abs(b.y - a.y) > abs(b.x - a.x);
   if (steep) {
     std::swap(a.x, a.y);
@@ -167,18 +179,19 @@ void Aurora::line(Point a, Point b, int light, int layer) {
   for (int x = from; x < to; x++, y += slope) {
     const int lo = y >> 10, q = (light * (y & 1023)) >> 10;
     if (steep) {
-      auto row = strip[layer][x - first];
+      auto row = strip.light[layer][x - first];
       add(row[lo], light - q);
       add(row[lo + 1], q);
     } else {
-      if ((unsigned)(lo - first) < Rows) add(strip[layer][lo - first][x], light - q);
-      if ((unsigned)(lo + 1 - first) < Rows) add(strip[layer][lo + 1 - first][x], q);
+      if ((unsigned)(lo - first) < Rows) add(strip.light[layer][lo - first][x], light - q);
+      if ((unsigned)(lo + 1 - first) < Rows) add(strip.light[layer][lo + 1 - first][x], q);
     }
   }
 }
 
-void Aurora::paint(int layer) {
-  memset(strip[layer], 0, sizeof(strip[layer]));
+void Aurora::paint(Strip& strip, int layer) const {
+  const int first = strip.first;
+  memset(strip.light[layer], 0, sizeof(strip.light[layer]));
   for (int i = 0; i < Steps; i++) {
     const Section& a = sheet[layer][i], &b = sheet[layer][i + 1];
     if (max(max(a.a.y, a.b.y), max(b.a.y, b.b.y)) < (first - 1) * 64 ||
@@ -190,7 +203,7 @@ void Aurora::paint(int layer) {
       };
       Point p = strand(a), q = strand(b);
       if (max(p.y, q.y) < (first - 1) * 64 || min(p.y, q.y) >= (first + Rows) * 64) continue;
-      line(p, q, j == 0 || j == 16 ? a.light * 2 : a.light * (51 + j) >> 6, layer);
+      line(strip, p, q, j == 0 || j == 16 ? a.light * 2 : a.light * (51 + j) >> 6, layer);
     }
   }
 
@@ -202,7 +215,7 @@ void Aurora::paint(int layer) {
       const int a = star.p.x & 63, b = star.p.y & 63;
       for (int i = 0; i < 2; i++) {
         if ((unsigned)(y + i - first) >= Rows) continue;
-        auto row = strip[layer][y + i - first];
+        auto row = strip.light[layer][y + i - first];
         const int v = star.light * (i ? b : 64 - b);
         add(row[x], v * (64 - a) >> 11);
         add(row[x + 1], v * a >> 11);
@@ -214,27 +227,19 @@ void Aurora::paint(int layer) {
       for (int dx = -star.size; dx <= star.size; dx++) {
         if ((unsigned)(x + dx) >= N) continue;  // the rays can cross the panel edge
         const int d = dx * dx + dy * dy + 8 * abs(dx * dy);
-        add(strip[layer][y + dy - first][x + dx], star.light * 5 / (3 + d));
+        add(strip.light[layer][y + dy - first][x + dx], star.light * 5 / (3 + d));
       }
     }
   }
 }
 
-void Aurora::render(bool column, int index, uint16_t* out) {
-  // Transpose once for the normal, column-major stream.
-  if (first < 0 && column) {
-    for (auto& ribbon : sheet) for (Section& v : ribbon) {
-      std::swap(v.a.x, v.a.y);
-      std::swap(v.b.x, v.b.y);
-    }
-    for (Star& star : stars) std::swap(star.p.x, star.p.y);
-    for (auto& field : glow) for (int y = 0; y < Grid; y++)
-      for (int x = 0; x < y; x++) std::swap(field[x * Grid + y], field[y * Grid + x]);
-  }
-  if (first < 0 || index < first || index >= first + Rows) {
-    first = index / Rows * Rows;
-    paint(0);
-    paint(1);
+void Aurora::render(int index, uint16_t* out, int core) {
+  Strip& strip = strips[core];
+  const int first = render_block_first(index, N, Rows);
+  if (strip.first != first) {
+    strip.first = first;
+    paint(strip, 0);
+    paint(strip, 1);
   }
   const int y = index - first;
   // Skip whole blocks outside the round glass.
@@ -251,8 +256,8 @@ void Aurora::render(bool column, int index, uint16_t* out) {
     int a = halo(0, 0) * 8, b = halo(1, 0) * 8;
     const int da = halo(0, 1) - a / 8, db = halo(1, 1) - b / 8;
     for (int j = x; j < min(x + 8, N); j++, a += da, b += db) {
-      const int i0 = min(255, strip[0][y][j] + (a >> 8)) >> 2;
-      const int i1 = min(255, strip[1][y][j] + (b >> 8)) >> 2;
+      const int i0 = min(255, strip.light[0][y][j] + (a >> 8)) >> 2;
+      const int i1 = min(255, strip.light[1][y][j] + (b >> 8)) >> 2;
       out[j] = palette[i0][i1];
     }
   }

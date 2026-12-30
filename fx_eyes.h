@@ -45,6 +45,7 @@ struct FxFrame {
   int32_t  pupil;         // 0 (narrow) .. 1024 (wide)
   int32_t  open;          // eyelids: 256 = open, 0 = closed
   const EyeRuntime* eye;  // for designs that use the tables of a baked eye
+  bool     column = false;  // the lines will be columns, see fx_render_line()
 };
 
 /** Prepare one frame. Call before the lines of that frame. */
@@ -70,9 +71,10 @@ void fx_spin_release(uint32_t t, bool stop);  // stop: without momentum
 bool fx_spin_state(FxSpin* out);
 void fx_spin_follow(const FxSpin& other);
 
-/** False for designs that keep something from line to line: their lines have to be rendered
- *  in order and by one core. All others may be rendered by both cores at the same time. */
-bool fx_lines_independent(uint8_t fx);
+/** How many neighbouring lines one core should render, see render_lines_begin(). More than 1
+ *  for designs that draw a strip ahead; other blocks give the same picture, but slower. */
+uint32_t fx_block_lines(uint8_t fx);
 
-/** Render one column (top to bottom) or row (left to right) of screen_w pixels. */
-void fx_render_line(bool column, uint16_t index, uint16_t* out);
+/** Render one column (top to bottom) or row (left to right) of screen_w pixels. Both cores
+ *  may do so at the same time, each with its own number (0 or 1). */
+void fx_render_line(bool column, uint16_t index, uint16_t* out, int core = 0);
