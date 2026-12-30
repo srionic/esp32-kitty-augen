@@ -28,7 +28,8 @@ sharper eyes, change the table format first (points 1 and 2 below).
    once per column. That is also the place to smooth the lid edge.
 4. **Done (2026-12-30):** both cores render, see `render_cores.h`. The helper on the WiFi
    core has a low priority; the sending core renders every line that is not ready in time.
-   Speed and ESP-NOW sync still have to be checked on the boards.
+   Checked on the boards: `cat_tunnel` went from 20.7 to 29.2 FPS, the pair stays in sync,
+   updates over WiFi work.
 
 ## Estimated cost of higher resolutions
 
@@ -110,5 +111,5 @@ The photorealistic eyes would have to be rendered again, including their lid cur
 ### Order for the computed eyes
 
 1. Speed up single slow designs first; that needs no change to the pipeline.
-2. The second core (done, not measured yet).
+2. The second core (done).
 3. Smooth enlarging or 233x233 only after looking at the real panel.
