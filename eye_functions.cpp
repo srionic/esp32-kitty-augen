@@ -140,6 +140,10 @@ static inline uint32_t dim(uint32_t p, uint32_t light) {
 // Nearest neighbour; anything smoother only has to replace this function and the
 // repetition of rows in emitLine().
 static void scaleLine(const uint16_t* src, uint16_t n, uint16_t* dst) {
+  if (n == RENDER_WIDTH) {
+    for (uint32_t i = 0; i < RENDER_WIDTH; i++) dst[i] = __builtin_bswap16(src[i]);
+    return;
+  }
   static uint16_t source_of[RENDER_WIDTH];  // panel pixel -> source pixel
   static uint16_t source_n = 0;
   if (source_n != n) {
