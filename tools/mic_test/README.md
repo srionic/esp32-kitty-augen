@@ -6,6 +6,8 @@ detector is tested on the desktop, and recording and evaluation ran against a si
 ## On the board
 
 One board on USB is enough. This replaces the eyes on it; `./flash_board1.sh` brings them back.
+That needs USB too: the test firmware has no WiFi, so `./flash_ota.sh` does not reach the board
+until the eyes are on it again. The partitions stay the same, updates over WiFi work afterwards.
 
 **1. Flash.** The display then shows two level numbers, `mic1` and `mic2`.
 
