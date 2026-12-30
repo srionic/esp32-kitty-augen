@@ -324,7 +324,7 @@ static void drain_one_rx(const EyeSyncRxSlot* slot) {
     if (m.gallery_idx != s_local_index || m.gallery_idx >= EYE_GALLERY_NUM || m.count > 2) return;
     const uint8_t fx = eye_gallery[m.gallery_idx].fx;
     if (!fx_tracks_fingers(fx)) return;
-    const FxContacts fingers{m.count, {{m.xy[0], m.xy[1]}, {m.xy[2], m.xy[3]}}};
+    const FxContacts fingers{m.count, {{m.xy[0], m.xy[1]}, {m.xy[2], m.xy[3]}}, m.changed};
     fx_set_contacts(fx, fingers, true, eye_sync_clock_ms());
     return;
   }
@@ -494,6 +494,7 @@ void eye_sync_broadcast_contacts(const FxContacts* fingers) {
   msg.msg_type = EYE_SYNC_TYPE_CONTACTS;
   msg.gallery_idx = s_local_index;
   msg.count = fingers->count;
+  msg.changed = fingers->changed;
   for (int i = 0; i < msg.count; i++) {
     msg.xy[2*i] = fingers->point[i].x;
     msg.xy[2*i+1] = fingers->point[i].y;

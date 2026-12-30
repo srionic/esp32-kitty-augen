@@ -23,6 +23,10 @@ static bool checkContacts(const EyeRuntime& eye) {
     }
     return hash;
   };
+  // Time starts over for the second side, so drop what the first one left.
+  fx_begin_frame(FX_CHROME, {0, 512, 512, 512, 256, &eye});
+  fx_set_contacts(fx, {}, false, 0);
+  fx_set_contacts(fx, {}, true, 0);
   const uint32_t base = draw(5230), released = draw(9000), rest = draw(16000);
   draw(5000);
   fx_set_contacts(fx, pair, true, 5010);
@@ -42,7 +46,31 @@ static bool checkContacts(const EyeRuntime& eye) {
     draw(9100 + 10 * v);
   }
   fx_set_contacts(fx, {}, false, 12000);
-  return draw(16000) == rest;
+  const uint32_t after = draw(16000);
+  if (fx == FX_PLASMA) return after == rest;
+  // The lens closes, but the tunnel must retain the extra distance.
+  if (after == rest) return false;
+  auto flight = [&](uint32_t interval, uint32_t delay) {
+    fx_begin_frame(FX_CHROME, {20000, 512, 512, 512, 256, &eye});
+    draw(20010);
+    fx_set_contacts(fx, {1, {{235, 83}}, 20100}, false, 20100 + delay);
+    for (uint32_t t = 20100 + delay; t < 23900; t += interval) draw(t);
+    draw(24000);
+    // Both scan directions must agree even at full speed.
+    for (int x = 0; x < FX_SHOW_SIZE; x++) {
+      uint16_t line[FX_SHOW_SIZE];
+      fx_render_line(true, x, line, x & 1);
+      for (int y = 0; y < FX_SHOW_SIZE; y++) {
+        const int dx = 2*x-319, dy = 2*y-319;
+        if (dx*dx + dy*dy < 318*318 && line[y] != frame[y][x]) return 0u;
+      }
+    }
+    fx_set_contacts(fx, {0, {}, 24100}, false, 24100 + delay);
+    draw(24100 + delay);
+    return draw(26000);
+  };
+  const uint32_t local = flight(40, 0);
+  return local && local == flight(63, 45);
 }
 
 // One short pulse should give a full blink, even across a clock wrap.
