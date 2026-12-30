@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # (slug for C identifiers, path relative to ROOT)
 #
-# Flash: this set uses 87% of a 3 MB app partition, with updates over WiFi. `default_large.h`
+# Flash: this set uses 42% of a 6.25 MB app partition, with updates over WiFi. `default_large.h`
 # (not listed) would take about 570 KB.
 SPECS: list[tuple[str, str]] = [
     # Photorealistic 240² eyes, see tools/render_eyes.py.

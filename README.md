@@ -64,10 +64,10 @@ For a full pair of eyes you need two of these boards. Each board is flashed with
 The scripts copy the sketch to `build/esp32-kitty-augen` before they compile, because `arduino-cli` wants the folder to be named like the main `.ino`; worktrees are not. The board options (FQBN) are in `flash_common.sh`. To compile only:
 
 ```bash
-source ./flash_common.sh && stage_sketch && arduino-cli compile --fqbn "$FQBN" "$SKETCH"
+source ./flash_common.sh && stage_sketch && compile_sketch
 ```
 
-> **Why `app3M_fat9M_16MB`?** The binary (~2.8 MB) overflows the standard 1.31 MB app partition. This scheme has two app partitions of 3 MB: an update over WiFi is written into the unused one. Up to December 2026 the project used `huge_app`, which has only one.
+> **Why an own partition table?** The binary (~2.8 MB) overflows the standard 1.31 MB app partition. `partitions.csv` has two app partitions of 6.25 MB: an update over WiFi is written into the unused one. `PartitionScheme=custom` takes the file from the sketch folder but knows no size limit, so `compile_sketch` passes it on. Until the end of December 2026 the project used `app3M_fat9M_16MB` (two of 3 MB), before that `huge_app` (only one). **The partitions only change when flashing over USB**, not with an update over WiFi. A board that still has the old ones takes at most 3 MB.
 
 ### Updates over WiFi
 
@@ -190,7 +190,7 @@ The main sketch links the styles listed in **`SPECS`** in `tools/gen_eye_gallery
 python3 tools/gen_eye_gallery_bundles.py
 ```
 
-Then `arduino-cli compile` as usual. The default set uses **87% of the app partition** with updates over WiFi (about 380 KB of 3 MB left). Another photorealistic color costs 65–100 KB, a classic style 130–190 KB. If that gets too tight, switch to a larger app partition; the board has 16 MB of flash.
+Then compile as usual. The default set uses **42% of the app partition** with updates over WiFi (about 3.6 MB of 6.25 MB left). Another photorealistic color costs 65–100 KB, a classic style 130–190 KB. If that gets too tight, enlarge the app partitions in `partitions.csv`; the `spiffs` partition (3.4 MB) is not used.
 
 ### Photorealistic cat eyes
 
