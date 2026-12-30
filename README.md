@@ -116,7 +116,7 @@ Shows both displays at true scale in the cat head they are built into. It compil
 | Input | Effect |
 |-------|--------|
 | `←` / `→` | Previous / next eye |
-| Mouse drag on a display | Touch: a swipe to the left or right changes the eye; `plasma`, `dmt`, `aurora`, `laser`, `vinyl`, `sticker`, `disco_grin`, `cat_tunnel` and `kitties` can be turned, `trippy` stirred |
+| Mouse drag on a display | Swipe through the middle to change the eye. Drag to draw arcs in `plasma` or reshape `dmt`. `aurora`, `laser`, `vinyl`, `sticker`, `disco_grin`, `cat_tunnel` and `kitties` can be turned, `trippy` stirred |
 | `↑` / `↓` | Flick the right edge of `plasma`, `dmt`, `aurora`, `laser`, `vinyl`, `sticker`, `trippy`, `disco_grin`, `cat_tunnel` or `kitties` under the mouse |
 | `v` | View: head, eyes close-up, photo, both panels, raw panel orientation |
 | `a` | Ambient light: room, dusk, night |
@@ -221,12 +221,14 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 
 | Left swipes | Design | Source pixels per eye | Motion |
 |---:|---|---|---|
-| 1 | Plasma Reactor (`plasma`) | 320×320 | Electric filaments branch from a hot core that releases a shock wave. Turn the rim to spin the arcs. |
-| 2 | DMT Dimension (`dmt`) | 320×320 | Flight into a twisting fractal tunnel. Turn the rim to steer the rotation. |
+| 1 | Plasma Reactor (`plasma`) | 320×320 | Touch to gather arcs under one or two fingertips. Drag to draw a glowing trail. |
+| 2 | DMT Dimension (`dmt`) | 320×320 | Touch to unfold a six-petalled tunnel. Drag to bend it. The shape relaxes on release. |
 | 3 | Storm in a Bottle (`storm`) | 320×320 | Lightning crosses the inner rims with a 240 ms delay. The leading eye alternates. |
 | 4 | Dragon Awakening (`dragon_awakening`) | 466×466 | Molten fibres stretch with the slit pupil. The eye follows the gaze and blinks. |
 | 5 | Liquid Chrome (`liquid_chrome`) | 320×320 | Twelve drops split and merge, reflecting a studio of orange and blue lights. |
 | 6 | Aurora (`aurora`) | 466×466 | Mirrored ribbons turn into petals and a cat pupil. Turn the rim to spin them. |
+
+On Plasma and DMT, change designs with a quick, straight horizontal swipe across the middle. To interact along the same path, pause briefly before dragging, move slowly or use two fingers. The other eye mirrors the gesture unless you touch it too. Holding one finger still for three seconds opens the settings menu.
 
 Run `make -C sim show` to preview the first five in sequence, or `make -C sim aurora` to skip to Aurora. The simulator uses a preset frame rate. Read the serial `FPS=` line on a board to measure actual performance.
 

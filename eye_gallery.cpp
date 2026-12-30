@@ -39,7 +39,7 @@ static uint32_t s_active_ms   = 0;
 enum class GestureState {
   IDLE,
   PENDING,  // finger down, may become a swipe
-  SPIN,     // the finger turns the picture until it lifts
+  DRAG,     // interacting with the design until release
   DONE
 };
 
@@ -49,8 +49,8 @@ static GestureState    s_gesture_state = GestureState::IDLE;
 static int16_t         s_touch_x0, s_touch_y0;
 static int16_t         s_touch_x, s_touch_y;  // latest point
 static int             s_touch_side = 1;      // half of the picture it is on: -1 left, 1 right
-static uint32_t        s_spin_end_ms = 0;
-static uint32_t        s_spin_tx_ms = 0;
+static uint32_t        s_drag_end_ms = 0;
+static uint32_t        s_drag_tx_ms = 0;
 static uint32_t        s_touch_start_ms = 0;
 static int             s_far_dx = 0;          // furthest sideways since s_touch_x0
 static bool            s_follow = false;      // the picture follows the finger already
@@ -59,9 +59,10 @@ static bool            s_still = false;       // it has not moved since
 static uint32_t        s_last_touch_ms = 0;   // latest point
 static uint32_t        s_last_report_ms = 0;  // latest sign of the chip, also without a point
 
+static FxContacts s_fingers;
 static bool s_pending_next = false;
 static bool s_pending_prev = false;
-static bool s_pending_spin_end = false;
+static bool s_pending_drag_end = false;
 static bool s_pending_menu = false;
 static bool s_pending_tap = false;  // on the menu, at s_touch_x0, s_touch_y0
 
@@ -134,15 +135,20 @@ static bool was_swipe(void) {
          abs(s_touch_x - s_touch_x0) >= kSwipeMin && swipe_shaped(s_touch_x, s_touch_y);
 }
 
-static bool spin_active(void) {
-  return s_gesture_state == GestureState::SPIN ||
-         (s_gesture_state == GestureState::PENDING &&
-          fx_can_spin(eye_gallery[s_gallery_idx].fx));
+static bool can_drag(uint8_t fx) {
+  return fx_can_spin(fx) || fx_tracks_fingers(fx);
 }
 
-static void spin_end(bool stop) {
-  fx_spin_release(eye_sync_clock_ms(), stop);
-  s_pending_spin_end = true;
+static bool drag_active(void) {
+  return s_gesture_state == GestureState::DRAG ||
+         (s_gesture_state == GestureState::PENDING &&
+          can_drag(eye_gallery[s_gallery_idx].fx));
+}
+
+static void drag_end(bool stop) {
+  if (s_fingers.count) s_fingers = {};
+  else fx_spin_release(eye_sync_clock_ms(), stop);
+  s_pending_drag_end = true;
 }
 
 static void touch_poll_once(void) {
@@ -150,6 +156,8 @@ static void touch_poll_once(void) {
     return;
   }
 
+  const uint8_t fx = eye_gallery[s_gallery_idx].fx;
+  const bool track = fx_tracks_fingers(fx) && !menu_visible();
   const bool     pressed = s_touch.isPressed();
   const uint32_t now     = millis();
   uint8_t        n       = 0;
@@ -162,6 +170,19 @@ static void touch_poll_once(void) {
       px = raw.x;
       py = raw.y;
       rotate_touch_ccw90(px, py);
+      if (track && s_gesture_state != GestureState::DONE) {
+        auto scale = [](int v) -> uint8_t {
+          return constrain(v, 0, PANEL_WIDTH - 1) * 255 / (PANEL_WIDTH - 1);
+        };
+        s_fingers.count = min(2, (int)n);
+        for (int i = 0; i < s_fingers.count; i++) {
+          const auto& point = tp.getPoint(i);
+          int16_t x = point.x, y = point.y;
+          rotate_touch_ccw90(x, y);
+          if (g_eye_side == EYE_SIDE_LEFT) x = PANEL_WIDTH - 1 - x;
+          s_fingers.point[i] = {scale(x), scale(y)};
+        }
+      }
     }
     s_last_report_ms = now;
     s_active_ms      = now;
@@ -170,11 +191,18 @@ static void touch_poll_once(void) {
 #endif
   }
 
-  // Also while the finger holds a picture that can be turned.
-  if (pressed && s_still && now - s_down_ms >= MENU_HOLD_MS &&
-      (s_gesture_state == GestureState::PENDING || s_gesture_state == GestureState::SPIN)) {
-    if (spin_active()) {
-      spin_end(true);
+  // A resting finger often produces empty reports. Reserve the gesture
+  // before the next coordinate arrives, even if it is already far away.
+  if (track && pressed && s_gesture_state == GestureState::PENDING &&
+      s_still && now - s_down_ms > 160) {
+    s_gesture_state = GestureState::DRAG;
+  }
+
+  // Also while the finger holds an interactive picture.
+  if (pressed && (!track || n < 2) && s_still && now - s_down_ms >= MENU_HOLD_MS &&
+      (s_gesture_state == GestureState::PENDING || s_gesture_state == GestureState::DRAG)) {
+    if (drag_active()) {
+      drag_end(true);
     }
     s_pending_menu  = true;
     s_gesture_state = GestureState::DONE;
@@ -186,15 +214,15 @@ static void touch_poll_once(void) {
     // point, sometimes for more than half a second. So only silence means that the finger
     // is gone. It comes about 60 ms late; meanwhile the picture moves on.
     const uint32_t silent = now - s_last_report_ms;
-    if (spin_active()) {
+    if (drag_active()) {
       if (silent > 45 && s_gesture_state == GestureState::PENDING && was_swipe()) {
-        spin_end(true);
+        drag_end(true);
         (s_touch_x > s_touch_x0 ? s_pending_next : s_pending_prev) = true;
         s_gesture_state = GestureState::DONE;
       } else if (silent > 45) {
         // Hardly any point for so long: the finger was resting before it was lifted.
-        spin_end(s_last_report_ms - s_last_touch_ms > 170);
-        s_spin_end_ms   = now;
+        drag_end(s_last_report_ms - s_last_touch_ms > 170);
+        s_drag_end_ms   = now;
         s_gesture_state = GestureState::IDLE;
       }
     } else if (silent > 100) {
@@ -204,11 +232,11 @@ static void touch_poll_once(void) {
   }
 
   s_last_touch_ms = now;
-  const bool can_spin = fx_can_spin(eye_gallery[s_gallery_idx].fx);
+  const bool interactive = can_drag(fx);
 
   if (s_gesture_state == GestureState::IDLE) {
     // Lost contact while turning: this is not a new swipe, nor a new hold.
-    const bool again = can_spin && now - s_spin_end_ms < 250;
+    const bool again = interactive && now - s_drag_end_ms < 250;
     if (!again || !s_still || abs(px - s_touch_x0) > 40 || abs(py - s_touch_y0) > 40) {
       s_touch_x0 = px;
       s_touch_y0 = py;
@@ -226,8 +254,11 @@ static void touch_poll_once(void) {
       s_gesture_state = GestureState::DONE;
       return;
     }
-    s_gesture_state = again ? GestureState::SPIN : GestureState::PENDING;
-    if (can_spin) {
+    s_gesture_state = again ? GestureState::DRAG : GestureState::PENDING;
+    if (track && n > 1) {
+      s_gesture_state = GestureState::DRAG;
+      s_still = false;
+    } else if (fx_can_spin(fx)) {
       fx_spin_grab(eye_sync_clock_ms());
     }
     return;
@@ -240,15 +271,25 @@ static void touch_poll_once(void) {
 
   const int dx = px - s_touch_x0, dy = py - s_touch_y0;
   // Whoever holds on for the menu may tremble a little.
-  const int slack = now - s_down_ms > 1000 ? 40 : (can_spin ? 30 : 20);
+  const int slack = now - s_down_ms > 1000 ? 40 : (interactive ? 30 : 20);
   if (abs(dx) > slack || abs(dy) > slack) {
     s_still = false;
   }
 
-  if (spin_active()) {
+  if (track) {
+    // A quick straight stroke through the middle still changes designs.
+    // Once drawing a curve, resting or using two fingers, keep the gesture.
+    if (n > 1) s_still = false;
+    if (n > 1 || abs(py - PANEL_WIDTH / 2) > 60 || abs(dy) > 42 ||
+        now - s_touch_start_ms > 360) {
+      s_gesture_state = GestureState::DRAG;
+    }
+    s_touch_x = px;
+    s_touch_y = py;
+  } else if (drag_active()) {
     // The picture rests as long as this may become a swipe, or it would turn before the
     // style changes.
-    if (s_gesture_state == GestureState::SPIN ||
+    if (s_gesture_state == GestureState::DRAG ||
         ((abs(dx) > kSwipeStart || abs(dy) > kSwipeStart) && !swipe_shaped(px, py))) {
       s_follow = true;
     }
@@ -259,10 +300,10 @@ static void touch_poll_once(void) {
   }
 
   if (s_gesture_state == GestureState::PENDING) {
-    if (can_spin) {
+    if (interactive) {
       // Whether it was a swipe is decided when the finger lifts.
       if (swipe_ruled_out(dx, now)) {
-        s_gesture_state = GestureState::SPIN;
+        s_gesture_state = GestureState::DRAG;
       }
     } else if (!s_still) {
       // Discrete style switching: one change per swipe.
@@ -298,11 +339,14 @@ void eye_gallery_apply_pending(void) {
   }
   // First, because changing the style ends the turning.
   const uint32_t now = millis();
-  if (s_pending_spin_end || (spin_active() && now - s_spin_tx_ms >= 30)) {
-    s_pending_spin_end = false;
-    s_spin_tx_ms       = now;
+  const uint8_t fx = eye_gallery[s_gallery_idx].fx;
+  if (fx_tracks_fingers(fx)) fx_set_contacts(fx, s_fingers, false, eye_sync_clock_ms());
+  if (s_pending_drag_end || (drag_active() && now - s_drag_tx_ms >= 30)) {
+    s_pending_drag_end = false;
+    s_drag_tx_ms       = now;
 #if EYE_SYNC_ENABLE
-    eye_sync_broadcast_spin();
+    if (fx_tracks_fingers(fx)) eye_sync_broadcast_contacts(&s_fingers);
+    else eye_sync_broadcast_spin();
 #endif
   }
   if (s_pending_next) {
