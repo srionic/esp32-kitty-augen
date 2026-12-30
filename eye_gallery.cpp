@@ -32,8 +32,8 @@ static size_t s_gallery_idx = 0;
 #if EYE_GALLERY_HAS_TOUCH
 enum class GestureState {
   IDLE,
-  PENDING,
-  SWIPE_V,
+  PENDING,  // finger down, may become a swipe
+  SPIN,     // the finger turns the picture until it lifts
   DONE
 };
 
@@ -42,12 +42,16 @@ static bool            s_touch_ok = false;
 static GestureState    s_gesture_state = GestureState::IDLE;
 static int16_t         s_touch_x0, s_touch_y0;
 static int16_t         s_touch_x, s_touch_y;  // latest point
+static int             s_touch_side = 1;      // half of the picture it is on: -1 left, 1 right
+static uint32_t        s_spin_end_ms = 0;
+static uint32_t        s_spin_tx_ms = 0;
 static uint32_t        s_touch_start_ms = 0;
-static uint32_t        s_last_touch_ms = 0;
+static uint32_t        s_last_touch_ms = 0;   // latest point
+static uint32_t        s_last_report_ms = 0;  // latest sign of the chip, also without a point
 
 static bool s_pending_next = false;
 static bool s_pending_prev = false;
-static int  s_pending_turns = 0;  // as in fx_push()
+static bool s_pending_spin_end = false;
 
 // Rotate raw panel-native touch coords into image-space coords, so the
 // gesture state machine sees coordinates that match the user's view of
@@ -63,22 +67,33 @@ static inline void rotate_touch_ccw90(int16_t& x, int16_t& y) {
 #endif
 }
 
-// A vertical swipe pushes the picture like a disk that turns around its middle: downwards
-// on the right half is clockwise. The faster the swipe, the more turns.
-static void finish_push(void) {
-  s_gesture_state = GestureState::DONE;
-  const int32_t dx = s_touch_x - s_touch_x0, dy = s_touch_y - s_touch_y0;
-  const int32_t rx = (s_touch_x + s_touch_x0 - PANEL_WIDTH) / 2;
-  const int32_t ry = (s_touch_y + s_touch_y0 - PANEL_WIDTH) / 2;
-  const int32_t torque = rx * dy - ry * dx;
-  const uint32_t ms    = s_last_touch_ms - s_touch_start_ms;
-  const float    speed = sqrtf((float)(dx * dx + dy * dy)) / (ms ? ms : 1);  // px/ms
-  int turns = (int)lroundf(0.4f + 1.2f * speed);
-  turns = turns < 1 ? 1 : (turns > FX_MAX_TURNS ? FX_MAX_TURNS : turns);
-  s_pending_turns = (torque ? torque : dy) < 0 ? -turns : turns;
-#if EYE_GALLERY_TOUCH_LOG
-  Serial.printf("eye_gallery: push %.2f px/ms\n", speed);
-#endif
+// How far the picture turns when the finger moves from the latest point to x, y: it
+// follows the finger around the middle. Close to the middle that would be very fast, so
+// there the finger acts as if it was kLever away on the side where it came from.
+static float spin_turns(int16_t x, int16_t y) {
+  static constexpr float kLever = 90;  // pixels
+  const float dx = x - s_touch_x, dy = y - s_touch_y;
+  float       rx = (x + s_touch_x - PANEL_WIDTH) / 2.0f;
+  const float ry = (y + s_touch_y - PANEL_WIDTH) / 2.0f;
+  const float r  = sqrtf(rx * rx + ry * ry);
+  if (r > kLever) {
+    s_touch_side = rx < 0 ? -1 : 1;
+  } else {
+    rx += s_touch_side * (kLever - r);
+  }
+  const float d = rx * rx + ry * ry;
+  return (rx * dy - ry * dx) / (d > kLever * kLever ? d : kLever * kLever) / 6.2831853f;
+}
+
+static bool spin_active(void) {
+  return s_gesture_state == GestureState::SPIN ||
+         (s_gesture_state == GestureState::PENDING &&
+          fx_can_spin(eye_gallery[s_gallery_idx].fx));
+}
+
+static void spin_end(bool stop) {
+  fx_spin_release(eye_sync_clock_ms(), stop);
+  s_pending_spin_end = true;
 }
 
 static void touch_poll_once(void) {
@@ -88,42 +103,57 @@ static void touch_poll_once(void) {
 
   const bool     pressed = s_touch.isPressed();
   const uint32_t now     = millis();
-
-  // Debounce the touch release: only reset to IDLE if no touch is detected for 250ms.
-  // This handles jitter in isPressed() during swipes.
-  if (!pressed) {
-    // A short flick: do not wait for the debounce.
-    if (s_gesture_state == GestureState::SWIPE_V && now - s_last_touch_ms > 60) {
-      finish_push();
+  uint8_t        n       = 0;
+  int16_t        px = 0, py = 0;
+  if (pressed) {
+    const TouchPoints& tp = s_touch.getTouchPoints();
+    n = tp.getPointCount();
+    if (n) {
+      const TouchPoint& raw = tp.getPoint(0);
+      px = raw.x;
+      py = raw.y;
+      rotate_touch_ccw90(px, py);
     }
-    if (now - s_last_touch_ms > 250) {
-      if (s_gesture_state != GestureState::IDLE) {
+    s_last_report_ms = now;
 #if EYE_GALLERY_TOUCH_LOG
-        Serial.printf("eye_gallery: touch UP (debounced after %ums)\n", (unsigned)(now - s_last_touch_ms));
+    Serial.printf("T %u %u %d %d\n", (unsigned)now, (unsigned)n, (int)px, (int)py);
 #endif
+  }
+
+  if (n == 0) {
+    // The CST9217 reports about every 10 ms while it is touched, but most reports have no
+    // point, sometimes for more than half a second. So only silence means that the finger
+    // is gone. It comes about 60 ms late; meanwhile the picture moves on.
+    const uint32_t silent = now - s_last_report_ms;
+    if (spin_active()) {
+      if (silent > 45) {
+        // Hardly any point for so long: the finger was resting before it was lifted.
+        spin_end(s_last_report_ms - s_last_touch_ms > 170);
+        s_spin_end_ms   = now;
         s_gesture_state = GestureState::IDLE;
       }
+    } else if (silent > 100) {
+      s_gesture_state = GestureState::IDLE;
     }
     return;
   }
 
-  const TouchPoints& tp = s_touch.getTouchPoints();
-  const uint8_t      n  = tp.getPointCount();
-  if (n == 0) {
-    return;
-  }
-
-  s_last_touch_ms     = now;
-  const TouchPoint& raw = tp.getPoint(0);
-  int16_t px = raw.x;
-  int16_t py = raw.y;
-  rotate_touch_ccw90(px, py);
+  s_last_touch_ms = now;
+  const bool can_spin = fx_can_spin(eye_gallery[s_gallery_idx].fx);
 
   if (s_gesture_state == GestureState::IDLE) {
-    s_touch_x0         = px;
-    s_touch_y0         = py;
-    s_touch_start_ms   = now;
-    s_gesture_state    = GestureState::PENDING;
+    s_touch_x0       = s_touch_x = px;
+    s_touch_y0       = s_touch_y = py;
+    s_touch_side     = px < PANEL_WIDTH / 2 ? -1 : 1;
+    s_touch_start_ms = now;
+    s_gesture_state  = GestureState::PENDING;
+    if (can_spin) {
+      fx_spin_grab(eye_sync_clock_ms());
+      // Lost contact while turning: this is not a new swipe.
+      if (now - s_spin_end_ms < 250) {
+        s_gesture_state = GestureState::SPIN;
+      }
+    }
     return;
   }
 
@@ -132,25 +162,22 @@ static void touch_poll_once(void) {
     return;
   }
 
-  // Resting before the swipe does not make it slower.
-  if (s_gesture_state == GestureState::PENDING &&
-      abs(px - s_touch_x0) < 5 && abs(py - s_touch_y0) < 5) {
-    s_touch_start_ms = now;
+  if (spin_active()) {
+    fx_spin_move(eye_sync_clock_ms(), spin_turns(px, py));
+    s_touch_x = px;
+    s_touch_y = py;
   }
-  const int16_t dx = px - s_touch_x0;
-  const int16_t dy = py - s_touch_y0;
-
-#if EYE_GALLERY_TOUCH_LOG
-  static uint32_t s_last_trace_ms = 0;
-  if (s_gesture_state == GestureState::PENDING && now - s_last_trace_ms > 100) {
-    Serial.printf("eye_gallery: pending dx=%d dy=%d\n", (int)dx, (int)dy);
-    s_last_trace_ms = now;
-  }
-#endif
 
   if (s_gesture_state == GestureState::PENDING) {
-    if (abs(dx) > 20 || abs(dy) > 20) {
-      if (abs(dx) > abs(dy)) {
+    const int dx = px - s_touch_x0, dy = py - s_touch_y0;
+    if (can_spin && now - s_touch_start_ms > 250) {
+      s_gesture_state = GestureState::SPIN;  // rested first
+    } else if (abs(dx) > (can_spin ? 30 : 20) || abs(dy) > (can_spin ? 30 : 20)) {
+      // Next to turning only a clearly horizontal swipe changes the style.
+      if (abs(dx) > abs(dy) * (can_spin ? 2 : 1)) {
+        if (can_spin) {
+          spin_end(true);
+        }
         if (dx > 0) {
           s_pending_next = true;
         } else {
@@ -158,21 +185,9 @@ static void touch_poll_once(void) {
         }
         // Discrete style switching: one change per swipe.
         s_gesture_state = GestureState::DONE;
-#if EYE_GALLERY_TOUCH_LOG
-        Serial.printf("eye_gallery: swipe style %s\n", dx > 0 ? "NEXT" : "PREV");
-#endif
       } else {
-        s_gesture_state = GestureState::SWIPE_V;
+        s_gesture_state = can_spin ? GestureState::SPIN : GestureState::DONE;
       }
-    }
-  }
-
-  if (s_gesture_state == GestureState::SWIPE_V) {
-    s_touch_x = px;
-    s_touch_y = py;
-    // Far enough to know the speed; the picture reacts while the finger still moves.
-    if (abs(dy) > 90 || now - s_touch_start_ms > 300) {
-      finish_push();
     }
   }
 }
@@ -180,6 +195,15 @@ static void touch_poll_once(void) {
 
 void eye_gallery_apply_pending(void) {
 #if EYE_GALLERY_HAS_TOUCH
+  // First, because changing the style ends the turning.
+  const uint32_t now = millis();
+  if (s_pending_spin_end || (spin_active() && now - s_spin_tx_ms >= 30)) {
+    s_pending_spin_end = false;
+    s_spin_tx_ms       = now;
+#if EYE_SYNC_ENABLE
+    eye_sync_broadcast_spin();
+#endif
+  }
   if (s_pending_next) {
     s_pending_next = false;
     eye_gallery_next();
@@ -187,18 +211,6 @@ void eye_gallery_apply_pending(void) {
   if (s_pending_prev) {
     s_pending_prev = false;
     eye_gallery_prev();
-  }
-  if (s_pending_turns) {
-    const int turns = s_pending_turns;
-    s_pending_turns = 0;
-    if (fx_can_spin(eye_gallery[s_gallery_idx].fx)) {
-      const uint32_t start_ms = eye_sync_clock_ms();
-      fx_push(start_ms, turns, /*remote=*/false);
-      Serial.printf("eye_gallery: push %+d turns\n", turns);
-#if EYE_SYNC_ENABLE
-      eye_sync_broadcast_push(start_ms, (int8_t)turns);
-#endif
-    }
   }
 #endif
 }

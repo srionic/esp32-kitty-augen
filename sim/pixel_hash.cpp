@@ -39,6 +39,7 @@ void eye_gallery_poll(void) {}
 void eye_gallery_poll_touch_during_render(void) {}
 void eye_gallery_check_fast_touch(void) {}
 void eye_sync_tick(void) {}
+void wifi_ota_poll(void) {}
 uint32_t eye_sync_clock_ms(void) { return millis(); }  // unused by older commits
 
 // --- Display: hash of the pixel stream ---------------------------------------

@@ -43,6 +43,7 @@ SPECS: list[tuple[str, str]] = [
 # Computed designs (fx_eyes.cpp), after the baked ones: (name, FxId).
 FX: list[tuple[str, str]] = [
     ("glitch", "FX_GLITCH"),
+    ("glitch_almond", "FX_GLITCH_ALMOND"),
     ("disco", "FX_DISCO"),
     ("laser", "FX_LASER"),
     ("tunnel", "FX_TUNNEL"),
@@ -54,7 +55,12 @@ FX: list[tuple[str, str]] = [
     ("acid", "FX_ACID"),
     ("sticker", "FX_STICKER"),
     # ("sticker_black", "FX_STICKER_BLACK"),  # not in the firmware
+    ("trippy", "FX_TRIPPY"),
+    ("disco_grin", "FX_DISCO_GRIN"),
 ]
+
+# Computed designs that have the shape of an almond eye and use its tables.
+FX_ALMOND = {"glitch_almond"}
 
 INT_DEFINES = [
     "SCREEN_WIDTH",
@@ -216,6 +222,7 @@ constexpr unsigned EYE_GALLERY_MAX_SCREEN_H = {max_sh};
 
     inits: list[str] = []
     seen: dict[str, str] = {}
+    almond: tuple[str, str] | None = None  # fields of the first eye with lid_curves
 
     for slug, rel, d in rows:
         raw = (ROOT / rel).read_text(encoding="utf-8", errors="replace")
@@ -255,14 +262,28 @@ constexpr unsigned EYE_GALLERY_MAX_SCREEN_H = {max_sh};
   }}"""
         )
 
+        if not almond and pre + "lid_curves" in tables and d["SCREEN_WIDTH"] == 240:  # FX_SIZE
+            almond = f"""
+    .iris_width = {d["IRIS_WIDTH"]},
+    .iris_height = {d["IRIS_HEIGHT"]},""", f"""
+    .lid_shade = {d["LID_SHADE"]},
+    .lid_drop_min = {d["LID_DROP_MIN"]},
+    .lid_drop_max = {d["LID_DROP_MAX"]},
+    .lid_curves = {tables[pre + "lid_curves"]},
+    .polar = {tables[pre + "polar"]},"""
+
     for name, fx in FX:
+        if name in FX_ALMOND and not almond:
+            print(f"error: {name} needs an almond eye in SPECS", file=sys.stderr)
+            return 1
+        size, shape = almond if name in FX_ALMOND else ("", "")
         inits.append(
             f"""  {{
     .name = "{name}",
     .screen_w = FX_SIZE,
-    .screen_h = FX_SIZE,
+    .screen_h = FX_SIZE,{size}
     .iris_min = 90,
-    .iris_max = 130,
+    .iris_max = 130,{shape}
     .fx = {fx},
   }}"""
         )

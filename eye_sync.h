@@ -20,9 +20,10 @@
 #define EYE_SYNC_TYPE_ANIM_PULSE 3u
 // 4 was the brightness.
 #define EYE_SYNC_TYPE_CLOCK      5u
-#define EYE_SYNC_TYPE_PUSH       6u
+// 6 was a push without holding.
+#define EYE_SYNC_TYPE_SPIN       7u
 
-#define EYE_SYNC_WIRE_MAX        12u
+#define EYE_SYNC_WIRE_MAX        16u
 
 #define EYE_SYNC_FLAG_TAP      0x01u  // bit 0: tap-triggered (else heartbeat)
 
@@ -62,14 +63,15 @@ struct __attribute__((packed)) EyeSyncMsgClock {
 };
 static_assert(sizeof(EyeSyncMsgClock) == 12, "EyeSyncMsgClock");
 
-struct __attribute__((packed)) EyeSyncMsgPush {
+struct __attribute__((packed)) EyeSyncMsgSpin {
   uint8_t  magic[4];
-  uint8_t  msg_type;   // EYE_SYNC_TYPE_PUSH
-  int8_t   turns;      // as in fx_push()
-  uint8_t  reserved[2];
-  uint32_t start_ms;   // LE, eye_sync_clock_ms() at the push
+  uint8_t  msg_type;   // EYE_SYNC_TYPE_SPIN
+  uint8_t  held;       // these are the fields of FxSpin
+  int16_t  speed;      // LE, 1/4096 turns per second
+  uint32_t t;          // LE
+  int32_t  angle;      // LE, 1/65536 turns
 };
-static_assert(sizeof(EyeSyncMsgPush) == 12, "EyeSyncMsgPush");
+static_assert(sizeof(EyeSyncMsgSpin) == EYE_SYNC_WIRE_MAX, "EyeSyncMsgSpin");
 
 // --- Public API ------------------------------------------------------------
 // All functions are no-ops when EYE_SYNC_ENABLE == 0.
@@ -91,8 +93,9 @@ void eye_sync_tick(void);
  *  EYE_SYNC_FLAG_TAP flag and resets the race-guard timer. */
 void eye_sync_broadcast_index(uint8_t idx);
 
-/** Broadcast a LOCAL push, see fx_push(). */
-void eye_sync_broadcast_push(uint32_t start_ms, int8_t turns);
+/** Let the other display follow a LOCAL touch: fx_spin_state(). Call it about every
+ *  30 ms while the picture is held and once when it is let go. */
+void eye_sync_broadcast_spin(void);
 
 /** Milliseconds that run in step on both boards (a few ms apart): the left eye's
  *  millis(). Just millis() until the right eye has heard from the left one. */

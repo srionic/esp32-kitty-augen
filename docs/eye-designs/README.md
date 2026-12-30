@@ -23,6 +23,7 @@ starting point: the designs in the firmware have moved on (`fx_eyes.cpp`, projec
 | 11 | Schallplatte | Turning record with a label | very good | `vinyl` |
 | 12 | Acid-Plasma | Flowing acid colors | very good | `acid` |
 
-Added later: `sticker` and `sticker_black`, the collective's logo.
+Added later: `sticker` and `sticker_black`, the collective's logo, and `trippy`, the same as a morphing neon sign, and `disco_grin`,
+the cat whose grin turns into a mirror ball.
 
 Next steps: [audio-reactive follow-ups](../audio-reactive-followups.md).
