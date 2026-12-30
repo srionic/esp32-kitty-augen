@@ -178,10 +178,9 @@ with the present version on the desktop:
 - The beat grid was right in all: 99 to 100 % on time. Peaks at least 23 dB below full scale.
 - **Weak:** the count. In `Rave` the 1 is known 1 to 10 % of the time, from the file as well; in `Dusty`
   it is right only 70 % when known.
-- The present version runs on the display, but **has not been tried live with music yet**.
-- **Connection lost:** the recording of `Ocean Drive` ends after 30 s, and some minutes later the board
-  vanished from USB during a test without music. Cable, power or firmware: not known yet. The boot
-  line now tells the reset reason, and `play` stops with a message.
+- **Live with the present version:** `Ocean Drive`, five minutes, held back and not used for any
+  threshold. All 4 gaps, all 3 drops (0.4 beats after the first kick), nothing false, the count
+  known 69 % of the time and then always right, 1 jump. Only one track so far.
 - Recordings made before 23:30 that day can begin with seconds of silence too much (fixed).
 
 **The labels** are from [Raveform](https://mir-aidj.github.io/raveform/) (CC BY 4.0): drops and

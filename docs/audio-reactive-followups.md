@@ -32,9 +32,9 @@ Tasks:
       phrase (1-32), see [measurements](../tools/mic_test/README.md#missing-kick-drops-and-the-count-1-32).
       There is no separate "break": the eyes should sink deeper with `depth`, the longer the kick is
       missing, and wake up the stronger
-- [x] The same with the microphones in the cat, at moderate volume: 8 of 9 drops, see
+- [x] The same with the microphones in the cat, at moderate volume, live and on recordings, see
       [measurements](../tools/mic_test/README.md#with-the-microphones-in-the-cat)
-- [ ] Try the reworked version live with music
+- [x] Reworked version tried live with one track: all gaps and drops, nothing false
 - [ ] Find the 1 sooner
 - [ ] Record or log at the DJ booth, the cat mounted directly above the subwoofer. Open
       questions: does the microphone clip, does the vibration disturb it, how much gain is right?
