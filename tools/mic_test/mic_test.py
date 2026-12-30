@@ -125,7 +125,7 @@ def delay_of(recording, source):
     a, b = outline(recording), outline(source)
     match = signal.correlate(a, b)
     lags = signal.correlation_lags(len(a), len(b))
-    near = abs(lags) < 4000         # playing starts a second before the recording
+    near = abs(lags) < 10000        # playing starts a second before the recording
     return lags[near][match[near].argmax()] / 1000
 
 
@@ -344,8 +344,12 @@ class Link:
         self.port.write(b"r")               # forget the previous track
         self.port.reset_input_buffer()
         self.data.clear()
+        # The board still holds blocks from before, seconds old. Let them pass.
+        end = time.time() + 0.5
+        while time.time() < end:
+            self.feed(self.port.read(8192))
         self.blocks, self.lines = {}, []
-        end = time.time() + seconds
+        end = time.time() + seconds - 0.5
         while time.time() < end:
             self.feed(self.port.read(8192))
         return self.sound()

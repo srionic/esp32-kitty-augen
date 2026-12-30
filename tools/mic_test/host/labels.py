@@ -60,11 +60,13 @@ def compare(label, found, shift=0.0, seconds=np.inf):
     inside = (part >= 0) & (count[:, 0] < end)
     count, part = count[inside], part[inside]
     true = np.round((count[:, 0] - at[part]) / beat).astype(int) % 32 + 1
+    steps = count[1:, 1] != count[:-1, 1] % 32 + 1      # the count did not just go on
     return {"drops": delays(drops, found["D"]), "soft": delays(soft, found["D"]),
             "breaks": delays(breaks, found["X"]),
             "false_drops": false(found["D"], drops + soft + others),
             "false_breaks": false(found["X"], breaks),
             "known": count[:, 2] == 1, "right": count[:, 1] == true,
+            "jumps": int(steps.sum()),
             "minutes": (end - max(0, at[0])) / 60}
 
 
@@ -78,8 +80,9 @@ def line(results):
     return (f"{share('drops'):>13}{sum(len(r['false_drops']) for r in results):7}"
             f"{share('soft'):>15}{share('breaks'):>15}{sum(len(r['false_breaks']) for r in results):7}"
             f"{100 * known.mean():9.0f}%{100 * right[known].mean() if known.any() else 0:8.0f}%"
+            f"{sum(r['jumps'] for r in results):8}"
             f"{sum(r['minutes'] for r in results):7.0f}")
 
 
 HEADER = (f"{'':44}{'drops':>13}{'false':>7}{'without break':>15}{'breaks':>15}{'false':>7}"
-          f"{'1 known':>10}{'right':>9}{'min':>7}")
+          f"{'1 known':>10}{'right':>9}{'jumps':>8}{'min':>7}")

@@ -26,6 +26,8 @@ void SongStructure::reset() {
   judged_ = true;
   beat_ = gone_since_ = -1;
   gone_ = back_ = played_ = one_ = 0;
+  was_known_ = false;
+  move_wait_ = 0;
 }
 
 const SongOutput &SongStructure::process(const BeatOutput &in) {
@@ -144,7 +146,7 @@ void SongStructure::judge_beat() {
   if (back_ == 0) return;
   const long first = beat_ - back_ + 1;               // the first kick after the break
   const bool on_grid = out_.count_known && ((first - one_) % 8 + 8) % 8 == 0;
-  if (back_ < (on_grid ? 1 : tuning.drop_confirm)) return;
+  if (back_ < (on_grid || level > tuning.drop_strong ? 1 : tuning.drop_confirm)) return;
   const long length = first - gone_since_;
   out_.in_break = false;
   out_.break_beats = 0;
@@ -193,11 +195,22 @@ void SongStructure::place_grid() {
   for (int i = 0; i < 32; i++) {
     if (places_[i] > places_[best]) best = i;
   }
+  // The place of the 1 only moves when another one is clearly better. Every sound that comes
+  // in is a hint for its own beat; without this the count would start again there each time.
+  const float ratio = was_known_ ? tuning.move_ratio_known : tuning.move_ratio;
+  const bool better = best != one_ && places_[best] > tuning.move_score &&
+                      places_[best] > ratio * places_[one_];
+  move_wait_ = better ? move_wait_ + 1 : 0;
+  if (better && move_wait_ >= (was_known_ ? tuning.move_after_known : 1)) {
+    one_ = best;
+    was_known_ = false;
+    move_wait_ = 0;
+  }
   float other = 0;
   for (int i = 0; i < 32; i++) {
-    const int apart = (i - best + 32) % 32;
+    const int apart = (i - one_ + 32) % 32;
     if (apart > 2 && apart < 30) other = fmaxf(other, places_[i]);
   }
-  out_.count_known = places_[best] > tuning.known_score && places_[best] > tuning.known_ratio * other;
-  one_ = best;
+  out_.count_known = places_[one_] > tuning.known_score && places_[one_] > tuning.known_ratio * other;
+  if (out_.count_known) was_known_ = true;
 }

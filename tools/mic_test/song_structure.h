@@ -31,12 +31,17 @@ struct SongTuning {
   float break_after_1  = 2;      // the same from the 1 of a phrase on
   float fill_from      = 16;     // a kick that stops this far into the phrase is a fill at first
   float drop_min_break = 20;     // beats; after a shorter gap the kick is just back
-  float drop_confirm   = 3;      // kicks before a drop off the 8-beat grid counts
+  float drop_confirm   = 2;      // kicks before a drop off the 8-beat grid counts
+  float drop_strong    = 0.9f;   // of the usual strength: such a kick needs no second one
   float place_memory   = 256;    // beats
   float drop_weight    = 40;     // of a drop as a hint for the 1, in dB of level change
   float band_max       = 12;     // dB of change that count per band
   float change_min     = 6;      // dB, summed over the bands; less is no hint
   float change_max     = 24;
+  float move_score     = 15;     // hints another place needs before the 1 may move there
+  float move_ratio     = 1.4f;   // and that many times those of the present 1
+  float move_ratio_known = 1.05f;    // the same once the 1 has been known,
+  float move_after_known = 4;        // and for so many beats in a row
   float known_score    = 20;
   float known_ratio    = 1.4f;   // best place against the best other one
 };
@@ -74,5 +79,7 @@ private:
   long     gone_since_;
   float    places_[32];               // hints for the 1 by beat number modulo 32
   int      one_;                      // place of the 1
+  int      move_wait_;                // beats for which another place has been better
+  bool     was_known_;                // the count has been known with this 1
   SongOutput out_;
 };
