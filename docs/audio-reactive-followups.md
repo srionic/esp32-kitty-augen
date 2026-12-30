@@ -30,7 +30,9 @@ Tasks:
       detector in the sketch, shown on the display
 - [x] Works on the desktop with 50 labelled tracks: breaks, drops and the beat within the phrase
       (1-32), see [measurements](../tools/mic_test/README.md#breaks-drops-and-the-count-1-32)
-- [ ] The same with the microphones of the display
+- [x] The same with the microphones in the cat, at moderate volume: 6 of 7 drops, see
+      [measurements](../tools/mic_test/README.md#with-the-microphones-in-the-cat)
+- [ ] Fewer false breaks (listen to them first), find the 1 sooner
 - [ ] Record or log at the DJ booth, the cat mounted directly above the subwoofer. Open
       questions: does the microphone clip, does the vibration disturb it, how much gain is right?
       Enough sound gets into the head (tested 2026-12-30)

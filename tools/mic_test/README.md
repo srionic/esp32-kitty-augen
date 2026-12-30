@@ -109,25 +109,29 @@ are called `table` by mistake. How the cat stood to the speaker was not written 
 
 ## Breaks, drops and the count 1-32
 
-`song_structure.cpp` sits on top of the beat detector and hears only the past. **Desktop only so
-far, not tried with the microphones.**
+`song_structure.cpp` sits on top of the beat detector and hears only the past. Tuned and measured
+on the desktop, tried with [the microphones in the cat](#with-the-microphones-in-the-cat).
 
 - **Break:** the kick (bass hits times bass energy) falls under 62 % of its usual strength and stays
   away. Kicks that stop in the second half of a phrase are mostly fills, so it waits for the next 1.
-- **Drop:** the kick is back after at least 20 beats. Reported 0.4 beats (0.2 s) after the first kick,
-  two beats later if that kick does not fall on the 8-beat grid.
+- **Drop:** the kick is back after at least 20 beats. Mostly reported 0.3 to 0.4 beats (0.2 s) after
+  the first kick, one beat later if that kick is weak and off the 8-beat grid.
 - **Count:** changes in level over 1, 2, 4 and 8 beats vote for a place in the phrase of 32. In a
-  break an own clock goes on, because the beat grid gets pulled away by basses and chords.
+  break an own clock goes on, because the beat grid gets pulled away by basses and chords. The 1
+  only moves when another place is clearly better; otherwise every new sound restarts the count.
 
 Measured with 50 tracks (120-130 BPM), 24 of them by other artists and never used for tuning:
 
-| | drops | false | breaks | false | 1 known | right when known |
-|-|-------|-------|--------|-------|---------|------------------|
-| 26 tracks for tuning | 62 of 63 | 2 | 61 of 72 | 41 | 84 % | 92 % |
-| **24 held back** (170 min) | **43 of 48** | **4** | **50 of 59** | **30** | **76 %** | **93 %** |
-| held back, club noise | 48 of 48 | 3 | 53 of 59 | 32 | 76 % | 89 % |
-| held back, 96-102 BPM | 38 of 48 | 4 | 44 of 59 | 39 | 73 % | 88 % |
-| held back, 132-141 BPM | 45 of 48 | 2 | 50 of 59 | 35 | 74 % | 92 % |
+| | drops | false | breaks | false | 1 known | right when known | jumps |
+|-|-------|-------|--------|-------|---------|------------------|-------|
+| 26 tracks for tuning (181 min) | 62 of 63 | 2 | 61 of 72 | 41 | 84 % | 91 % | 53 |
+| **24 held back** (170 min) | **43 of 48** | **5** | **50 of 59** | **30** | **76 %** | **93 %** | **81** |
+| held back, club noise | 48 of 48 | 2 | 53 of 59 | 32 | 75 % | 88 % | 69 |
+| held back, 96-102 BPM | 37 of 48 | 5 | 44 of 59 | 39 | 72 % | 89 % | 91 |
+| held back, 132-141 BPM | 46 of 48 | 2 | 50 of 59 | 34 | 74 % | 92 % | 76 |
+
+`jumps`: how often the count did not just go on. The price for few of them: a wrong guess is
+corrected later, over all beats of the held back tracks 75 % are right instead of 78 %.
 
 An event counts from one beat before to eight beats after the label.
 
@@ -141,6 +145,23 @@ An event counts from one beat before to eight beats after the label.
 ```bash
 uv run tools/mic_test/mic_test.py labels --conditions clean,club     # --tracks for each one
 ```
+
+### With the microphones in the cat
+
+2026-12-30, cat leaning against the speaker, display in front of the woofer, gain 12 dB, first five
+minutes of four held back tracks:
+
+| | drops | false | latest drop | breaks | false | 1 known | right when known | jumps |
+|-|-------|-------|-------------|--------|-------|---------|------------------|-------|
+| first version, on the display | 6 of 7 | 0 | 2.3 beats | 5 of 8 | 8 | 47 % | 88 % | 93 |
+| present version, on the same recordings | 6 of 7 | 1 | 0.3 beats | 5 of 8 | 9 | 44 % | 86 % | 18 |
+
+- Present version live on the display, only `Crossfade` from 1:00 to 3:50: both drops after 0.3 beats,
+  both breaks, nothing false, 2 jumps.
+- The beat grid was right in all four: 99 to 100 % on time. Peaks at least 23 dB below full scale.
+- **Weak:** `Rave` (1 known only 1 to 10 % of the time, from the file as well) and `Dusty` (right only
+  70 %, one drop missed that is found in the file).
+- Recordings made before 23:30 that day can begin with seconds of silence too much (fixed).
 
 **The labels** are from [Raveform](https://mir-aidj.github.io/raveform/) (CC BY 4.0): drops and
 breakdowns set by hand for 1,423 tracks, without sound. `recordings/raveform_labels.json` holds the
