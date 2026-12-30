@@ -52,6 +52,7 @@ static uint32_t        s_spin_end_ms = 0;
 static uint32_t        s_spin_tx_ms = 0;
 static uint32_t        s_touch_start_ms = 0;
 static int             s_far_dx = 0;          // furthest sideways since s_touch_x0
+static bool            s_follow = false;      // the picture follows the finger already
 static uint32_t        s_down_ms = 0;         // finger down
 static bool            s_still = false;       // it has not moved since
 static uint32_t        s_last_touch_ms = 0;   // latest point
@@ -97,11 +98,18 @@ static float spin_turns(int16_t x, int16_t y) {
 
 // Next to turning, a swipe is what hardly turns the picture: sideways through the middle.
 // Along the upper or lower edge the same movement turns it.
-static constexpr int      kSwipeMin    = 80;   // pixels, about 8 mm
+static constexpr int      kSwipeMin    = 60;   // pixels, about 6 mm; the first ones are often missed
 static constexpr int      kSwipeBand   = 80;   // pixels above and below the middle
+static constexpr int      kSwipeStart  = 10;   // pixels until the direction shows
 static constexpr int      kSwipeBack   = 25;   // pixels; going back further is scratching
 static constexpr uint32_t kSwipeRestMs = 250;
 static constexpr uint32_t kSwipeMaxMs  = 500;
+
+// Whether the way of the finger to x, y has the direction and the place of a swipe.
+static bool swipe_shaped(int x, int y) {
+  return abs(x - s_touch_x0) > abs(y - s_touch_y0) * 2 &&
+         abs((s_touch_y0 + y) / 2 - PANEL_WIDTH / 2) <= kSwipeBand;
+}
 
 // Whether the finger, still on the glass, does something that no swipe does.
 static bool swipe_ruled_out(int dx, uint32_t now) {
@@ -120,11 +128,9 @@ static bool swipe_ruled_out(int dx, uint32_t now) {
 
 // Whether the whole way of the finger, now lifted, was a swipe.
 static bool was_swipe(void) {
-  const int dx = s_touch_x - s_touch_x0, dy = s_touch_y - s_touch_y0;
   // Reports go on for about 60 ms after lifting.
-  return s_last_report_ms - s_touch_start_ms <= kSwipeMaxMs + 60 && abs(dx) >= kSwipeMin &&
-         abs(dx) > abs(dy) * 2 &&
-         abs((s_touch_y0 + s_touch_y) / 2 - PANEL_WIDTH / 2) <= kSwipeBand;
+  return s_last_report_ms - s_touch_start_ms <= kSwipeMaxMs + 60 &&
+         abs(s_touch_x - s_touch_x0) >= kSwipeMin && swipe_shaped(s_touch_x, s_touch_y);
 }
 
 static bool spin_active(void) {
@@ -213,6 +219,7 @@ static void touch_poll_once(void) {
     s_touch_side     = px < PANEL_WIDTH / 2 ? -1 : 1;
     s_touch_start_ms = now;
     s_far_dx         = 0;
+    s_follow         = again;
     if (menu_visible()) {
       s_pending_tap   = true;
       s_gesture_state = GestureState::DONE;
@@ -238,15 +245,21 @@ static void touch_poll_once(void) {
   }
 
   if (spin_active()) {
-    fx_spin_move(eye_sync_clock_ms(), spin_turns(px, py));
+    // The picture rests as long as this may become a swipe, or it would turn before the
+    // style changes.
+    if (s_gesture_state == GestureState::SPIN ||
+        ((abs(dx) > kSwipeStart || abs(dy) > kSwipeStart) && !swipe_shaped(px, py))) {
+      s_follow = true;
+    }
+    const float turns = spin_turns(px, py);
+    fx_spin_move(eye_sync_clock_ms(), s_follow ? turns : 0);
     s_touch_x = px;
     s_touch_y = py;
   }
 
   if (s_gesture_state == GestureState::PENDING) {
     if (can_spin) {
-      // Whether it was a swipe is decided when the finger lifts; until then the picture
-      // follows it.
+      // Whether it was a swipe is decided when the finger lifts.
       if (swipe_ruled_out(dx, now)) {
         s_gesture_state = GestureState::SPIN;
       }
