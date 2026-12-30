@@ -387,14 +387,18 @@ Measured on the left board (2026-12-30) with `RENDER_PROFILE` 1, 5 seconds per e
 | `disco_grin` | 25.1 FPS | **34.5 FPS** | 31.1 ms | 3.1 ms | 28.1 ms |
 | `cat_tunnel` | 20.7 FPS | **29.2 FPS** | 45.9 ms | 2.2 ms | 37.5 ms |
 | `kitties` | 19.2 FPS | **25.4 FPS** | 42.3 ms | 11.4 ms | 32.1 ms |
-| `aurora` | 14.0 FPS | **14.0 FPS** | 73.7 ms | 8.8 ms | 52.2 ms |
+| `aurora` | 14.0 FPS | **18.8 FPS** | 55.7 ms | 8.8 ms | 52.2 ms |
 | `liquid_chrome` | 16.8 FPS | **20.6 FPS** | 53.2 ms | 23.7 ms | 25.9 ms |
 | `dragon_awakening` | 16.4 FPS | **25.5 FPS** | 42.3 ms | 2.8 ms | 48.1 ms |
-| `storm` | 25.7 FPS | **25.5 FPS** | 42.4 ms | 3.5 ms | 25.6 ms |
+| `storm` | 25.7 FPS | **35.5 FPS** | 31.1 ms | 3.5 ms | 25.6 ms |
 | `dmt` | 16.3 FPS | **23.9 FPS** | 45.7 ms | 3.4 ms | 48.0 ms |
-| `plasma` | 20.8 FPS | **20.7 FPS** | 50.7 ms | 17.7 ms | 16.2 ms |
+| `plasma` | 20.8 FPS | **23.8 FPS** | 43.5 ms | 17.7 ms | 16.2 ms |
 
-`aurora`, `plasma` and `storm` draw 12 lines ahead into a strip. Since `feat/dual-core-strips` each core has its own strip and gets the lines in blocks of that size (`fx_block_lines()`). **Their rows in the table are older: one core, strips of 24 lines.** Not measured on a board yet; estimated for `aurora`: about 21 FPS. The buffer for finished lines holds three blocks, which costs 19 KB more RAM than before; a smaller `RENDER_STRIP_LINES` (8) saves 11 KB of it and costs some speed. `kaleido`, `acid` and `liquid_chrome` are limited by their prepare step. Selecting `symbols` or `vinyl` takes one slow frame (about 130 and 75 ms), because their tables are computed then. `glitch_almond` keeps its iris in PSRAM (161 KB).
+`aurora`, `plasma` and `storm` draw 12 lines ahead into a strip. Each core has its own strip and gets the lines in blocks of that size (`fx_block_lines()`). Their times for one core are from before, with strips of 24 lines. `disco_grin` and `cat_tunnel` vary by about 5 FPS with the picture.
+
+The buffer for finished lines holds three blocks. With it, 20 KB of internal RAM are free while WiFi and the pair sync run (19 KB at the lowest; 39 KB before these blocks). If that gets too tight, `RENDER_STRIP_LINES` 8 saves 11 KB and costs some speed.
+
+`kaleido`, `acid` and `liquid_chrome` are limited by their prepare step. Selecting `symbols` or `vinyl` takes one slow frame (about 130 and 75 ms), because their tables are computed then. `glitch_almond` keeps its iris in PSRAM (161 KB).
 
 Where the time goes with `cheshire_almond`, in ms per frame ("before" is commit `22616c6`; with both cores, "render" is only the waiting for lines that are not ready):
 
