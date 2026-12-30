@@ -281,8 +281,9 @@ static bool spin_lost(uint32_t t) {
 // Angle at time t. own(t): the design's own movement on this display. mirrored: the
 // displays turn against each other. settle: seconds per turn to find back to it. pause: if
 // given, the own movement only goes on at the first pause(time) after the momentum is gone.
+// glide: seconds that the momentum lasts longer.
 static float spin_target(uint32_t t, float (*own)(uint32_t), bool mirrored, float settle,
-                         uint32_t (*pause)(uint32_t)) {
+                         uint32_t (*pause)(uint32_t), float glide) {
   float angle = own(t);
   if (s_sp.mode != SPIN_OFF) {
     const float sign = mirrored && s_sp.remote ? -1 : 1;
@@ -296,7 +297,7 @@ static float spin_target(uint32_t t, float (*own)(uint32_t), bool mirrored, floa
       // Relative to the own movement, so that the record does not stop first.
       const float drive = pause ? 0 : wrap(own(s_sp.t + 10) - own(s_sp.t - 10)) * 50;
       const float speed = sign * s_sp.speed - drive;
-      float run = 0.6f + 0.8f * fabsf(speed);  // seconds until the momentum is gone
+      float run = 0.6f + glide + 0.8f * fabsf(speed);  // seconds until the momentum is gone
       float way = speed * run / 3;             // turns until then
 
       uint32_t from  = s_sp.t;  // the own movement goes on
@@ -352,8 +353,8 @@ static float spin_show(uint32_t t, bool circle, Target target) {
 }
 
 static float spin_angle(uint32_t t, float (*own)(uint32_t), bool mirrored, float settle,
-                        uint32_t (*pause)(uint32_t) = nullptr) {
-  const auto target = [=](uint32_t at) { return spin_target(at, own, mirrored, settle, pause); };
+                        uint32_t (*pause)(uint32_t) = nullptr, float glide = 0) {
+  const auto target = [=](uint32_t at) { return spin_target(at, own, mirrored, settle, pause, glide); };
   if (s_sp.news && s_sp.first) {
     s_sp.first = false;
     s_sp.apart = 0;
@@ -1855,7 +1856,7 @@ static inline uint16_t trippy_px(const Px& p) {
 // after ring, without end. The rings are ellipses around the slit (elliptic coordinates:
 // a conformal map, so the cats only change their size, not their shape). That map, bent
 // by a few waves, is computed for a coarse grid once per frame; the pixels in between are
-// interpolated. A finger stirs the swarm.
+// interpolated. A finger turns the swarm around the pupil.
 
 static constexpr int KIT_RINGS = 10;  // more than ever fit on the glass
 
@@ -1868,6 +1869,8 @@ static struct {
   uint16_t flow;
   int32_t  pupil;                 // its edge, in the units of KitNode.u
   uint8_t  rim_hue;
+  float    rot, speed;  // by touch, clockwise turns (per second)
+  uint32_t rot_t;
 } s_ki;
 
 static float kit_distance(int step) { return step * 0.012f + step * step * 0.0004f; }
@@ -1976,7 +1979,17 @@ static void kitties_prepare(void) {
 static void kitties_begin(const FxFrame& f) {
   if (!s_ki.ready) kitties_prepare();
   const uint32_t t    = f.t;
-  const Wobble   push = wobble(t);
+
+  // Turned by touch: it rolls on for long, and finds back so slowly (40 s per turn) that it
+  // does not feel like a spring. While it turns fast, the middle lags behind a little.
+  const float   rot = spin_angle(t, [](uint32_t) { return 0.0f; }, true, 40, nullptr, 1);
+  const int32_t ms  = (int32_t)(t - s_ki.rot_t);
+  if (ms < 0 || ms > 500) s_ki.speed = 0;
+  else if (ms > 0) s_ki.speed += (wrap(rot - s_ki.rot) * 1000 / ms - s_ki.speed) * (1 - expf(-ms / 150.0f));
+  s_ki.rot   = rot;
+  s_ki.rot_t = t;
+  const float drag   = 0.13f * soft_limit(s_ki.speed);
+  const float energy = fabsf(soft_limit(s_ki.speed / 2));
 
   // Every 14 s something bigger, in turn: a swirl, or the cats fade ring by ring until
   // only their eyes and grins are left.
@@ -1991,14 +2004,13 @@ static void kitties_begin(const FxFrame& f) {
   s_ki.pupil   = (int32_t)(wide * 65536 / (2 * kPi));
   s_ki.rim_hue = (uint8_t)(int)(cycle(t, 5000) * 256);
 
-  // Outward one ring in 2.4 s, breathing: sometimes it almost stops.
+  // Outward one ring per second, sometimes a bit faster or slower.
   const float breath = 0.33f * fsin(cycle(t, 9100));
-  s_ki.flow = (uint16_t)(int32_t)(cycle(t, 2400 * KIT_N) * 65536 + (breath + 0.8f * push.energy) * 65536 / KIT_N);
+  s_ki.flow = (uint16_t)(int32_t)(cycle(t, 1000 * KIT_N) * 65536 + (breath + 0.5f * energy) * 65536 / KIT_N);
 
-  const float melt = 3 + 5 * wander(t, 4900, 401) + 9 * push.energy;
+  const float melt = 3 + 5 * wander(t, 4900, 401) + 5 * energy;
   const float w0 = cycle(t, 5300), w1 = cycle(t, 6700), w2 = cycle(t, 4100), w3 = cycle(t, 7900);
   const float swirl = 0.10f * fsin(cycle(t, 12700)) + 0.85f * wind;
-  const float stir  = -push.swing * s_side;  // clockwise is the same on the glass, not in the mirrored map
   for (int i = 0; i < KIT_NODES; i++) {
     for (int j = 0; j < KIT_NODES; j++) {
       const float x0 = i * 2.0f * KIT_GRID - FX_SIZE, y0 = FX_SIZE - j * 2.0f * KIT_GRID;
@@ -2015,14 +2027,14 @@ static void kitties_begin(const FxFrame& f) {
       const float v  = atan2f(across * ch, along * sh) / (2 * kPi);
       KitNode& n = s_mem.kit.node[i][j];
       n.u    = (uint16_t)(u * 65536);
-      n.v    = (uint16_t)(int32_t)((v + (swirl + 0.9f * stir) * u + 0.10f * stir) * 65536);
+      n.v    = (uint16_t)(int32_t)((v + swirl * u - (rot - drag * (1 - u / 0.28f)) * s_side) * 65536);
       n.size = (uint16_t)min(focus * sqrtf(d1 * d2) * (kPi / KIT_N) * 256, 65535.0f);
     }
   }
 
   const int   first = (uint16_t)(s_ki.pupil - s_ki.flow) * KIT_N >> 16;
   const float into  = ((uint16_t)(s_ki.pupil - s_ki.flow) * KIT_N & 0xFFFF) / 65536.0f;
-  const float hue   = cycle(t, 15000) + 0.3f * push.energy;
+  const float hue   = cycle(t, 15000) + 0.15f * energy;
   const float dance = fsin(cycle(t, 1700));
   for (int k = 0; k < KIT_RINGS; k++) {
     const int   ring = (first + k) % KIT_N;

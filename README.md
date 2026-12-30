@@ -116,7 +116,7 @@ Shows both displays at true scale in the cat head they are built into. It compil
 | Input | Effect |
 |-------|--------|
 | `←` / `→` | Previous / next eye |
-| Mouse drag on a display | Touch: a swipe to the left or right changes the eye; `vinyl`, `sticker` and `disco_grin` can be turned, `trippy` and `kitties` stirred |
+| Mouse drag on a display | Touch: a swipe to the left or right changes the eye; `vinyl`, `sticker`, `disco_grin` and `kitties` can be turned, `trippy` stirred |
 | `↑` / `↓` | Flick the right edge of `vinyl`, `sticker`, `trippy`, `disco_grin` or `kitties` under the mouse |
 | `v` | View: head, eyes close-up, photo, both panels, raw panel orientation |
 | `a` | Ambient light: room, dusk, night |
@@ -216,13 +216,13 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 | `sticker_black` | The same on black, only the grin glitters (not in the firmware, commented out in `FX`) |
 | `trippy` | The logo as a neon sign in changing colors: it melts and ripples, the outline echoes outward, the pupils change shape (slit, star, disk, heart, X). Every 12 seconds something bigger, in turn: a swirl, or the cat fades until only eyes and grin are left. A finger stirs it |
 | `disco_grin` | The cat of the sticker with a mirror ball in its mouth, its tiles look like teeth. Every 24 seconds it tears the mouth open, further with every jerk, until only the ball is left and turns for about 8 seconds; then the mouth snaps shut and the cat winks. Colored stars twinkle around it; can be turned by touch |
-| `kitties` | About a hundred small neon cats stream out of a slit pupil in rings and grow on the way, without end, in two rainbow arms. Neighboring rings turn against each other, the heads sway, single cats wink, some have hearts or crosses for eyes, and all close their eyes when the big eye blinks. Every 14 seconds something bigger, in turn: a swirl, or the cats fade ring by ring until only eyes and grins are left. A finger stirs them |
+| `kitties` | About a hundred small neon cats stream out of a slit pupil in rings and grow on the way, without end, in two rainbow arms. Neighboring rings turn against each other, the heads sway, single cats wink, some have hearts or crosses for eyes, and all close their eyes when the big eye blinks. Every 14 seconds something bigger, in turn: a swirl, or the cats fade ring by ring until only eyes and grins are left. A finger turns them around the pupil |
 
 Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that both boards share. **To add a design:** write a begin function (once per frame) and a pixel function (integers and table lookups only, it runs about 45,000 times per frame), add an `FxId`, a `case` in `fx_begin_frame()` and an entry in `k_designs`, and add a line to `FX` in `tools/gen_eye_gallery_bundles.py`.
 
-**Turning by touch:** `vinyl`, `disco_grin` and the `sticker` designs can be turned like a record. A finger on the display stops the picture, it follows the finger around the middle in any direction, and when it is let go it keeps the speed (after a fast flick even more) and slows down. After that it finds back to its own movement: the record almost unnoticeably, the cat by rolling to its next stop, `disco_grin` by turning upright again. The other display follows by radio, the record in the same direction, the cat mirrored. When the two cats were not mirrored at that moment, the other one turns from the angle it had.
+**Turning by touch:** `vinyl`, `disco_grin`, `kitties` and the `sticker` designs can be turned like a record. A finger on the display stops the picture, it follows the finger around the middle in any direction, and when it is let go it keeps the speed (after a fast flick even more) and slows down. After that it finds back to its own movement: the record almost unnoticeably, the cat by rolling to its next stop, `disco_grin` by turning upright again, `kitties` rolls on longest and drifts back unnoticed. The other display follows by radio, the record in the same direction, the cat mirrored. When the two cats were not mirrored at that moment, the other one turns from the angle it had.
 
-`trippy` and `kitties` do not spin: the finger pulls the picture into a swirl and melts it, and when it is let go it swings back and forth like jelly until it rests.
+`trippy` does not spin: the finger pulls its middle into a swirl and melts it, and when it is let go it swings back and forth like jelly until it rests.
 
 - **Changing the eye** on these designs takes a quick, clearly horizontal swipe right after touching the display. Everything else turns the picture, also a sideways movement after resting for a quarter of a second.
 - **Where it is:** the gesture in `touch_poll_once()` and `spin_turns()` in `eye_gallery.cpp`, the movement in `spin_target()` in `fx_eyes.cpp`. `spin_boost()` gives fast flicks more speed than the finger had; the constants 0.6 and 0.8 in `spin_target()` set how long the momentum lasts.

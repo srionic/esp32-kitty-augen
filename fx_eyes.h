@@ -41,8 +41,7 @@ struct FxFrame {
 /** Prepare one frame. Call before the lines of that frame. */
 void fx_begin_frame(uint8_t fx, const FxFrame& f);
 
-/** True for designs that can be turned by touch like a record, or stirred (FX_TRIPPY,
- *  FX_KITTIES). */
+/** True for designs that can be turned by touch like a record, or stirred (FX_TRIPPY). */
 bool fx_can_spin(uint8_t fx);
 
 // Turning by touch. The finger holds the picture and moves it; letting go leaves it with
