@@ -37,7 +37,10 @@ static_assert(EYE_GALLERY_MAX_SCREEN_W <= RENDER_WIDTH,
 static_assert(EYE_GALLERY_MAX_SCREEN_H <= RENDER_HEIGHT,
               "v2a assumes source asset height <= render/panel height");
 
-#define DISPLAY_BRIGHTNESS 200
+// Both after every start, until they are changed in the menu (settings.h).
+#define DISPLAY_BRIGHTNESS 100  // percent
+#define EYE_AUTO_CHANGE_S  120  // the next eye after so many seconds without a touch; a
+                                // value of k_auto_change_s in settings.cpp, 0 = never
 
 // CST9217 touch support. Requires SensorLib (arduino-cli lib install SensorLib).
 // Set to 0 to build without touch (serial 'n' still cycles the gallery).
@@ -81,10 +84,11 @@ static_assert(PANEL_WIDTH == PANEL_HEIGHT,
 
 // --- Eye sync (phase C) ----------------------------------------------------
 // Set EYE_SYNC_ENABLE to 0 for the single-eye fallback build (no WiFi code).
-// Both boards must share the same channel value.
 #define EYE_SYNC_ENABLE         1
-#define EYE_SYNC_CHANNEL        11    // WiFi channel both boards use; for updates over
+#define EYE_SYNC_CHANNEL        11    // WiFi channel both boards use until it is changed
+                                      // in the menu, which saves it; for updates over
                                       // WiFi also the 2.4 GHz channel of the router
+#define EYE_SYNC_COUNTRY        "DE"  // radio rules: channels 1 to 13
 #define EYE_SYNC_HEARTBEAT_MS   2000  // heartbeat interval per board
 #define EYE_SYNC_RACE_GUARD_MS  500   // ignore inbound for this window after local tap
 #define EYE_SYNC_LOG            0     // 0 = silent; 1 = serial diagnostics

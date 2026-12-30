@@ -21,6 +21,12 @@ enum RenderPhase : uint8_t {
  *  over when the eye changes, so that a line never mixes two eyes. */
 void render_perf_frame(const char* eye_name);
 
+/** What render_perf_frame() gets while the menu covers the eye. */
+#define RENDER_PERF_MENU "menu"
+
+/** Latest measured frames per second of an eye (not of the menu), 0 = none yet. */
+float render_perf_eye_fps(void);
+
 #if RENDER_PROFILE
 void render_perf_lap(RenderPhase phase);
 #define PERF_LAP(phase) render_perf_lap(phase)

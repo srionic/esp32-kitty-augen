@@ -37,10 +37,11 @@ struct Circle { float cx, cy, r; };
 static const float kLitRatio = 43.8f / 47.0f;
 
 // Look of the AMOLED next to the painted head. ESTIMATES, adjust them by comparing
-// with the real head: at the firmware's default brightness the panel outshines
+// with the real head: at 78 % brightness the panel outshines
 // room light, and its primaries are more saturated than sRGB (assumed here:
 // Display P3). Not applied in the raw view.
 static const float kPanelGlow       = 1.4f;  // 1 = as bright as white paint
+static const float kPanelGlowAt     = 200;   // the brightness (0 .. 255) it was compared at
 static const float kPanelSaturation = 1.2f;  // on top of the wider primaries
 static const float kPanelToSrgb[3][3] = {{1.2249f, -0.2247f, 0}, {-0.0420f, 1.0419f, 0}, {-0.0197f, -0.0786f, 1.0979f}};
 
@@ -131,6 +132,12 @@ static void link_set(bool up) {
   printf("sim: radio link %s\n", up ? "up" : "DOWN");
 }
 
+static void router_set(uint32_t channel) {
+  s_shm->router = channel;
+  if (channel) printf("sim: home network on channel %u\n", channel);
+  else printf("sim: no home network\n");
+}
+
 // --- View ------------------------------------------------------------------
 
 // Position in the picture the viewer sees -> panel-native position.
@@ -186,7 +193,7 @@ static int update_eye_texture(int side, float target) {
   const uint16_t* fb  = b.fb[b.front & 1];
   const bool      raw = s_view == VIEW_RAW;
   // The panel dims linearly in nits.
-  const float     lum = b.brightness * (raw ? 1 / 255.0f : kPanelGlow / DISPLAY_BRIGHTNESS);
+  const float     lum = b.brightness * (raw ? 1 / 255.0f : kPanelGlow / kPanelGlowAt);
   const int       f   = SDL_max(1, (int)(PANEL_WIDTH / target));
   const int       n   = PANEL_WIDTH / f;
   for (int y = 0; y < n; y++) {
@@ -294,11 +301,13 @@ static const struct { const char *key, *text; } kControls[] = {
     {"drag", "on a display: left/right = eye, other = turn the record or cat, stir trippy"},
     {"<- ->", "previous / next eye"},
     {"up dn", "flick the right edge of the record or cat, or trippy"},
+    {"hold", "mouse still on a display for 3 s: settings menu"},
     {"v", "view (head, eyes, photo, panels, raw)"},
     {"a", "ambient light (room, dusk, night)"},
     {"n", "serial 'n' to the board under the mouse"},
     {"1 2", "reset left / right board"},
     {"l", "radio link on / off"},
+    {"w", "home network: channel 11, channel 6, none"},
     {"f", "board speed / uncapped"},
     {"s", "save eyesim.bmp"},
     {"h", "show / hide this help"},
@@ -427,7 +436,7 @@ static void touch_up(int side) { s_shm->board[side].touch_down = false; }
 
 // Simulated swipes, from the script or the arrow keys.
 // turn != 0: around the middle, in degrees, starting on the right.
-static struct { bool active; int side, x, dx, dy, turn; uint32_t start, ms; } s_swipe;
+static struct { bool active; int side, x, y, dx, dy, turn; uint32_t start, ms; } s_swipe;
 static uint32_t        s_swipe_until = 0;  // swipe and firmware debounce, ticks
 static std::deque<int> s_key_swipes;       // waiting arrow keys: side * 4 + left, right, up, down
 
@@ -437,14 +446,22 @@ static const uint32_t kSwipeMs = 200;
 static void swipe_start(int side, int dir, uint32_t now, int x = PANEL_WIDTH / 2,
                         uint32_t ms = kSwipeMs) {
   const int d = dir % 2 ? 100 : -100;
-  s_swipe = {true, side, dir < 2 ? PANEL_WIDTH / 2 : x, dir < 2 ? d : 0, dir < 2 ? 0 : d, 0, now, ms};
+  s_swipe = {true, side, dir < 2 ? PANEL_WIDTH / 2 : x, PANEL_HEIGHT / 2,
+             dir < 2 ? d : 0, dir < 2 ? 0 : d, 0, now, ms};
   touch_down(side, s_swipe.x, PANEL_HEIGHT / 2);
   s_swipe_until = now + ms + (dir < 2 ? 100 : 0);  // left, right: hold briefly at the end
 }
 
 static void turn_start(int side, int degrees, uint32_t ms, uint32_t now) {
-  s_swipe = {true, side, PANEL_WIDTH * 7 / 8, 0, 0, degrees, now, ms};
+  s_swipe = {true, side, PANEL_WIDTH * 7 / 8, PANEL_HEIGHT / 2, 0, 0, degrees, now, ms};
   touch_down(side, s_swipe.x, PANEL_HEIGHT / 2);
+  s_swipe_until = now + ms;
+}
+
+// A finger that stays where it is.
+static void hold_start(int side, int x, int y, uint32_t now, uint32_t ms) {
+  s_swipe = {true, side, x, y, 0, 0, 0, now, ms};
+  touch_down(side, x, y);
   s_swipe_until = now + ms;
 }
 
@@ -458,7 +475,7 @@ static bool swipe_tick(uint32_t now) {
       touch_move(s_swipe.side, PANEL_WIDTH / 2 + (int)lroundf(r * cosf(a)),
                  PANEL_HEIGHT / 2 + (int)lroundf(r * sinf(a)));
     } else touch_move(s_swipe.side, s_swipe.x + s_swipe.dx * t / (int)s_swipe.ms,
-               PANEL_HEIGHT / 2 + s_swipe.dy * t / (int)s_swipe.ms);
+               s_swipe.y + s_swipe.dy * t / (int)s_swipe.ms);
     if (now >= s_swipe_until) {
       touch_up(s_swipe.side);
       s_swipe.active = false;
@@ -483,6 +500,7 @@ static void on_key(SDL_Keycode key, int hover_side) {
     case SDLK_DOWN: s_key_swipes.push_back(hover_side * 4 + 3); break;
     case SDLK_n: board_serial(hover_side, 'n'); break;
     case SDLK_l: link_set(s_shm->link_down); break;
+    case SDLK_w: router_set(s_shm->router == 11 ? 6 : (s_shm->router ? 0 : 11)); break;
     case SDLK_1: board_reset(EYE_SIDE_LEFT); break;
     case SDLK_2: board_reset(EYE_SIDE_RIGHT); break;
     case SDLK_f: s_shm->frame_us = s_shm->frame_us ? 0 : s_capped_us; break;
@@ -536,8 +554,15 @@ static void script_tick(uint32_t now) {
     int ms = 1000;
     in >> ms;
     turn_start(side, atoi(b.c_str()), (uint32_t)SDL_max(ms, 1), now);
+  } else if (cmd == "hold" && has_side) {
+    const int x = atoi(b.c_str());
+    int       y = PANEL_HEIGHT / 2, ms = 0;
+    in >> y >> ms;
+    hold_start(side, x, y, now, (uint32_t)SDL_max(ms, 60));
   } else if (cmd == "next" && has_side) {
     board_serial(side, 'n');
+  } else if (cmd == "router" && !a.empty()) {
+    router_set((uint32_t)atoi(a.c_str()));
   } else if (cmd == "link" && (a == "on" || a == "off")) {
     link_set(a == "on");
   } else if (cmd == "reset" && has_side) {
@@ -582,9 +607,9 @@ int main(int argc, char** argv) {
       for (std::string c; std::getline(in, c, ';');) s_script.push_back(c);
     } else {
       printf("usage: eyesim [--fps N] [--exec \"cmd; cmd; ...\"]\n"
-             "--exec commands: wait MS | swipe L|R left|right|up|down [X [MS]] |\n"
-             "  turn L|R DEGREES [MS] | next L|R |\n"
-             "  link on|off | reset L|R | view head|eyes|photo|panels|raw |\n"
+             "--exec commands: wait MS | swipe L|R left|right|up|down [X [MS]] | hold L|R X Y [MS] |\n"
+             "  turn L|R DEGREES [MS] | next L|R | link on|off | router CHANNEL | reset L|R |\n"
+             "  view head|eyes|photo|panels|raw |\n"
              "  light room|dusk|night | key X|left|right | shot FILE.bmp | quit\n\nControls:\n");
       print_controls();
       return strcmp(argv[i], "--help") ? 1 : 0;
@@ -600,6 +625,7 @@ int main(int argc, char** argv) {
   if (ftruncate(s_shm_fd, sizeof(SimShm)) < 0) die("ftruncate");
   s_shm           = map_shm(s_shm_fd);
   s_shm->frame_us = s_capped_us;
+  s_shm->router   = EYE_SYNC_CHANNEL;
   if (socketpair(AF_UNIX, SOCK_DGRAM, 0, s_radio) < 0) die("socketpair");
 
   if (SDL_Init(SDL_INIT_VIDEO) != 0) {

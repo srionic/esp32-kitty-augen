@@ -20,6 +20,7 @@
 #include "eye_sync.h"
 #include "eye_anim.h"
 #include "fx_eyes.h"
+#include "menu.h"
 #include "render_perf.h"
 #include "wifi_ota.h"
 
@@ -178,6 +179,25 @@ static void emitLine(uint32_t i, uint32_t lines, uint16_t n) {
     row = next;
   }
   PERF_LAP(PERF_SCALE);
+}
+
+// The settings menu instead of the eye, in the full resolution of the panel.
+static void drawMenu() {
+  menu_begin_frame();
+  display_setAddrWindow(0, 0, RENDER_WIDTH, RENDER_HEIGHT);
+  display_pixelsBegin();
+  for (uint32_t i = 0; i < RENDER_HEIGHT; i++) {
+    eye_gallery_check_fast_touch();
+    uint16_t* row = nextPanelRow();
+#if DISPLAY_ROTATE_CCW90
+    menu_render_line(true, RENDER_WIDTH - 1 - i, row);
+#else
+    menu_render_line(false, i, row);
+#endif
+    for (uint32_t x = 0; x < RENDER_WIDTH; x++) row[x] = __builtin_bswap16(row[x]);
+  }
+  submitRows();
+  display_pixelsEnd();
 }
 
 #if DISPLAY_ROTATE_CCW90
@@ -384,9 +404,15 @@ static void frame(uint16_t iScale) {
 #else
   eye_gallery_poll_touch_during_render();
 #endif
+  eye_gallery_auto_change();
   eye_sync_tick();
   wifi_ota_poll();
 
+  if (menu_visible()) {
+    render_perf_frame(RENDER_PERF_MENU);
+    drawMenu();
+    return;
+  }
   render_perf_frame(g_eye->name);
 
   int16_t  eyeX, eyeY;

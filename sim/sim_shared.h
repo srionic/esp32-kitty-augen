@@ -23,8 +23,15 @@ struct BoardShm {
   char                  serial_buf[64];
 };
 
+// Settings memory of a board, see shim/Preferences.h.
+struct NvsShm {
+  struct { char key[16]; uint32_t value; } entry[8];
+};
+
 struct SimShm {
   BoardShm              board[2];   // indexed by EYE_SIDE_LEFT / EYE_SIDE_RIGHT
+  NvsShm                nvs[2];
+  std::atomic<uint32_t> router;     // channel of the simulated home network, 0 = none
   std::atomic<uint32_t> frame_us;   // simulated panel transfer time, 0 = uncapped
   std::atomic<bool>     link_down;  // true = ESP-NOW packets are lost
 };
