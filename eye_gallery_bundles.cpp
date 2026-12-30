@@ -35788,6 +35788,46 @@ extern const EyeRuntime eye_gallery[] = {
     .iris_min = 90,
     .iris_max = 130,
     .fx = FX_AURORA,
+  },
+  {
+    .name = "liquid_chrome",
+    .screen_w = FX_SHOW_SIZE,
+    .screen_h = FX_SHOW_SIZE,
+    .iris_min = 90,
+    .iris_max = 130,
+    .fx = FX_CHROME,
+  },
+  {
+    .name = "dragon_awakening",
+    .screen_w = FX_DRAGON_SIZE,
+    .screen_h = FX_DRAGON_SIZE,
+    .iris_min = 90,
+    .iris_max = 130,
+    .fx = FX_DRAGON,
+  },
+  {
+    .name = "storm",
+    .screen_w = FX_SHOW_SIZE,
+    .screen_h = FX_SHOW_SIZE,
+    .iris_min = 90,
+    .iris_max = 130,
+    .fx = FX_STORM,
+  },
+  {
+    .name = "dmt",
+    .screen_w = FX_SHOW_SIZE,
+    .screen_h = FX_SHOW_SIZE,
+    .iris_min = 90,
+    .iris_max = 130,
+    .fx = FX_DMT,
+  },
+  {
+    .name = "plasma",
+    .screen_w = FX_SHOW_SIZE,
+    .screen_h = FX_SHOW_SIZE,
+    .iris_min = 90,
+    .iris_max = 130,
+    .fx = FX_PLASMA,
   }
 };
 

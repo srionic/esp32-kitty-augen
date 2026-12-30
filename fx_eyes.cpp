@@ -21,6 +21,7 @@
 #include "eye_runtime.h"
 #include "fx_eyes.h"
 #include "fx_aurora.h"
+#include "fx_show.h"
 
 // The Arduino core builds with -Os; the pixel loops need speed.
 #ifndef __clang__  // the simulator on the Mac
@@ -65,6 +66,7 @@ struct Kitty {
 // Working memory of the active design.
 static union {
   Aurora   aurora;
+  Show     show;
   int8_t   sdf[2][HALF][FX_SIZE];  // the symbol on show and the next one
   uint16_t wedge[64][128];
   int16_t  field[HALF + 1][HALF + 1];
@@ -2712,12 +2714,15 @@ static uint8_t s_fx = FX_NONE;
 bool fx_can_spin(uint8_t fx) {
   return fx == FX_LASER || fx == FX_VINYL || fx == FX_STICKER || fx == FX_STICKER_BLACK ||
          fx == FX_TRIPPY || fx == FX_DISCO_GRIN || fx == FX_CAT_TUNNEL ||
-         fx == FX_KITTIES || fx == FX_AURORA;
+         fx == FX_KITTIES || fx == FX_AURORA || fx == FX_PLASMA || fx == FX_DMT;
 }
 
 static float aurora_own(uint32_t t) {
   return s_side * cycle(t, 24000);
 }
+
+static float plasma_own(uint32_t t) { return s_side * cycle(t, 9200); }
+static float dmt_own(uint32_t t) { return -s_side * cycle(t, 14600); }
 
 void fx_begin_frame(uint8_t fx, const FxFrame& f) {
   make_tables();
@@ -2746,6 +2751,16 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
     case FX_DISCO_GRIN: maw_begin(f);  break;
     case FX_CAT_TUNNEL: dive_begin(f); break;
     case FX_KITTIES: kitties_begin(f); break;
+    case FX_PLASMA:
+    case FX_DMT:
+    case FX_STORM:
+    case FX_DRAGON:
+    case FX_CHROME: {
+      const float roll = fx == FX_PLASMA ? spin_angle(f.t, plasma_own, true, 3) :
+                         fx == FX_DMT ? spin_angle(f.t, dmt_own, true, 3) : 0;
+      s_mem.show.begin(fx, f, s_side, s_side * roll);
+      break;
+    }
     case FX_AURORA:
       s_mem.aurora.begin(f.t, s_side, spin_angle(f.t, aurora_own, true, 3), s_sin);
       break;
@@ -2811,6 +2826,10 @@ static const Design k_designs[] = {
 static_assert(sizeof(k_designs) / sizeof(k_designs[0]) == FX_KITTIES + 1, "one entry per FxId");
 
 void fx_render_line(bool column, uint16_t index, uint16_t* out) {
+  if (s_fx >= FX_PLASMA && s_fx <= FX_CHROME) {
+    s_mem.show.render(s_fx, column, index, out);
+    return;
+  }
   if (s_fx == FX_AURORA) {
     s_mem.aurora.render(column, index, out);
     return;

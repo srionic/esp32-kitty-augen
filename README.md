@@ -8,9 +8,9 @@ This repository previously targeted two 1.28" GC9A01 TFTs driven by an ESP32-WRO
 
 ## Scope (v2a renderer + v2b async QSPI)
 
-- Renders **one eye** per 466×466 AMOLED. The MAC address selects the side at boot. The renderer enlarges 240×240 designs by nearest neighbour. The `aurora` demo draws directly at 466×466.
+- Renders **one eye** per 466×466 AMOLED. The MAC address selects the side at boot. The renderer enlarges 240×240 and 320×320 designs by nearest neighbour. The `aurora` and `dragon_awakening` designs draw directly at 466×466.
 - Autonomous eye motion, autoblink, eyelid tracking, autonomous iris scaling — all preserved from the original.
-- **Runtime eye gallery:** six photorealistic 240² cat eyes baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`) and fifteen computed designs. **Swipe** horizontally across the panel (CST9217) or send **`n`** on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
+- **Runtime eye gallery:** six photorealistic 240² cat eyes baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`) and twenty computed designs. **Swipe** horizontally across the panel (CST9217) or send **`n`** on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
 - **v2b:** Pixels leave the MCU through a **second `spi_device_handle_t`** on `SPI2_HOST` (DMA queue + ping-pong buffers in `display_async.cpp`), while `Arduino_CO5300` / `Arduino_ESP32QSPI` keep the cold path (`setAddrWindow`, init, `fillScreen`, brightness). The library bus is opened for sharing (`is_shared_interface=true`). See `docs/superpowers/specs/2026-04-19-v2b-async-qspi-design.md`.
 - **Frame rate** on the almond eyes is 34–35 FPS. See [Performance](#performance) for the other measurements.
 
@@ -67,7 +67,7 @@ The scripts copy the sketch to `build/esp32-kitty-augen` before they compile, be
 source ./flash_common.sh && stage_sketch && arduino-cli compile --fqbn "$FQBN" "$SKETCH"
 ```
 
-> **Why `app3M_fat9M_16MB`?** The binary (~1.9 MB) overflows the standard 1.31 MB app partition. This scheme has two app partitions of 3 MB: an update over WiFi is written into the unused one. Up to December 2026 the project used `huge_app`, which has only one.
+> **Why `app3M_fat9M_16MB`?** The binary (~3.0 MB) overflows the standard 1.31 MB app partition. This scheme has two app partitions of 3 MB: an update over WiFi is written into the unused one. Up to December 2026 the project used `huge_app`, which has only one.
 
 ### Updates over WiFi
 
@@ -116,8 +116,8 @@ Shows both displays at true scale in the cat head they are built into. It compil
 | Input | Effect |
 |-------|--------|
 | `←` / `→` | Previous / next eye |
-| Mouse drag on a display | Touch: a swipe to the left or right changes the eye; `aurora`, `laser`, `vinyl`, `sticker`, `disco_grin`, `cat_tunnel` and `kitties` can be turned, `trippy` stirred |
-| `↑` / `↓` | Flick the right edge of `aurora`, `laser`, `vinyl`, `sticker`, `trippy`, `disco_grin`, `cat_tunnel` or `kitties` under the mouse |
+| Mouse drag on a display | Touch: a swipe to the left or right changes the eye; `plasma`, `dmt`, `aurora`, `laser`, `vinyl`, `sticker`, `disco_grin`, `cat_tunnel` and `kitties` can be turned, `trippy` stirred |
+| `↑` / `↓` | Flick the right edge of `plasma`, `dmt`, `aurora`, `laser`, `vinyl`, `sticker`, `trippy`, `disco_grin`, `cat_tunnel` or `kitties` under the mouse |
 | `v` | View: head, eyes close-up, photo, both panels, raw panel orientation |
 | `a` | Ambient light: room, dusk, night |
 | `n` | Serial `n` to the board under the mouse |
@@ -213,11 +213,22 @@ python3 tools/gen_eye_gallery_bundles.py     # link them
 
 These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black around the iris and in the pupil), `lid_shade` (soft shadow below the upper lid), `full_disc` (lid maps only for blinking, synchronized pupil) and `lid_curves` (lid edges per column and side instead of lid maps, only 2 KB).
 
-### AMOLED demo
+### AMOLED demos
 
-**Swipe left once from the startup eye** to show `aurora` on both displays. Turn a finger along the rim to spin the two patterns in opposite directions. A quick swipe right across the middle takes you back. Set `WECHSEL` to `AUS` in the [settings menu](#settings-menu) to keep the demo running.
+**Swipe left across the middle of either display** from the startup eye. Each swipe advances both eyes one step down the table. Swipe right to go back. To stay on a design, set `WECHSEL` to `AUS` in the [settings menu](#settings-menu).
 
-To preview the pair on the desktop, run `make -C sim aurora`. The simulator uses a preset frame rate. Read the serial `FPS=` line on a board to measure actual performance.
+| Left swipes | Design | Source pixels per eye | Motion |
+|---:|---|---|---|
+| 1 | Plasma Reactor (`plasma`) | 320×320 | Electric filaments branch from a hot core that releases a shock wave. Turn the rim to spin the arcs. |
+| 2 | DMT Dimension (`dmt`) | 320×320 | Flight into a twisting fractal tunnel. Turn the rim to steer the rotation. |
+| 3 | Storm in a Bottle (`storm`) | 320×320 | Lightning crosses the inner rims with a 240 ms delay. The leading eye alternates. |
+| 4 | Dragon Awakening (`dragon_awakening`) | 466×466 | Molten fibres stretch with the slit pupil. The eye follows the gaze and blinks. |
+| 5 | Liquid Chrome (`liquid_chrome`) | 320×320 | Twelve drops split and merge, reflecting a studio of orange and blue lights. |
+| 6 | Aurora (`aurora`) | 466×466 | Mirrored ribbons turn into petals and a cat pupil. Turn the rim to spin them. |
+
+Run `make -C sim show` to preview the first five in sequence, or `make -C sim aurora` to skip to Aurora. The simulator uses a preset frame rate. Read the serial `FPS=` line on a board to measure actual performance.
+
+`fx_show.cpp` uses the FX scratch buffer for the active scene. Regenerate its material and projection tables with `uv run tools/make_show.py` after changing their formulas. The tables are checked in, so ordinary builds only need the Arduino toolchain. `make -C sim SAN=1 check-show` checks the swipe order and compares the two scan directions on both eyes.
 
 ### Computed eyes
 
@@ -269,6 +280,7 @@ Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that
 | cheshire, amber | `data/cheshireEye.h`, `data/amberEye.h` (generated, 240²) |
 | glitch_almond, disco, laser, tunnel, hypno, symbols, kaleido, vinyl, acid, sticker, trippy, disco_grin, cat_tunnel, kitties | `fx_eyes.cpp` (computed, see above) |
 | aurora | `fx_aurora.cpp` (computed, 466²) |
+| liquid_chrome, dragon_awakening, storm, dmt, plasma | `fx_show.cpp` and the tables from `tools/make_show.py` |
 
 Not in the firmware, but ready to use: cheshire_full, amber_full, emerald_full, ember_full (generated, 240²) and cat, default, doe, dragon, goat, nauga, newt, nosclera, owl, terminator (128²).
 
