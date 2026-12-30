@@ -10,7 +10,7 @@ $(error SDL2 not found - install it with: brew install sdl2)
 endif
 
 # -funsigned-char: plain char is unsigned on the ESP32 toolchain.
-CXXFLAGS := -std=gnu++17 -O2 -g -Wall -funsigned-char -MMD -MP -DWIFI_OTA_ENABLE=0 \
+CXXFLAGS := -std=gnu++17 -O2 -g -Wall -funsigned-char -MMD -MP \
             -Ishim -I. -I$(ROOT) $(shell sdl2-config --cflags)
 LDLIBS   := $(shell sdl2-config --libs)
 ifdef SAN
@@ -18,8 +18,8 @@ CXXFLAGS += -fsanitize=address,undefined -fno-sanitize-recover=undefined
 LDFLAGS  += -fsanitize=address,undefined
 endif
 
-# Every firmware .cpp except the QSPI driver, which board.cpp replaces.
-FW   := $(filter-out display_async.cpp,$(notdir $(wildcard $(ROOT)/*.cpp)))
+# Every firmware .cpp except the QSPI driver and the WiFi updates, which board.cpp replaces.
+FW   := $(filter-out display_async.cpp wifi_ota.cpp,$(notdir $(wildcard $(ROOT)/*.cpp)))
 OBJS := $(FW:%.cpp=$(BUILD)/fw/%.o) $(BUILD)/sketch.o $(BUILD)/board.o $(BUILD)/head_art.o $(BUILD)/main.o
 
 $(BIN): $(OBJS)
@@ -33,11 +33,21 @@ $(BUILD)/%.o: %.cpp Makefile
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-.PHONY: run clean
+.PHONY: run aurora show check-show clean
 run: $(BIN)
 	$(BIN) $(ARGS)
+
+show: $(BIN)
+	$(BIN) --exec "view panels; wait 1300; swipe L left; wait 6800; swipe L left; wait 7000; swipe L left; wait 7200; swipe L left; wait 6500; swipe L left"
+
+aurora: $(BIN)
+	$(BIN) --exec "view panels; wait 1300; swipe L left; swipe L left; swipe L left; swipe L left; swipe L left; swipe L left"
+
+check-show: $(BUILD)/show_check.o $(addprefix $(BUILD)/fw/,fx_eyes.o fx_aurora.o fx_show.o eye_gallery_bundles.o)
+	$(CXX) $(LDFLAGS) $^ -o $(BUILD)/show_check
+	$(BUILD)/show_check
 
 clean:
 	rm -rf build build-san
 
--include $(OBJS:.o=.d)
+-include $(OBJS:.o=.d) $(BUILD)/show_check.d

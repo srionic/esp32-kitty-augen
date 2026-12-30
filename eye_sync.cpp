@@ -15,6 +15,7 @@
 #include "eye_gallery.h"
 #include "eye_side.h"
 #include "fx_eyes.h"
+#include "settings.h"
 #include "wifi_ota.h"
 
 #ifndef EYE_SYNC_LOG
@@ -44,8 +45,23 @@ static uint32_t s_last_anim_pulse_ms  = 0;
 static uint32_t s_last_clock_tx_ms = 0;
 static uint32_t s_clock_offset_ms  = 0;  // right eye: add to millis()
 
+// Changed settings are repeated, because broadcasts are not acknowledged. Then both
+// boards change the channel, each on its own but at about the same time.
+#define SETTINGS_REPEAT_MS 200u
+#define SETTINGS_REPEATS   7
+static uint8_t  s_channel            = EYE_SYNC_CHANNEL;
+static uint32_t s_settings_revision  = 0;  // the one that was repeated last
+static int      s_settings_repeats   = 0;  // still to send
+static uint32_t s_last_settings_ms   = 0;
+
+#define PEER_TIMEOUT_MS 5000u
+static bool     s_peer_heard   = false;
+static uint32_t s_peer_ms      = 0;
+static int      s_peer_rssi_16 = 0;  // average, dBm * 16
+
 typedef struct {
   uint8_t  len;
+  int8_t   rssi;
   uint32_t rx_ms;
   uint8_t mac[6];
   uint8_t payload[EYE_SYNC_WIRE_MAX];
@@ -122,6 +138,8 @@ static void on_recv_cb(const esp_now_recv_info_t* info, const uint8_t* data,
     return;
   }
   s_rx_queue[s_rx_head].len   = (uint8_t)len;
+  s_rx_queue[s_rx_head].rssi =
+      (info != nullptr && info->rx_ctrl != nullptr) ? (int8_t)info->rx_ctrl->rssi : 0;
   s_rx_queue[s_rx_head].rx_ms = millis();
   memcpy((void*)s_rx_queue[s_rx_head].payload, data, (size_t)len);
   if (info != nullptr) {
@@ -152,6 +170,44 @@ static void send_msg(uint8_t index, uint8_t flags) {
 #endif
 }
 
+static void send_settings(void) {
+  const Settings&    s = settings();
+  EyeSyncMsgSettings msg;
+  fill_magic(msg.magic);
+  msg.msg_type    = EYE_SYNC_TYPE_SETTINGS;
+  msg.brightness  = s.brightness;
+  msg.channel     = s.channel;
+  msg.auto_change = s.auto_change;
+  msg.revision    = s.revision;
+  (void)esp_now_send(s_broadcast_addr, (const uint8_t*)&msg, sizeof(msg));
+}
+
+static void settings_sync_tick(uint32_t now) {
+  if (settings().revision != s_settings_revision) {
+    s_settings_revision = settings().revision;
+    s_settings_repeats  = SETTINGS_REPEATS;
+    s_last_settings_ms  = now - SETTINGS_REPEAT_MS;
+  }
+  // While searching for networks the radio is on other channels.
+  if (wifi_ota_scanning() || now - s_last_settings_ms < SETTINGS_REPEAT_MS) {
+    return;
+  }
+  if (s_settings_repeats > 0) {
+    s_settings_repeats--;
+    s_last_settings_ms = now;
+    send_settings();
+  } else if (settings().channel != s_channel) {
+    s_channel    = settings().channel;
+    s_peer_heard = false;
+    wifi_ota_leave();
+    const esp_err_t r = esp_wifi_set_channel(s_channel, WIFI_SECOND_CHAN_NONE);
+    Serial.printf("eye_sync: channel %u%s\n", s_channel, r == ESP_OK ? "" : " FAILED");
+    if (r == ESP_OK) {
+      settings_save_channel();
+    }
+  }
+}
+
 static void drain_one_rx(const EyeSyncRxSlot* slot) {
   const uint8_t* p   = slot->payload;
   uint8_t        len = slot->len;
@@ -165,6 +221,11 @@ static void drain_one_rx(const EyeSyncRxSlot* slot) {
 
   uint8_t msg_type = p[4];
 
+  const int rssi_16 = slot->rssi * 16;
+  s_peer_rssi_16    = s_peer_heard ? s_peer_rssi_16 + (rssi_16 - s_peer_rssi_16) / 8 : rssi_16;
+  s_peer_heard      = true;
+  s_peer_ms         = slot->rx_ms;
+
   if (msg_type == EYE_SYNC_TYPE_GALLERY) {
     if (len != (int)sizeof(EyeSyncMsg)) {
       return;
@@ -176,6 +237,9 @@ static void drain_one_rx(const EyeSyncRxSlot* slot) {
                   (unsigned)m.index, mac[0], mac[1], mac[2], mac[3], mac[4],
                   mac[5], (m.flags & EYE_SYNC_FLAG_TAP) ? "tap" : "hb");
 #endif
+    if (m.flags & EYE_SYNC_FLAG_TOUCHED) {
+      eye_gallery_touched();
+    }
     if (m.index == s_local_index) {
       return;
     }
@@ -253,6 +317,18 @@ static void drain_one_rx(const EyeSyncRxSlot* slot) {
   }
 #endif  // EYE_SYNC_ANIM_ENABLE
 
+  if (msg_type == EYE_SYNC_TYPE_CONTACTS) {
+    if (len != sizeof(EyeSyncMsgContacts)) return;
+    EyeSyncMsgContacts m;
+    memcpy(&m, p, sizeof(m));
+    if (m.gallery_idx != s_local_index || m.gallery_idx >= EYE_GALLERY_NUM || m.count > 2) return;
+    const uint8_t fx = eye_gallery[m.gallery_idx].fx;
+    if (!fx_tracks_fingers(fx)) return;
+    const FxContacts fingers{m.count, {{m.xy[0], m.xy[1]}, {m.xy[2], m.xy[3]}}};
+    fx_set_contacts(fx, fingers, true, eye_sync_clock_ms());
+    return;
+  }
+
   if (msg_type == EYE_SYNC_TYPE_SPIN) {
     if (len != (int)sizeof(EyeSyncMsgSpin)) {
       return;
@@ -260,6 +336,16 @@ static void drain_one_rx(const EyeSyncRxSlot* slot) {
     EyeSyncMsgSpin m;
     memcpy(&m, p, sizeof(m));
     fx_spin_follow({m.t, m.angle / 65536.0f, m.speed / 4096.0f, m.held != 0});
+    return;
+  }
+
+  if (msg_type == EYE_SYNC_TYPE_SETTINGS) {
+    if (len != (int)sizeof(EyeSyncMsgSettings)) {
+      return;
+    }
+    EyeSyncMsgSettings m;
+    memcpy(&m, p, sizeof(m));
+    settings_receive({m.brightness, m.channel, m.auto_change, m.revision});
     return;
   }
 
@@ -285,7 +371,15 @@ void eye_sync_init(void) {
   WiFi.persistent(false);  // the WiFi password stays out of the NVS
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);    // asleep between beacons, a connected board misses ESP-NOW
-  esp_wifi_set_channel(EYE_SYNC_CHANNEL, WIFI_SECOND_CHAN_NONE);
+  // Without a country the radio does not send on channels 12 and 13.
+  if (esp_wifi_set_country_code(EYE_SYNC_COUNTRY, /*ieee80211d_enabled=*/false) != ESP_OK) {
+    Serial.println("eye_sync: country FAILED");
+  }
+  s_channel           = settings().channel;
+  s_settings_revision = settings().revision;
+  if (esp_wifi_set_channel(s_channel, WIFI_SECOND_CHAN_NONE) != ESP_OK) {
+    Serial.printf("eye_sync: channel %u FAILED\n", s_channel);
+  }
 
   esp_wifi_get_mac(WIFI_IF_STA, s_sta_mac);
 
@@ -323,7 +417,7 @@ void eye_sync_init(void) {
 
 #if EYE_SYNC_LOG
   Serial.printf("eye_sync: init ok ch=%d mac=%02X:%02X:%02X:%02X:%02X:%02X\n",
-                EYE_SYNC_CHANNEL, s_sta_mac[0], s_sta_mac[1], s_sta_mac[2],
+                s_channel, s_sta_mac[0], s_sta_mac[1], s_sta_mac[2],
                 s_sta_mac[3], s_sta_mac[4], s_sta_mac[5]);
 #endif
 }
@@ -342,8 +436,10 @@ void eye_sync_tick(void) {
   uint32_t now = millis();
   if ((uint32_t)(now - s_last_heartbeat_ms) >= EYE_SYNC_HEARTBEAT_MS) {
     send_msg(s_local_index, /*flags=*/0);
+    send_settings();  // for a board that was off during a change
     s_last_heartbeat_ms = now;
   }
+  settings_sync_tick(now);
 
   // A clock message that leaves late would set the other clock wrong.
   if (g_eye_side == EYE_SIDE_LEFT && !wifi_ota_scanning() &&
@@ -385,6 +481,26 @@ void eye_sync_broadcast_index(uint8_t idx) {
 #endif
 }
 
+void eye_sync_broadcast_touch(void) {
+  if (s_inited) {
+    send_msg(s_local_index, EYE_SYNC_FLAG_TOUCHED);
+  }
+}
+
+void eye_sync_broadcast_contacts(const FxContacts* fingers) {
+  if (!s_inited) return;
+  EyeSyncMsgContacts msg{};
+  fill_magic(msg.magic);
+  msg.msg_type = EYE_SYNC_TYPE_CONTACTS;
+  msg.gallery_idx = s_local_index;
+  msg.count = fingers->count;
+  for (int i = 0; i < msg.count; i++) {
+    msg.xy[2*i] = fingers->point[i].x;
+    msg.xy[2*i+1] = fingers->point[i].y;
+  }
+  (void)esp_now_send(s_broadcast_addr, (const uint8_t*)&msg, sizeof(msg));
+}
+
 void eye_sync_broadcast_spin(void) {
   FxSpin spin;
   if (!s_inited || !fx_spin_state(&spin)) {
@@ -405,12 +521,29 @@ void eye_sync_broadcast_spin(void) {
 
 uint32_t eye_sync_clock_ms(void) { return millis() + s_clock_offset_ms; }
 
+uint8_t eye_sync_channel(void) { return s_channel; }
+
+bool eye_sync_settings_pending(void) {
+  return s_settings_repeats > 0 || settings().revision != s_settings_revision ||
+         settings().channel != s_channel;
+}
+
+bool eye_sync_peer(int* rssi) {
+  *rssi = s_peer_rssi_16 / 16;
+  return s_peer_heard && millis() - s_peer_ms < PEER_TIMEOUT_MS;
+}
+
 #else  // EYE_SYNC_ENABLE == 0 — fallback no-ops, no WiFi code linked.
 
 void eye_sync_init(void)                    {}
 void eye_sync_tick(void)                    {}
 void eye_sync_broadcast_index(uint8_t idx)  { (void)idx; }
+void eye_sync_broadcast_touch(void)         {}
 void eye_sync_broadcast_spin(void)          {}
+void eye_sync_broadcast_contacts(const FxContacts*) {}
 uint32_t eye_sync_clock_ms(void)            { return millis(); }
+uint8_t eye_sync_channel(void)              { return EYE_SYNC_CHANNEL; }
+bool eye_sync_settings_pending(void)        { return false; }
+bool eye_sync_peer(int* rssi)               { *rssi = 0; return false; }
 
 #endif

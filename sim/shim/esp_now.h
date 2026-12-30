@@ -3,8 +3,12 @@
 #include <Arduino.h>
 #define ESP_NOW_MAX_DATA_LEN 250
 typedef struct {
-  uint8_t* src_addr;
-  uint8_t* des_addr;
+  signed rssi : 8;
+} wifi_pkt_rx_ctrl_t;
+typedef struct {
+  uint8_t*            src_addr;
+  uint8_t*            des_addr;
+  wifi_pkt_rx_ctrl_t* rx_ctrl;
 } esp_now_recv_info_t;
 typedef struct {
   uint8_t peer_addr[6];

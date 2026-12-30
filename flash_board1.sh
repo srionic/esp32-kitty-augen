@@ -15,6 +15,6 @@ fi
 echo "Board 1 -> $PORT"
 find_secrets || echo "wifi_secrets.h is not filled in: no updates over WiFi" >&2
 stage_sketch
-arduino-cli compile --fqbn "$FQBN" "$SKETCH"
+compile_sketch
 arduino-cli upload  --fqbn "$FQBN" -p "$PORT" "$SKETCH"
 exec arduino-cli monitor -p "$PORT" -c baudrate=115200

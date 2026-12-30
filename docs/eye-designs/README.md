@@ -10,7 +10,7 @@ starting point: the designs in the firmware have moved on (`fx_eyes.cpp`, projec
 
 | # | Design | Idea | Without microphone | Status |
 |---|--------|------|--------------------|--------|
-| 1 | Glitch-Katze | Neon cat eye with a disturbed video signal | very good | `glitch` |
+| 1 | Glitch-Katze | Neon cat eye with a disturbed video signal | very good | `glitch_almond` |
 | 2 | Discokugel | Mirror ball, continues the mirror mosaic of the head | very good | `disco` |
 | 3 | Equalizer-Iris | The iris is the frequency spectrum, bars around the pupil | hardly: the bars visibly miss the music | **open** |
 | 4 | Bass-Pupille | Neon cat eye, the pupil jumps open on the kick and sends out a ring | limited: pumping off the beat is noticeable | **open** |
@@ -23,7 +23,8 @@ starting point: the designs in the firmware have moved on (`fx_eyes.cpp`, projec
 | 11 | Schallplatte | Turning record with a label | very good | `vinyl` |
 | 12 | Acid-Plasma | Flowing acid colors | very good | `acid` |
 
-Added later: `sticker` and `sticker_black`, the collective's logo, and `trippy`, the same as a morphing neon sign, and `disco_grin`,
-the cat whose grin turns into a mirror ball.
+Added later: `sticker` and `sticker_black`, the collective's logo, `trippy`, the same as a morphing neon sign, `disco_grin`,
+the cat whose grin turns into a mirror ball, `cat_tunnel`, an endless zoom into the eye of the cat, where
+the next cat waits, and `kitties`, a swarm of small neon cats that streams out of the pupil.
 
 Next steps: [audio-reactive follow-ups](../audio-reactive-followups.md).

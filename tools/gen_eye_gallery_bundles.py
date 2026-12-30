@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # (slug for C identifiers, path relative to ROOT)
 #
-# Flash: with PartitionScheme=huge_app (3 MB) this set uses 73%. `default_large.h`
+# Flash: this set uses 42% of a 6.25 MB app partition, with updates over WiFi. `default_large.h`
 # (not listed) would take about 570 KB.
 SPECS: list[tuple[str, str]] = [
     # Photorealistic 240² eyes, see tools/render_eyes.py.
@@ -21,9 +21,9 @@ SPECS: list[tuple[str, str]] = [
     ("amber_almond", "data/amberAlmondEye.h"),
     ("emerald_almond", "data/emeraldAlmondEye.h"),
     ("ember_almond", "data/emberAlmondEye.h"),
-    ("cheshire", "data/cheshireEye.h"),
-    ("amber", "data/amberEye.h"),
     # Not in the firmware; uncomment to add.
+    # ("cheshire", "data/cheshireEye.h"),
+    # ("amber", "data/amberEye.h"),
     # ("cheshire_full", "data/cheshireFullEye.h"),
     # ("amber_full", "data/amberFullEye.h"),
     # ("emerald_full", "data/emeraldFullEye.h"),
@@ -42,7 +42,6 @@ SPECS: list[tuple[str, str]] = [
 
 # Computed designs (fx_eyes.cpp), after the baked ones: (name, FxId).
 FX: list[tuple[str, str]] = [
-    ("glitch", "FX_GLITCH"),
     ("glitch_almond", "FX_GLITCH_ALMOND"),
     ("disco", "FX_DISCO"),
     ("laser", "FX_LASER"),
@@ -57,7 +56,22 @@ FX: list[tuple[str, str]] = [
     # ("sticker_black", "FX_STICKER_BLACK"),  # not in the firmware
     ("trippy", "FX_TRIPPY"),
     ("disco_grin", "FX_DISCO_GRIN"),
+    ("cat_tunnel", "FX_CAT_TUNNEL"),
+    ("kitties", "FX_KITTIES"),
+    ("aurora", "FX_AURORA"),
+    # A left swipe from the boot eye visits these in reverse order.
+    ("liquid_chrome", "FX_CHROME"),
+    ("dragon_awakening", "FX_DRAGON"),
+    ("storm", "FX_STORM"),
+    ("dmt", "FX_DMT"),
+    ("plasma", "FX_PLASMA"),
 ]
+
+FX_WIDTH = {
+    "FX_AURORA": "FX_AURORA_SIZE", "FX_DRAGON": "FX_DRAGON_SIZE",
+    "FX_PLASMA": "FX_SHOW_SIZE", "FX_DMT": "FX_SHOW_SIZE",
+    "FX_STORM": "FX_SHOW_SIZE", "FX_CHROME": "FX_SHOW_SIZE",
+}
 
 # Computed designs that have the shape of an almond eye and use its tables.
 FX_ALMOND = {"glitch_almond"}
@@ -200,6 +214,9 @@ def main() -> int:
         max_sh = max(max_sh, d["SCREEN_HEIGHT"])
         rows.append((slug, rel, d))
 
+    if any(fx in FX_WIDTH for _, fx in FX):
+        max_sw, max_sh = max(466, max_sw), max(466, max_sh)
+
     gen_dir = ROOT / "generated"
     gen_dir.mkdir(parents=True, exist_ok=True)
     limits_h = gen_dir / "eye_gallery_limits.h"
@@ -277,11 +294,12 @@ constexpr unsigned EYE_GALLERY_MAX_SCREEN_H = {max_sh};
             print(f"error: {name} needs an almond eye in SPECS", file=sys.stderr)
             return 1
         size, shape = almond if name in FX_ALMOND else ("", "")
+        width = FX_WIDTH.get(fx, "FX_SIZE")
         inits.append(
             f"""  {{
     .name = "{name}",
-    .screen_w = FX_SIZE,
-    .screen_h = FX_SIZE,{size}
+    .screen_w = {width},
+    .screen_h = {width},{size}
     .iris_min = 90,
     .iris_max = 130,{shape}
     .fx = {fx},

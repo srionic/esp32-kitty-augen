@@ -1,6 +1,6 @@
 # Uncanny Eyes on ESP32-S3 AMOLED
 
-A port of the classic Adafruit "Uncanny Eyes" demo to the **Waveshare ESP32-S3-Touch-AMOLED-1.75** (1.75" round 466×466 CO5300 AMOLED, QSPI). One eye per board; a second board can drive a second eye for a full pair (syncing is out of scope for v1).
+A port of the classic Adafruit "Uncanny Eyes" demo to the **Waveshare ESP32-S3-Touch-AMOLED-1.75** (1.75" round 466×466 CO5300 AMOLED, QSPI). Each board drives one eye. A pair shares the animation clock and touch gestures over ESP-NOW.
 
 Inspired by [Adafruit's Uncanny Eyes](https://github.com/adafruit/Uncanny_Eyes/). The renderer is descended from the [TFT_eSPI example](https://github.com/Bodmer/TFT_eSPI/), but the TFT_eSPI dependency has been removed — this port uses [moononournation/Arduino_GFX](https://github.com/moononournation/Arduino_GFX) for the CO5300 QSPI panel.
 
@@ -8,11 +8,11 @@ This repository previously targeted two 1.28" GC9A01 TFTs driven by an ESP32-WRO
 
 ## Scope (v2a renderer + v2b async QSPI)
 
-- Renders **one eye** (left or right, selected at compile time) full-panel 466×466 on the AMOLED, NN-stretched from the 240-baked asset via a row expander. Per-pixel iris / sclera / eyelid logic still runs at source resolution (57.6K ops/frame); horizontal + vertical nearest-neighbour duplication happens at render resolution.
+- Renders **one eye** per 466×466 AMOLED. The MAC address selects the side at boot. The renderer enlarges 240×240 and 320×320 designs by nearest neighbour. The `aurora` and `dragon_awakening` designs draw directly at 466×466.
 - Autonomous eye motion, autoblink, eyelid tracking, autonomous iris scaling — all preserved from the original.
-- **Runtime eye gallery:** six photorealistic 240² cat eyes baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`) and ten computed designs (`fx_eyes.cpp`); **tap** the panel (CST9217) or send **`n`** / newline on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
+- **Runtime eye gallery:** six photorealistic 240² cat eyes baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`) and twenty computed designs. **Swipe** horizontally across the panel (CST9217) or send **`n`** on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
 - **v2b:** Pixels leave the MCU through a **second `spi_device_handle_t`** on `SPI2_HOST` (DMA queue + ping-pong buffers in `display_async.cpp`), while `Arduino_CO5300` / `Arduino_ESP32QSPI` keep the cold path (`setAddrWindow`, init, `fillScreen`, brightness). The library bus is opened for sharing (`is_shared_interface=true`). See `docs/superpowers/specs/2026-04-19-v2b-async-qspi-design.md`.
-- **Frame rate:** 34-35 FPS with the almond eyes, 28-40 with the others, see [Performance](#performance).
+- **Frame rate** on the almond eyes is about 41 FPS. See [Performance](#performance) for the other measurements.
 
 ### v2b hardware verification (merge checklist)
 
@@ -21,7 +21,7 @@ This repository previously targeted two 1.28" GC9A01 TFTs driven by an ESP32-WRO
 | `arduino-cli compile` (FQBN below) | clean |
 | Serial after `display_begin()` | `qspi_async: init ok` |
 | Panel | full-panel eye, motion/blink/iris as v2a |
-| Serial `FPS=` | 34 with `cheshire_almond`, see [Performance](#performance) |
+| Serial `FPS=` | 41 with `cheshire_almond`, see [Performance](#performance) |
 
 ## Hardware
 
@@ -64,17 +64,17 @@ For a full pair of eyes you need two of these boards. Each board is flashed with
 The scripts copy the sketch to `build/esp32-kitty-augen` before they compile, because `arduino-cli` wants the folder to be named like the main `.ino`; worktrees are not. The board options (FQBN) are in `flash_common.sh`. To compile only:
 
 ```bash
-source ./flash_common.sh && stage_sketch && arduino-cli compile --fqbn "$FQBN" "$SKETCH"
+source ./flash_common.sh && stage_sketch && compile_sketch
 ```
 
-> **Why `app3M_fat9M_16MB`?** The binary (~1.9 MB) overflows the standard 1.31 MB app partition. This scheme has two app partitions of 3 MB: an update over WiFi is written into the unused one. Up to December 2026 the project used `huge_app`, which has only one.
+> **Why an own partition table?** The binary (~2.8 MB) overflows the standard 1.31 MB app partition. `partitions.csv` has two app partitions of 6.25 MB: an update over WiFi is written into the unused one. `PartitionScheme=custom` takes the file from the sketch folder but knows no size limit, so `compile_sketch` passes it on. Until the end of December 2026 the project used `app3M_fat9M_16MB` (two of 3 MB), before that `huge_app` (only one). **The partitions only change when flashing over USB**, not with an update over WiFi. A board that still has the old ones takes at most 3 MB.
 
 ### Updates over WiFi
 
 Set up once:
 
 1. `cp wifi_secrets.example.h wifi_secrets.h` and fill in the network and a password for the updates. Git ignores the file. The flash scripts copy it from another worktree if the current one has none.
-2. Set the router's 2.4 GHz band to the fixed channel `EYE_SYNC_CHANNEL` (`config.h`, 11). ESP-NOW and the network share one radio, so they need the same channel.
+2. Set the router's 2.4 GHz band to a fixed channel and choose the same one in the [settings menu](#settings-menu) (default: `EYE_SYNC_CHANNEL` in `config.h`, 11). ESP-NOW and the network share one radio, so they need the same channel.
 3. Flash both boards over USB once. This also changes the partitions.
 
 After that `./flash_ota.sh` updates both boards while they are switched on at home (30-45 s for both together, plus compiling); `./flash_ota.sh left` or `right` only one. No touch is needed. The boards show a bar during the transfer and then restart. They are `kitty-left.local` and `kitty-right.local`.
@@ -94,7 +94,7 @@ uncanny-eyes: display_begin()
 qspi_async: init ok
 eye_gallery: touch ok CST9217
 uncanny-eyes: running
-FPS=34.6 eye=cheshire_almond slowest=31.3ms
+FPS=41.4 eye=cheshire_almond slowest=25.5ms
 ...
 ```
 
@@ -116,13 +116,15 @@ Shows both displays at true scale in the cat head they are built into. It compil
 | Input | Effect |
 |-------|--------|
 | `←` / `→` | Previous / next eye |
-| Mouse drag on a display | Touch: a swipe to the left or right changes the eye; `vinyl`, `sticker` and `disco_grin` can be turned, `trippy` stirred |
-| `↑` / `↓` | Flick the right edge of `vinyl`, `sticker`, `trippy` or `disco_grin` under the mouse |
+| Mouse drag on a display | Swipe through the middle to change the eye. Drag to draw arcs in `plasma` or reshape `dmt`. `aurora`, `laser`, `vinyl`, `sticker`, `disco_grin`, `cat_tunnel` and `kitties` can be turned, `trippy` stirred |
+| `↑` / `↓` | Flick the right edge of `plasma`, `dmt`, `aurora`, `laser`, `vinyl`, `sticker`, `trippy`, `disco_grin`, `cat_tunnel` or `kitties` under the mouse |
 | `v` | View: head, eyes close-up, photo, both panels, raw panel orientation |
 | `a` | Ambient light: room, dusk, night |
 | `n` | Serial `n` to the board under the mouse |
 | `1` / `2` | Reset left / right board |
+| Mouse held still for 3 s | [Settings menu](#settings-menu) |
 | `l` | Radio link off/on (sync fallback, re-sync) |
+| `w` | Home network on channel 11, on channel 6, none; only for the status in the menu |
 | `f` | Board speed / uncapped |
 | `s` | Save `sim/eyesim.bmp` |
 | `h` | Show / hide the help overlay |
@@ -145,7 +147,7 @@ SDL_VIDEODRIVER=dummy make -C sim run ARGS='--exec "wait 1500; swipe L right; li
 
 **Colors:** the AMOLED looks brighter and more saturated than the same values on a monitor. All views except raw imitate this with `kPanelGlow`, `kPanelSaturation` and `kPanelToSrgb` in `sim/main.cpp`. These are estimates; correct them if the simulator and the real eyes differ.
 
-**Still needs real hardware:** `display.ino` and `display_async.cpp` (QSPI/DMA) are replaced, the real touch controller and radio are not modelled, and the frame rate is a fixed setting (default 22 FPS), so the simulator says nothing about performance, flash size or RAM. If the firmware starts using a new Arduino or ESP-IDF function, the simulator build fails until it is added to `sim/shim/`.
+**Still needs real hardware:** `display.ino`, `display_async.cpp` (QSPI/DMA) and `wifi_ota.cpp` are replaced, the real touch controller and radio are not modelled, and the frame rate is a fixed setting (default 22 FPS), so the simulator says nothing about performance, flash size or RAM. If the firmware starts using a new Arduino or ESP-IDF function, the simulator build fails until it is added to `sim/shim/`.
 
 ## Picking left vs. right eye
 
@@ -164,7 +166,25 @@ touch input 90° CCW from the panel's native orientation, for skull
 mounting where the panel sits sideways. Set to `0` for native orientation.
 Both boards must use the same value.
 
+## Settings menu
+
+Hidden: keep a finger still on one eye for **3 seconds**. The menu covers this eye, the other one goes on. **FERTIG** closes it, or 30 seconds without a touch.
+
+| Entry | Values |
+|-------|--------|
+| `HELLIGKEIT` | Brightness, 2 to 100 % (default 100 %) |
+| `WLAN-KANAL` | 1 to 13, for the pair sync and the updates over WiFi. Both eyes change together about 1.5 seconds after the last tap |
+| `WECHSEL` | Shows another eye, picked at random, automatically: off, or after 15 s to 30 min (default 2 min). Every touch on either eye starts the time over, also turning a picture |
+
+Below that is the status: the home network (signal, or on which channel it is instead), the signal of the other eye, and the frame rate of the eye before the menu was opened. While the menu is open, the board searches for the network on all channels every few seconds.
+
+Changes apply to both eyes. The channel is saved (NVS) and survives switching off and updates; brightness and `WECHSEL` begin every start with the defaults. Each change gets a higher revision number and the higher one wins, so an eye that restarts alone takes over the values of the other one. **If one eye missed a channel change** (`2. AUGE FEHLT`), open the menu there and set the same channel. A new channel also needs to match the router, otherwise updates over WiFi stop working. Do not change it in the first two minutes after an update, before the board has reached the network: it would go back to the old firmware.
+
+The defaults are in `config.h` (`DISPLAY_BRIGHTNESS`, `EYE_AUTO_CHANGE_S`, `EYE_SYNC_CHANNEL`). `EYE_SYNC_CHANNEL` only counts until a channel is chosen in the menu. The values to choose from are in `settings.cpp`, the layout in `menu.cpp`.
+
 ## Eye gallery (runtime, default firmware)
+
+**[All eyes with picture, frame rate and flash use](docs/eye-styles.md)**
 
 The main sketch links the styles listed in **`SPECS`** in `tools/gen_eye_gallery_bundles.py`, in that order; the first one is shown at startup. Styles that are not in the firmware are listed there commented out. After a change, flash both boards: they synchronize the style by its position in the list. Tables that several styles have in common are stored once. Regenerate after edits:
 
@@ -172,7 +192,7 @@ The main sketch links the styles listed in **`SPECS`** in `tools/gen_eye_gallery
 python3 tools/gen_eye_gallery_bundles.py
 ```
 
-Then `arduino-cli compile` as usual. The default set uses **61% of the app partition** (about 1.2 MB of 3 MB left). Another photorealistic color costs 65–100 KB, a classic style 130–190 KB. If that gets too tight, switch to a larger app partition; the board has 16 MB of flash.
+Then compile as usual. The default set uses **42% of the app partition** with updates over WiFi (about 3.6 MB of 6.25 MB left). Another photorealistic color costs 65–100 KB, a classic style 130–190 KB. If that gets too tight, enlarge the app partitions in `partitions.csv`; the `spiffs` partition (3.4 MB) is not used.
 
 ### Photorealistic cat eyes
 
@@ -180,7 +200,7 @@ Then `arduino-cli compile` as usual. The default set uses **61% of the app parti
 
 - **Almond** (`cheshire_almond`, `amber_almond`, `emerald_almond`, `ember_almond`): like full, but the lids continue the outline painted on the head, separately for the left and the right eye. The upper lid moves parallel to it and sinks when the cat looks down. The outline comes from `sim/head_geometry.h`, so it only fits if the displays sit straight.
 - **Full** (`cheshire_full`, `amber_full`, `emerald_full`, `ember_full`): the painted shape on the head is the eye, the display shows only its iris and pupil. Filled to the edge, with a slit pupil that slowly narrows and widens; lids only for blinking. The pupil size is synchronized between the boards.
-- **Grim** (`cheshire`, `amber`): a complete eye inside the display, with a slanted upper lid.
+- **Grim** (`cheshire`, `amber`; not in the firmware, commented out in `SPECS`, together 238 KB): a complete eye inside the display, with a slanted upper lid.
 
 ```bash
 uv run tools/render_eyes.py                  # masters + data/*Eye.h
@@ -195,16 +215,34 @@ python3 tools/gen_eye_gallery_bundles.py     # link them
 
 These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black around the iris and in the pupil), `lid_shade` (soft shadow below the upper lid), `full_disc` (lid maps only for blinking, synchronized pupil) and `lid_curves` (lid edges per column and side instead of lid maps, only 2 KB).
 
+### AMOLED demos
+
+**Swipe left across the middle of either display** from the startup eye. Each swipe advances both eyes one step down the table. Swipe right to go back. To stay on a design, set `WECHSEL` to `AUS` in the [settings menu](#settings-menu).
+
+| Left swipes | Design | Source pixels per eye | Motion |
+|---:|---|---|---|
+| 1 | Plasma Reactor (`plasma`) | 320×320 | Touch to gather arcs under one or two fingertips. Drag to draw a glowing trail. |
+| 2 | DMT Dimension (`dmt`) | 320×320 | Touch to unfold a six-petalled tunnel. Drag to bend it. The shape relaxes on release. |
+| 3 | Storm in a Bottle (`storm`) | 320×320 | Lightning crosses the inner rims with a 240 ms delay. The leading eye alternates. |
+| 4 | Dragon Awakening (`dragon_awakening`) | 466×466 | Molten fibres stretch with the slit pupil. The eye follows the gaze and blinks. |
+| 5 | Liquid Chrome (`liquid_chrome`) | 320×320 | Twelve drops split and merge, reflecting a studio of orange and blue lights. |
+| 6 | Aurora (`aurora`) | 466×466 | Mirrored ribbons turn into petals and a cat pupil. Turn the rim to spin them. |
+
+On Plasma and DMT, change designs with a quick, straight horizontal swipe across the middle. To interact along the same path, pause briefly before dragging, move slowly or use two fingers. The other eye mirrors the gesture unless you touch it too. Holding one finger still for three seconds opens the settings menu.
+
+Run `make -C sim show` to preview the first five in sequence, or `make -C sim aurora` to skip to Aurora. The simulator uses a preset frame rate. Read the serial `FPS=` line on a board to measure actual performance.
+
+`fx_show.cpp` uses the FX scratch buffer for the active scene. Regenerate its material and projection tables with `uv run tools/make_show.py` after changing their formulas. The tables are checked in, so ordinary builds only need the Arduino toolchain. `make -C sim SAN=1 check-show` checks the swipe order and compares the two scan directions on both eyes.
+
 ### Computed eyes
 
-`fx_eyes.cpp` computes these designs live instead of reading baked images, so each costs only a few KB of flash. They come after the baked eyes: swipe back once from the first eye to get to the last one, `disco_grin`.
+The computed designs follow the baked eyes in the gallery. They use the shared clock in `fx_eyes.cpp`.
 
 | Name | What it does |
 |------|--------------|
-| `glitch` | Neon cat eye on a bad video connection: follows the shared gaze, blinks like an old TV being switched off, now and then a burst of errors |
-| `glitch_almond` | The same with the pointed pupil and the lids of the almond eyes; it uses their tables |
+| `glitch_almond` | Neon cat eye on a bad video connection, with the pointed pupil and the lids of the almond eyes (the upper one a little higher): follows the shared gaze, blinks like an old TV being switched off, now and then a burst of errors |
 | `disco` | Mirror ball; every tile reflects moving spotlights |
-| `laser` | Fan of beams that opens, closes and turns |
+| `laser` | Fan of beams that opens, closes and turns; the beams leave light behind that fades, so movement gets smeared (`kTrailMs` sets how long, `kTrailGlow` how bright); can be turned by touch |
 | `tunnel` | Flight through frames that change shape |
 | `hypno` | Spirals that turn against each other and change direction |
 | `grin` | Cheshire grin: the fur stripes fade away, now and then it laughs (not in the firmware, commented out in `FX`) |
@@ -216,18 +254,23 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 | `sticker_black` | The same on black, only the grin glitters (not in the firmware, commented out in `FX`) |
 | `trippy` | The logo as a neon sign in changing colors: it melts and ripples, the outline echoes outward, the pupils change shape (slit, star, disk, heart, X). Every 12 seconds something bigger, in turn: a swirl, or the cat fades until only eyes and grin are left. A finger stirs it |
 | `disco_grin` | The cat of the sticker with a mirror ball in its mouth, its tiles look like teeth. Every 24 seconds it tears the mouth open, further with every jerk, until only the ball is left and turns for about 8 seconds; then the mouth snaps shut and the cat winks. Colored stars twinkle around it; can be turned by touch |
+| `cat_tunnel` | Endless dive into the eye of the Grinsekatze: in the pupil sits the next cat in another color, and so on. The grins glitter like that of `sticker`; the eyes have the iris of `amber_almond` in dark anthracite (`kIrisLight` sets how dark). Seven seconds from cat to cat, straight ahead at a steady speed. The left display dives into the left eye, the right one into the right eye; turns only by touch |
+| `kitties` | About a hundred small cats, filled with neon colors and with the faces cut out, stream out of a pointed slit pupil in rings of the same shape and grow on the way, without end, in two rainbow arms. Neighboring rings turn against each other, the heads sway, single cats wink, some have hearts or crosses for eyes, and all close their eyes when the big eye blinks: a black lid comes down from above, a bit slower than for the other eyes. Every 14 seconds something bigger, in turn: a swirl, or the cats fade ring by ring while their eyes and grins light up. A finger turns them around the pupil |
+| `aurora` | Mirrored cyan and pink ribbons unfold into a five-petal rosette and a green and violet cat eye over a 24-second loop. Turn either display by touch. |
+
+`fx_aurora.cpp` rasterizes antialiased filaments and stars at native resolution in strips of 12 lines, one strip per core. Only the diffuse glow uses a coarser grid, sampled every eight pixels. The two layers share an RGB565 mixing table. Everything fits in the existing FX scratch buffer.
 
 Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that both boards share. **To add a design:** write a begin function (once per frame) and a pixel function (integers and table lookups only, it runs about 45,000 times per frame), add an `FxId`, a `case` in `fx_begin_frame()` and an entry in `k_designs`, and add a line to `FX` in `tools/gen_eye_gallery_bundles.py`.
 
-**Turning by touch:** `vinyl`, `disco_grin` and the `sticker` designs can be turned like a record. A finger on the display stops the picture, it follows the finger around the middle in any direction, and when it is let go it keeps the speed (after a fast flick even more) and slows down. After that it finds back to its own movement: the record almost unnoticeably, the cat by rolling to its next stop, `disco_grin` by turning upright again. The other display follows by radio, the record in the same direction, the cat mirrored. When the two cats were not mirrored at that moment, the other one turns from the angle it had.
+**Turning by touch:** `vinyl`, `laser`, `disco_grin`, `cat_tunnel`, `kitties` and the `sticker` designs can be turned like a record. A finger on the display stops the picture, it follows the finger around the middle in any direction, and when it is let go it keeps the speed (after a fast flick even more) and slows down. After that it finds back to its own movement: the record almost unnoticeably, the laser within a few seconds, the cat by rolling to its next stop, `disco_grin` by turning upright again. `kitties` rolls on, swings back and forth a few times, and drifts back unnoticed. The other display follows by radio, the record in the same direction, the laser and the cat mirrored. When the two cats were not mirrored at that moment, the other one turns from the angle it had.
 
 `trippy` does not spin: the finger pulls its middle into a swirl and melts it, and when it is let go it swings back and forth like jelly until it rests.
 
-- **Changing the eye** on these designs takes a quick, clearly horizontal swipe right after touching the display. Everything else turns the picture, also a sideways movement after resting for a quarter of a second.
-- **Where it is:** the gesture in `touch_poll_once()` and `spin_turns()` in `eye_gallery.cpp`, the movement in `spin_target()` in `fx_eyes.cpp`. `spin_boost()` gives fast flicks more speed than the finger had; the constants 0.6 and 0.8 in `spin_target()` set how long the momentum lasts.
+- **Changing the eye** on these designs takes a quick swipe to the side through the middle third of the display: at least 6 mm, in one go, lifted within half a second. The eye changes when the finger lifts; until then the picture rests as long as it may become a swipe. Everything else turns the picture: moving along the upper or lower edge, going back and forth, staying on the glass, resting first. The limits are the `kSwipe...` constants in `eye_gallery.cpp`.
+- **Where it is:** the gesture in `touch_poll_once()` and `spin_turns()` in `eye_gallery.cpp`, the movement in `spin_target()` in `fx_eyes.cpp`. `spin_boost()` gives fast flicks more speed than the finger had; the constants 3.5 and 0.9 in `spin_target()` set how long the momentum lasts: slow turns roll on for about 5 seconds, and rather onwards to the upright position than back.
 - **To make another design turn:** name it in `fx_can_spin()`, move its own movement into a function of the clock and take the angle from `spin_angle()`; or use `wobble()` to let it swing.
 
-**The logo** in `vinyl`, `sticker`, `trippy` and `disco_grin` comes from `assets/logo/grinsekatze.jpg`. `uv run tools/make_logo.py` turns it into `data/logo.h` (170 KB). For `trippy` that is a map with the distance to the next line instead of a picture, so that colors can run along the shape.
+**The logo** in `vinyl`, `sticker`, `trippy`, `disco_grin` and `cat_tunnel` comes from `assets/logo/grinsekatze.jpg`. `uv run tools/make_logo.py` turns it into `data/logo.h` (170 KB). For `trippy` that is a map with the distance to the next line instead of a picture, so that colors can run along the shape.
 
 **Flashing light:** no design changes the brightness of the whole eye more than three times per second, because faster flashing can trigger seizures in people with photosensitive epilepsy. Keep it that way for new designs.
 
@@ -239,7 +282,9 @@ Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that
 |----------------------------|------|
 | cheshire_almond, amber_almond, emerald_almond, ember_almond | `data/*AlmondEye.h` (generated, 240²) |
 | cheshire, amber | `data/cheshireEye.h`, `data/amberEye.h` (generated, 240²) |
-| glitch, glitch_almond, disco, laser, tunnel, hypno, symbols, kaleido, vinyl, acid, sticker, trippy, disco_grin | `fx_eyes.cpp` (computed, see above) |
+| glitch_almond, disco, laser, tunnel, hypno, symbols, kaleido, vinyl, acid, sticker, trippy, disco_grin, cat_tunnel, kitties | `fx_eyes.cpp` (computed, see above) |
+| aurora | `fx_aurora.cpp` (computed, 466²) |
+| liquid_chrome, dragon_awakening, storm, dmt, plasma | `fx_show.cpp` and the tables from `tools/make_show.py` |
 
 Not in the firmware, but ready to use: cheshire_full, amber_full, emerald_full, ember_full (generated, 240²) and cat, default, doe, dragon, goat, nauga, newt, nosclera, owl, terminator (128²).
 
@@ -258,6 +303,10 @@ eye_functions.cpp                        Scanline-streaming renderer + animation
 eyes.h                                   Shared blink state + init/update prototypes
 eye_gallery.cpp / eye_gallery.h          Runtime style index, serial + touch poll
 fx_eyes.cpp / fx_eyes.h                  Computed designs (disco ball, lasers, ...)
+render_cores.cpp / render_cores.h        Shares the lines of a frame between both cores
+menu.cpp / menu.h                        Hidden settings menu
+settings.cpp / settings.h                Values of the menu, the same on both boards; saves the channel
+font5x7.h                                Font of the menu and the simulator
 eye_runtime.h                            Per-style dimensions + PROGMEM pointers
 eye_gallery_bundles.cpp                  Generated PROGMEM tables (run tools/gen_eye_gallery_bundles.py)
 generated/eye_gallery_limits.h           Generated max source width/height
@@ -275,8 +324,9 @@ tools/hello_amoled/                      Standalone RGB smoke test for the panel
 tools/mic_test/                          Microphone and beat detection test (own README)
 tools/render_eyes.py                     Renders the photorealistic eyes (assets/eyes, data)
 assets/eyes/                             High-resolution masters of those eyes
-tools/make_logo.py                       Turns assets/logo into data/logo.h for vinyl, sticker, trippy and disco_grin
+tools/make_logo.py                       Turns assets/logo into data/logo.h for the designs with the logo
 tools/gen_eye_gallery_bundles.py         Builds eye_gallery_bundles.cpp + limits header
+tools/make_eye_overview.py               Writes docs/eye-styles.md, the overview of all eyes
 docs/hardware-notes.md                   Waveshare pin map + init notes
 docs/superpowers/specs/                  Design specs (v2a row-expand, v2b async QSPI, …)
 docs/superpowers/plans/                  Implementation plans
@@ -296,7 +346,7 @@ Configure in `config.h`:
 
 ```c
 #define EYE_SYNC_ENABLE          1   // 0 = single-eye fallback (no WiFi linked)
-#define EYE_SYNC_CHANNEL         11  // both boards must agree, for WiFi updates also the router
+#define EYE_SYNC_CHANNEL         11  // until it is changed in the settings menu
 #define EYE_SYNC_ANIM_ENABLE     1   // 0 = phase C only (independent motion per board)
 #define EYE_SYNC_ANIM_PULSE_MS   100 // leader pulse period (~10 Hz)
 #define EYE_SYNC_ANIM_FALLBACK_MS 4000
@@ -319,50 +369,53 @@ Design: phase C `docs/superpowers/specs/2026-04-28-eye-sync-phase-c-design.md`, 
 
 ## Performance
 
-Measured on the left board with `RENDER_PROFILE` 1, about 15 seconds per eye, at 40 MHz QSPI. "Before" is commit `22616c6`.
+Measured on the left board (2026-12-30) with `RENDER_PROFILE` 1, 5 seconds per eye, at 40 MHz QSPI. Both cores share the lines of a frame (`render_cores.cpp`); `RENDER_DUAL_CORE 0` in `config.h` switches back to one. "Prepare" is the work once per frame, always on one core; "render" is the time for all lines on one core.
 
-| Eye | Before | Now | Slowest frame |
-|-----|-------:|----:|--------------:|
-| `cheshire_almond` | 14.3 FPS | **34.2 FPS** | 32.1 ms |
-| `amber_almond` | 14.3 | **34.6** | 31.1 ms |
-| `emerald_almond` | 14.4 | **35.2** | 29.9 ms |
-| `ember_almond` | 14.4 | **34.7** | 30.3 ms |
-| `cheshire` | 13.1 | **28.7** | 40.3 ms |
-| `amber` | 12.9 | **28.4** | 38.4 ms |
-| `cat` | 16.4 | **36.1** | 29.3 ms |
-| `dragon` | 15.6 | **33.8** | 31.5 ms |
-| `nauga` | 17.0 | **40.5** | 25.7 ms |
-| `terminator` | 14.4 | **31.4** | 33.7 ms |
+| Eye | One core | Both cores | Slowest frame | Prepare | Render |
+|-----|---------:|-----------:|--------------:|--------:|-------:|
+| `cheshire_almond` | 33.7 FPS | **41.4 FPS** | 25.5 ms | 0.5 ms | 20.8 ms |
+| `amber_almond` | 33.0 FPS | **41.3 FPS** | 25.9 ms | 0.5 ms | 21.2 ms |
+| `emerald_almond` | 32.6 FPS | **41.6 FPS** | 25.8 ms | 0.5 ms | 21.6 ms |
+| `ember_almond` | 34.2 FPS | **41.5 FPS** | 25.3 ms | 0.5 ms | 20.4 ms |
+| `cheshire` (not in the firmware) | 28.8 FPS | **39.9 FPS** | 28.5 ms | 0.5 ms | 25.8 ms |
+| `amber` (not in the firmware) | 28.1 FPS | **40.9 FPS** | 27.9 ms | 0.5 ms | 26.7 ms |
+| `glitch_almond` | 31.2 FPS | **41.1 FPS** | 25.7 ms | 0.9 ms | 22.3 ms |
+| `disco` | 39.4 FPS | **39.4 FPS** | 26.2 ms | 2.2 ms | 8.9 ms |
+| `laser` | 32.6 FPS | **41.0 FPS** | 25.4 ms | 1.1 ms | 20.4 ms |
+| `tunnel` | 37.9 FPS | **40.2 FPS** | 26.0 ms | 1.7 ms | 14.6 ms |
+| `hypno` | 33.8 FPS | **41.8 FPS** | 25.0 ms | 0.7 ms | 19.7 ms |
+| `symbols` | 41.0 FPS | **41.2 FPS** | 28.1 ms | 1.1 ms | 9.6 ms |
+| `kaleido` | 29.2 FPS | **29.2 FPS** | 35.1 ms | 11.0 ms | 6.0 ms |
+| `vinyl` | 35.4 FPS | **36.1 FPS** | 28.9 ms | 4.5 ms | 11.6 ms |
+| `acid` | 31.9 FPS | **31.9 FPS** | 32.2 ms | 8.2 ms | 6.0 ms |
+| `sticker` | 30.8 FPS | **39.1 FPS** | 28.0 ms | 2.1 ms | 21.4 ms |
+| `trippy` | 25.0 FPS | **35.0 FPS** | 31.1 ms | 2.2 ms | 29.0 ms |
+| `disco_grin` | 25.1 FPS | **34.5 FPS** | 31.1 ms | 3.1 ms | 28.1 ms |
+| `cat_tunnel` | 20.7 FPS | **29.2 FPS** | 45.9 ms | 2.2 ms | 37.5 ms |
+| `kitties` | 19.2 FPS | **25.4 FPS** | 42.3 ms | 11.4 ms | 32.1 ms |
+| `aurora` | 14.0 FPS | **18.8 FPS** | 55.7 ms | 8.8 ms | 52.2 ms |
+| `liquid_chrome` | 16.8 FPS | **20.6 FPS** | 53.2 ms | 23.7 ms | 25.9 ms |
+| `dragon_awakening` | 16.4 FPS | **25.5 FPS** | 42.3 ms | 2.8 ms | 48.1 ms |
+| `storm` | 25.7 FPS | **35.5 FPS** | 31.1 ms | 3.5 ms | 25.6 ms |
+| `dmt` | 16.3 FPS | **23.9 FPS** | 45.7 ms | 3.4 ms | 48.0 ms |
+| `plasma` | 20.8 FPS | **23.8 FPS** | 43.5 ms | 17.7 ms | 16.2 ms |
 
-The last four are no longer in the firmware.
+`aurora`, `plasma` and `storm` draw 12 lines ahead into a strip. Each core has its own strip and gets the lines in blocks of that size (`fx_block_lines()`). Their times for one core are from before, with strips of 24 lines. `disco_grin` and `cat_tunnel` vary by about 5 FPS with the picture.
 
-The computed eyes (`fx_eyes.cpp`), measured on the left board for 5 seconds each or longer. "Prepare" is the work once per frame, "render" the pixel functions. "Before" is commit `67c18b6`, measured on the right board.
+The buffer for finished lines holds three blocks. With it, 20 KB of internal RAM are free while WiFi and the pair sync run (19 KB at the lowest; 39 KB before these blocks). If that gets too tight, `RENDER_STRIP_LINES` 8 saves 11 KB and costs some speed.
 
-| Eye | Before | Now | Slowest frame | Prepare | Render |
-|-----|-------:|----:|--------------:|--------:|-------:|
-| `glitch` | 15.8 FPS | **32.0 FPS** | 33.4 ms | 0.6 ms | 21.8 ms |
-| `disco` | 37.9 | **40.1** | 26.7 ms | 1.8 ms | 8.9 ms |
-| `laser` | 22.9 | **26.4** | 38.7 ms | 0.4 ms | 29.0 ms |
-| `tunnel` | 35.7 | **39.0** | 26.2 ms | 1.2 ms | 14.4 ms |
-| `hypno` | 29.5 | **34.6** | 29.4 ms | 0.5 ms | 19.5 ms |
-| `grin` | 36.1 | **38.1** | 26.9 ms | 1.1 ms | 15.7 ms |
-| `symbols` | 35.9 | **41.7** | 27.6 ms | 0.8 ms | 9.1 ms |
-| `kaleido` | 29.5 | **29.5** | 34.5 ms | 10.8 ms | 5.9 ms |
-| `vinyl` | 37.9 | **36.1** | 28.2 ms | - | - |
-| `acid` | 14.9 | **32.2** | 31.4 ms | 8.0 ms | 5.8 ms |
-| `sticker` | - | **31.8** | 33.9 ms | - | - |
+`kaleido`, `acid` and `liquid_chrome` are limited by their prepare step. Selecting `symbols` or `vinyl` takes one slow frame (about 130 and 75 ms), because their tables are computed then. `glitch_almond` keeps its iris in PSRAM (161 KB).
 
-`trippy` has not been measured on a board yet; on a Mac it takes about 5% longer than `sticker`. Neither has `disco_grin`; on a Mac it takes about as long as `laser`. The glitter label of `vinyl` is newer, only its frame rate was measured. Selecting `glitch`, `symbols` or `vinyl` takes one slow frame (about 90, 130 and 75 ms), because their tables are computed then. `glitch` keeps its iris in PSRAM (173 KB). `glitch_almond` does too (161 KB) and has not been measured yet. About 98 KB of internal heap stay free with WiFi running.
-
-Where the time goes with `cheshire_almond`, in ms per frame:
+Where the time goes with `cheshire_almond`, in ms per frame ("before" is commit `22616c6`; with both cores, "render" is only the waiting for lines that are not ready):
 
 | | Render | Enlarge, copy, byte swap | SPI driver | Wait for DMA | Rest | Total |
 |---|---:|---:|---:|---:|---:|---:|
 | Before | 21.7 | 41.6 | 5.3 | 0.7 | 0.9 | 70.1 |
-| Now | 20.7 | 5.1 | 2.1 | 0.7 | 0.7 | 29.3 |
+| One core | 20.8 | 5.1 | 2.2 | 0.6 | 0.9 | 29.7 |
+| Both cores | 0.9 | 5.1 | 1.1 | 16.1 | 1.0 | 24.1 |
 
-- **To measure:** add `--build-property compiler.cpp.extra_flags=-DRENDER_PROFILE=1` to `arduino-cli compile`. Each `FPS=` line then lists the phases, and serial `n` switches the eye at once.
-- **To check that a change keeps the picture:** `sim/compare_pixels.sh [REF]` renders 39,000 frames with the working tree and with an older commit, for all eyes, both sides and both settings of `DISPLAY_ROTATE_CCW90`, and compares every pixel.
+- **To measure:** add `--build-property compiler.cpp.extra_flags=-DRENDER_PROFILE=1` to `arduino-cli compile`. Each `FPS=` line then lists the phases (`render`: until the next line was ready), and serial `n` switches the eye at once.
+- **To check that a change keeps the picture:** `sim/compare_pixels.sh [REF]` renders a sequence of frames with the working tree and with an older commit, for all eyes, both sides and both settings of `DISPLAY_ROTATE_CCW90`, and compares every pixel. A second thread helps with the lines, like the second core.
 - **To replace the enlarging:** `scaleLine()` in `eye_functions.cpp` turns one rendered line into one panel row; `emitLine()` repeats rows.
 - **Lower limit:** the transfer alone takes about 22 ms, so more than about 40 FPS needs a faster bus.
 
@@ -373,5 +426,5 @@ An early v2a variant that scales to 466×466 directly inside `drawEye()`. It was
 ## Known limitations / ideas for later
 
 - **Nearest-neighbour upscale.** v2a fills the panel via integer-Bresenham NN duplication from the 240-baked asset; the scale factor (~1.94×) means obvious row/column repeats. A bilinear expander or a native-466 asset would look sharper. See `docs/superpowers/specs/2026-04-18-v2a-row-expand-design.md` "Future Work".
-- **More speed.** Rendering takes about 20 of 29 ms per frame, see [Performance](#performance). Untested ideas: split rendering between both cores, transpose the eye tables or copy them to PSRAM (the rotated renderer reads them column by column, which suits the 32 KB data cache badly), compute the visible part of a column once instead of testing the lids per pixel. Assessment, cost of higher resolutions and suggested order: [docs/rendering-pipeline-notes.md](docs/rendering-pipeline-notes.md).
+- **More speed.** See [Performance](#performance). Untested ideas: transpose the eye tables or copy them to PSRAM (the rotated renderer reads them column by column, which suits the 32 KB data cache badly), compute the visible part of a column once instead of testing the lids per pixel. Assessment, cost of higher resolutions and suggested order: [docs/rendering-pipeline-notes.md](docs/rendering-pipeline-notes.md).
 - **TCA9554 expander, AXP2101 PMU, QMI8658 IMU, PCF85063 RTC** — present on the board, unused in this sketch. **CST9217** is used for gallery tap-to-advance. See `docs/hardware-notes.md` for pins and I²C addresses.

@@ -9,7 +9,6 @@ struct EyeRuntime;
 
 enum FxId : uint8_t {
   FX_NONE = 0,  // baked eye
-  FX_GLITCH,
   FX_DISCO,
   FX_LASER,
   FX_TUNNEL,
@@ -24,10 +23,21 @@ enum FxId : uint8_t {
   FX_GLITCH_ALMOND,
   FX_TRIPPY,
   FX_DISCO_GRIN,
+  FX_CAT_TUNNEL,
+  FX_KITTIES,
+  FX_AURORA,
+  FX_PLASMA,
+  FX_DMT,
+  FX_STORM,
+  FX_DRAGON,
+  FX_CHROME,
 };
 
-// Source resolution; the row expander scales it up like the baked eyes.
+// Standard source resolution; the row expander scales it up like the baked eyes.
 #define FX_SIZE 240
+#define FX_AURORA_SIZE 466
+#define FX_SHOW_SIZE 320
+#define FX_DRAGON_SIZE 466
 
 struct FxFrame {
   uint32_t t;             // shared clock, ms
@@ -35,10 +45,19 @@ struct FxFrame {
   int32_t  pupil;         // 0 (narrow) .. 1024 (wide)
   int32_t  open;          // eyelids: 256 = open, 0 = closed
   const EyeRuntime* eye;  // for designs that use the tables of a baked eye
+  bool     column = false;  // the lines will be columns, see fx_render_line()
 };
 
 /** Prepare one frame. Call before the lines of that frame. */
 void fx_begin_frame(uint8_t fx, const FxFrame& f);
+
+// Coordinates in the unmirrored scene, 0..255 from left/top to right/bottom.
+struct FxContacts {
+  uint8_t count;
+  struct { uint8_t x, y; } point[2];
+};
+inline bool fx_tracks_fingers(uint8_t fx) { return fx == FX_PLASMA || fx == FX_DMT; }
+void fx_set_contacts(uint8_t fx, const FxContacts& fingers, bool remote, uint32_t t);
 
 /** True for designs that can be turned by touch like a record, or stirred (FX_TRIPPY). */
 bool fx_can_spin(uint8_t fx);
@@ -60,5 +79,10 @@ void fx_spin_release(uint32_t t, bool stop);  // stop: without momentum
 bool fx_spin_state(FxSpin* out);
 void fx_spin_follow(const FxSpin& other);
 
-/** Render one column (top to bottom) or row (left to right) of FX_SIZE pixels. */
-void fx_render_line(bool column, uint16_t index, uint16_t* out);
+/** How many neighbouring lines one core should render, see render_lines_begin(). More than 1
+ *  for designs that draw a strip ahead; other blocks give the same picture, but slower. */
+uint32_t fx_block_lines(uint8_t fx);
+
+/** Render one column (top to bottom) or row (left to right) of screen_w pixels. Both cores
+ *  may do so at the same time, each with its own number (0 or 1). */
+void fx_render_line(bool column, uint16_t index, uint16_t* out, int core = 0);

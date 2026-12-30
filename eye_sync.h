@@ -22,10 +22,13 @@
 #define EYE_SYNC_TYPE_CLOCK      5u
 // 6 was a push without holding.
 #define EYE_SYNC_TYPE_SPIN       7u
+#define EYE_SYNC_TYPE_SETTINGS   8u
+#define EYE_SYNC_TYPE_CONTACTS   9u
 
 #define EYE_SYNC_WIRE_MAX        16u
 
 #define EYE_SYNC_FLAG_TAP      0x01u  // bit 0: tap-triggered (else heartbeat)
+#define EYE_SYNC_FLAG_TOUCHED  0x02u  // bit 1: somebody touches this display
 
 struct __attribute__((packed)) EyeSyncMsg {
   uint8_t magic[4];   // 'E','Y','E','0'
@@ -73,6 +76,25 @@ struct __attribute__((packed)) EyeSyncMsgSpin {
 };
 static_assert(sizeof(EyeSyncMsgSpin) == EYE_SYNC_WIRE_MAX, "EyeSyncMsgSpin");
 
+struct __attribute__((packed)) EyeSyncMsgSettings {
+  uint8_t  magic[4];
+  uint8_t  msg_type;   // EYE_SYNC_TYPE_SETTINGS
+  uint8_t  brightness; // the rest as in struct Settings
+  uint8_t  channel;
+  uint8_t  auto_change;
+  uint32_t revision;   // LE
+};
+static_assert(sizeof(EyeSyncMsgSettings) == 12, "EyeSyncMsgSettings");
+
+struct EyeSyncMsgContacts {
+  uint8_t magic[4];
+  uint8_t msg_type;
+  uint8_t gallery_idx;
+  uint8_t count;
+  uint8_t xy[4];  // unmirrored x0, y0, x1, y1
+};
+static_assert(sizeof(EyeSyncMsgContacts) <= EYE_SYNC_WIRE_MAX, "EyeSyncMsgContacts");
+
 // --- Public API ------------------------------------------------------------
 // All functions are no-ops when EYE_SYNC_ENABLE == 0.
 
@@ -93,13 +115,28 @@ void eye_sync_tick(void);
  *  EYE_SYNC_FLAG_TAP flag and resets the race-guard timer. */
 void eye_sync_broadcast_index(uint8_t idx);
 
+/** Tell the other display about a LOCAL touch, see eye_gallery_touched(). */
+void eye_sync_broadcast_touch(void);
+
 /** Let the other display follow a LOCAL touch: fx_spin_state(). Call it about every
  *  30 ms while the picture is held and once when it is let go. */
 void eye_sync_broadcast_spin(void);
+struct FxContacts;
+void eye_sync_broadcast_contacts(const struct FxContacts* fingers);
 
 /** Milliseconds that run in step on both boards (a few ms apart): the left eye's
  *  millis(). Just millis() until the right eye has heard from the left one. */
 uint32_t eye_sync_clock_ms(void);
+
+/** The channel the radio uses. After a change in the menu it follows
+ *  settings().channel once the other board knows about it. */
+uint8_t eye_sync_channel(void);
+
+/** True while a change of the settings is still being sent. */
+bool eye_sync_settings_pending(void);
+
+/** True if the other board was heard in the last seconds. rssi: its signal, dBm. */
+bool eye_sync_peer(int* rssi);
 
 #ifdef __cplusplus
 }
