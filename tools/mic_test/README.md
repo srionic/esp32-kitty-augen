@@ -1,7 +1,11 @@
 # Microphone test: can the displays follow techno?
 
-Status 2026-12-30: works on a board lying next to the speaker at moderate volume, see
-[Measured on a board](#measured-on-a-board). **Not tried yet:** inside the cat head, at real volume.
+Status 2026-12-30: works with the displays mounted in the cat, at moderate volume, see
+[Measured on a board](#measured-on-a-board). **Not tried yet:** real volume at the DJ booth.
+
+**Where it has to work:** both displays are permanently mounted in the cat, and the cat sits at the
+DJ booth directly above the subwoofer. The test setup imitates that: the cat leans directly against
+the speaker, the display in front of the woofer. So expect strong bass and vibration.
 
 ## On the board
 
@@ -18,21 +22,22 @@ tools/mic_test/flash.sh
 - Clap or talk: both levels have to move. `NO MICROPHONE` on the display names the error.
 - One level stays put while the other moves: that microphone or its input is dead.
 
-**2. Known beats from the speaker**, loud, board next to it. Plays 100, 110, 120, 130 and 140 BPM,
+**2. Known beats from the speaker**, loud, cat leaning against it, display in front of the
+woofer. Plays 100, 110, 120, 130 and 140 BPM,
 records with the board and prints a verdict for each:
 
 ```bash
-uv run tools/mic_test/mic_test.py play --label table
+uv run tools/mic_test/mic_test.py play --label head
 ```
 
 **3. Real tracks.** The tempo comes from the file's BPM tag:
 
 ```bash
-uv run tools/mic_test/mic_test.py play ~/Downloads/*.flac --label table
+uv run tools/mic_test/mic_test.py play ~/Downloads/*.flac --label head
 ```
 
-**4. The same inside the cat head** (`--label head`). The `path` line shows per frequency what
-the head swallows compared with step 3. `o` on the serial port turns the picture.
+**4. Look at the `path` line:** it shows per frequency what speaker, head and microphone do to the
+sound. `o` on the serial port turns the picture.
 
 **5. At real volume.** Set the speaker as loud as it will be, or go to the booth:
 
@@ -54,7 +59,7 @@ uv run tools/mic_test/mic_test.py check tools/mic_test/recordings/*.wav
 Needs `recordings/raveform_labels.json`, see below:
 
 ```bash
-uv run tools/mic_test/mic_test.py play --labelled 4 --start 0 --seconds 300 --label table
+uv run tools/mic_test/mic_test.py play --labelled 4 --start 0 --seconds 300 --label head
 ```
 
 On the display: the big number is the count (gray while the 1 is a guess), the ring shows the same
@@ -74,7 +79,7 @@ as 32 dots, `BREAK` counts its beats, `DROP` stays for four seconds.
 |---------|-----|
 | `CLIPPED` | `-` key; automatic gain should do it by itself |
 | "waves cut off below full scale" | the microphone itself is overloaded, less gain does not help: more distance, or foam in front of the hole |
-| hardly any bass in `heard` | compare gain 12 and 15 dB, see below; compare `table` and `head` |
+| hardly any bass in `heard` | compare gain 12 and 15 dB, see below; move the cat closer to the woofer |
 | tempo right, on time bad | half a beat off: off-beat bass as loud as the kick. Keep the recording, tune with it |
 | blocks lost on the board | processing too slow, look at "slowest hop" |
 
@@ -85,7 +90,8 @@ same track with 12 and with 15 dB (`+` on the serial port) and compare the 31-63
 
 ## Measured on a board
 
-2026-12-30, one board next to a speaker, steps 2 and 3, 45 s each, gain 12 dB:
+2026-12-30, one display mounted in the cat, steps 2 and 3, 45 s each, gain 12 dB. The recordings
+are called `table` by mistake. How the cat stood to the speaker was not written down:
 
 - **All 11 good:** five synthetic beats (100-140 BPM) and the six real tracks. 100 % of the beats on
   time, at most 0.24 BPM off, offset -2 to +25 ms, locked after 5 to 6 s. `Mother` followed a
@@ -93,7 +99,7 @@ same track with 12 and with 15 dB (`+` on the serial port) and compare the 31-63
 - **`Say Yaah`**, weak on the desktop, was right too, in this one 45 s passage.
 - **Microphones:** both work and are equal within 0.2 dB with music. Loudest peak -22 dBFS, so
   22 dB left before clipping, and 12 dB more when the gain goes down to 0.
-- **Bass:** arrives well. 31-63 Hz is only 0 to 3 dB below 500 Hz, speaker and room included.
+- **Bass:** arrives well. 31-63 Hz is only 0 to 3 dB below 500 Hz, speaker, room and head included.
   12 against 15 dB gain was not compared.
 - **Kicks heard one by one** are less reliable than the grid: up to 24 % false, in `Roman d'Amour`
   73 %. Designs should follow the grid.

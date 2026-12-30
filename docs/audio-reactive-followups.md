@@ -1,8 +1,8 @@
 # Follow-ups: eyes that react to the music
 
-Status 2026-12-30: microphones and beat detector work on a board next to a speaker, measurements in
-[`tools/mic_test/`](../tools/mic_test/README.md#measured-on-a-board). Open: inside the head, at real
-volume. Nothing else is started. Background on the designs:
+Status 2026-12-30: microphones and beat detector work in the cat, measurements in
+[`tools/mic_test/`](../tools/mic_test/README.md#measured-on-a-board). Open: real volume at the
+DJ booth, where the cat sits directly above the subwoofer. Nothing else is started. Background on the designs:
 [eye-designs](eye-designs/README.md).
 
 Principles:
@@ -31,8 +31,9 @@ Tasks:
 - [x] Works on the desktop with 50 labelled tracks: breaks, drops and the beat within the phrase
       (1-32), see [measurements](../tools/mic_test/README.md#breaks-drops-and-the-count-1-32)
 - [ ] The same with the microphones of the display
-- [ ] Record or log at the DJ booth, with the board inside the cat head. Open questions: does the
-      microphone clip, does enough sound get into the head, how much gain is right?
+- [ ] Record or log at the DJ booth, the cat mounted directly above the subwoofer. Open
+      questions: does the microphone clip, does the vibration disturb it, how much gain is right?
+      Enough sound gets into the head (tested 2026-12-30)
 - [ ] Automatic gain, so that quiet and loud sets both work (written, not tried); detect silence
 - [ ] Measure the cost in the firmware: frame rate, RAM, and whether touch still responds
 
