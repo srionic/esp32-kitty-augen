@@ -67,7 +67,7 @@ The scripts copy the sketch to `build/esp32-kitty-augen` before they compile, be
 source ./flash_common.sh && stage_sketch && arduino-cli compile --fqbn "$FQBN" "$SKETCH"
 ```
 
-> **Why `app3M_fat9M_16MB`?** The binary (~3.0 MB) overflows the standard 1.31 MB app partition. This scheme has two app partitions of 3 MB: an update over WiFi is written into the unused one. Up to December 2026 the project used `huge_app`, which has only one.
+> **Why `app3M_fat9M_16MB`?** The binary (~2.8 MB) overflows the standard 1.31 MB app partition. This scheme has two app partitions of 3 MB: an update over WiFi is written into the unused one. Up to December 2026 the project used `huge_app`, which has only one.
 
 ### Updates over WiFi
 
@@ -190,7 +190,7 @@ The main sketch links the styles listed in **`SPECS`** in `tools/gen_eye_gallery
 python3 tools/gen_eye_gallery_bundles.py
 ```
 
-Then `arduino-cli compile` as usual. The default set uses **64% of the app partition** (about 1.1 MB of 3 MB left). Another photorealistic color costs 65–100 KB, a classic style 130–190 KB. If that gets too tight, switch to a larger app partition; the board has 16 MB of flash.
+Then `arduino-cli compile` as usual. The default set uses **87% of the app partition** with updates over WiFi (about 380 KB of 3 MB left). Another photorealistic color costs 65–100 KB, a classic style 130–190 KB. If that gets too tight, switch to a larger app partition; the board has 16 MB of flash.
 
 ### Photorealistic cat eyes
 
@@ -198,7 +198,7 @@ Then `arduino-cli compile` as usual. The default set uses **64% of the app parti
 
 - **Almond** (`cheshire_almond`, `amber_almond`, `emerald_almond`, `ember_almond`): like full, but the lids continue the outline painted on the head, separately for the left and the right eye. The upper lid moves parallel to it and sinks when the cat looks down. The outline comes from `sim/head_geometry.h`, so it only fits if the displays sit straight.
 - **Full** (`cheshire_full`, `amber_full`, `emerald_full`, `ember_full`): the painted shape on the head is the eye, the display shows only its iris and pupil. Filled to the edge, with a slit pupil that slowly narrows and widens; lids only for blinking. The pupil size is synchronized between the boards.
-- **Grim** (`cheshire`, `amber`): a complete eye inside the display, with a slanted upper lid.
+- **Grim** (`cheshire`, `amber`; not in the firmware, commented out in `SPECS`, together 238 KB): a complete eye inside the display, with a slanted upper lid.
 
 ```bash
 uv run tools/render_eyes.py                  # masters + data/*Eye.h
@@ -371,8 +371,8 @@ Measured on the left board (2026-12-30) with `RENDER_PROFILE` 1, 5 seconds per e
 | `amber_almond` | 33.0 FPS | **41.3 FPS** | 25.9 ms | 0.5 ms | 21.2 ms |
 | `emerald_almond` | 32.6 FPS | **41.6 FPS** | 25.8 ms | 0.5 ms | 21.6 ms |
 | `ember_almond` | 34.2 FPS | **41.5 FPS** | 25.3 ms | 0.5 ms | 20.4 ms |
-| `cheshire` | 28.8 FPS | **39.9 FPS** | 28.5 ms | 0.5 ms | 25.8 ms |
-| `amber` | 28.1 FPS | **40.9 FPS** | 27.9 ms | 0.5 ms | 26.7 ms |
+| `cheshire` (not in the firmware) | 28.8 FPS | **39.9 FPS** | 28.5 ms | 0.5 ms | 25.8 ms |
+| `amber` (not in the firmware) | 28.1 FPS | **40.9 FPS** | 27.9 ms | 0.5 ms | 26.7 ms |
 | `glitch_almond` | 31.2 FPS | **41.1 FPS** | 25.7 ms | 0.9 ms | 22.3 ms |
 | `disco` | 39.4 FPS | **39.4 FPS** | 26.2 ms | 2.2 ms | 8.9 ms |
 | `laser` | 32.6 FPS | **41.0 FPS** | 25.4 ms | 1.1 ms | 20.4 ms |

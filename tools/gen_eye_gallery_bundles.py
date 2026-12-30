@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # (slug for C identifiers, path relative to ROOT)
 #
-# Flash: with PartitionScheme=huge_app (3 MB) this set uses 73%. `default_large.h`
+# Flash: this set uses 87% of a 3 MB app partition, with updates over WiFi. `default_large.h`
 # (not listed) would take about 570 KB.
 SPECS: list[tuple[str, str]] = [
     # Photorealistic 240² eyes, see tools/render_eyes.py.
@@ -21,9 +21,9 @@ SPECS: list[tuple[str, str]] = [
     ("amber_almond", "data/amberAlmondEye.h"),
     ("emerald_almond", "data/emeraldAlmondEye.h"),
     ("ember_almond", "data/emberAlmondEye.h"),
-    ("cheshire", "data/cheshireEye.h"),
-    ("amber", "data/amberEye.h"),
     # Not in the firmware; uncomment to add.
+    # ("cheshire", "data/cheshireEye.h"),
+    # ("amber", "data/amberEye.h"),
     # ("cheshire_full", "data/cheshireFullEye.h"),
     # ("amber_full", "data/amberFullEye.h"),
     # ("emerald_full", "data/emeraldFullEye.h"),
