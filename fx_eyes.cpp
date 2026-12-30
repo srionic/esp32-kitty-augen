@@ -1,7 +1,8 @@
 // Computed eye designs, see fx_eyes.h.
 //
 // Each design has a begin function (once per frame, may use float) and a pixel
-// function (about 45,000 times per frame: integers and table lookups only).
+// function (about 45,000 times per frame: integers and table lookups only). Both cores run
+// the pixel functions at the same time, so only the begin function may change anything.
 //
 // Units: x, y run from -239 to 239 in steps of 2, y points up. r is 0 in the
 // center and 1024 at the edge of the glass. Angles have 4096 steps per turn,
@@ -661,7 +662,7 @@ static void almond_column(int sx, int from, int to, uint16_t* out) {
     render_column<almond_px>(sx, from, to, out);
     return;
   }
-  static uint8_t rgb_[3][FX_SIZE];
+  uint8_t rgb_[3][FX_SIZE];
   const int32_t x0 = 2 * sx - (FX_SIZE - 1) - s_ga.cx;
   for (int sy = from; sy < to;) {
     const int begin = sy, end = band_end(sy, to);
@@ -890,7 +891,7 @@ static inline uint16_t laser_px(const Px& p) {
 
 // Beam by beam, because along a column the distance grows by the same amount per pixel.
 static void laser_column(int sx, int from, int to, uint16_t* out) {
-  static uint32_t sum[FX_SIZE];  // not in s_mem: the compiler can tell it from the tables
+  uint32_t sum[FX_SIZE];  // not in s_mem: the compiler can tell it from the tables
   const int32_t x = 2 * sx - (FX_SIZE - 1), y = (FX_SIZE - 1) - 2 * from;
   memset(sum + from, 0, (to - from) * sizeof(*sum));
   for (int i = 0; i < kBeams; i++) {

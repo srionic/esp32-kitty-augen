@@ -276,6 +276,7 @@ eye_functions.cpp                        Scanline-streaming renderer + animation
 eyes.h                                   Shared blink state + init/update prototypes
 eye_gallery.cpp / eye_gallery.h          Runtime style index, serial + touch poll
 fx_eyes.cpp / fx_eyes.h                  Computed designs (disco ball, lasers, ...)
+render_cores.cpp / render_cores.h        Shares the lines of a frame between both cores
 menu.cpp / menu.h                        Hidden settings menu
 settings.cpp / settings.h                Values of the menu, the same on both boards; saves the channel
 font5x7.h                                Font of the menu and the simulator
@@ -339,6 +340,8 @@ Design: phase C `docs/superpowers/specs/2026-04-28-eye-sync-phase-c-design.md`, 
 
 ## Performance
 
+**All numbers here are from before both cores rendered** (`render_cores.cpp`, 2026-12-30); that has not been measured on a board yet. `RENDER_DUAL_CORE 0` in `config.h` switches back to one core for comparison.
+
 Measured on the left board with `RENDER_PROFILE` 1, about 15 seconds per eye, at 40 MHz QSPI. "Before" is commit `22616c6`.
 
 | Eye | Before | Now | Slowest frame |
@@ -380,8 +383,8 @@ Where the time goes with `cheshire_almond`, in ms per frame:
 | Before | 21.7 | 41.6 | 5.3 | 0.7 | 0.9 | 70.1 |
 | Now | 20.7 | 5.1 | 2.1 | 0.7 | 0.7 | 29.3 |
 
-- **To measure:** add `--build-property compiler.cpp.extra_flags=-DRENDER_PROFILE=1` to `arduino-cli compile`. Each `FPS=` line then lists the phases, and serial `n` switches the eye at once.
-- **To check that a change keeps the picture:** `sim/compare_pixels.sh [REF]` renders 39,000 frames with the working tree and with an older commit, for all eyes, both sides and both settings of `DISPLAY_ROTATE_CCW90`, and compares every pixel.
+- **To measure:** add `--build-property compiler.cpp.extra_flags=-DRENDER_PROFILE=1` to `arduino-cli compile`. Each `FPS=` line then lists the phases (`render`: until the next line was ready), and serial `n` switches the eye at once.
+- **To check that a change keeps the picture:** `sim/compare_pixels.sh [REF]` renders 39,000 frames with the working tree and with an older commit, for all eyes, both sides and both settings of `DISPLAY_ROTATE_CCW90`, and compares every pixel. A second thread helps with the lines, like the second core.
 - **To replace the enlarging:** `scaleLine()` in `eye_functions.cpp` turns one rendered line into one panel row; `emitLine()` repeats rows.
 - **Lower limit:** the transfer alone takes about 22 ms, so more than about 40 FPS needs a faster bus.
 
@@ -392,5 +395,5 @@ An early v2a variant that scales to 466×466 directly inside `drawEye()`. It was
 ## Known limitations / ideas for later
 
 - **Nearest-neighbour upscale.** v2a fills the panel via integer-Bresenham NN duplication from the 240-baked asset; the scale factor (~1.94×) means obvious row/column repeats. A bilinear expander or a native-466 asset would look sharper. See `docs/superpowers/specs/2026-04-18-v2a-row-expand-design.md` "Future Work".
-- **More speed.** Rendering takes about 20 of 29 ms per frame, see [Performance](#performance). Untested ideas: split rendering between both cores, transpose the eye tables or copy them to PSRAM (the rotated renderer reads them column by column, which suits the 32 KB data cache badly), compute the visible part of a column once instead of testing the lids per pixel. Assessment, cost of higher resolutions and suggested order: [docs/rendering-pipeline-notes.md](docs/rendering-pipeline-notes.md).
+- **More speed.** Rendering takes about 20 of 29 ms per frame, see [Performance](#performance). Both cores share it since `render_cores.cpp` (not measured yet). Untested ideas: transpose the eye tables or copy them to PSRAM (the rotated renderer reads them column by column, which suits the 32 KB data cache badly), compute the visible part of a column once instead of testing the lids per pixel. Assessment, cost of higher resolutions and suggested order: [docs/rendering-pipeline-notes.md](docs/rendering-pipeline-notes.md).
 - **TCA9554 expander, AXP2101 PMU, QMI8658 IMU, PCF85063 RTC** — present on the board, unused in this sketch. **CST9217** is used for gallery tap-to-advance. See `docs/hardware-notes.md` for pins and I²C addresses.

@@ -9,7 +9,7 @@
 #include "display_sketch.h"
 #include "eye_functions.cpp"
 
-uint16_t  line_src[EYE_GALLERY_MAX_SCREEN_W];
+uint16_t  line_src[EYE_GALLERY_MAX_SCREEN_W];  // used by older commits
 uint16_t  line_dst[RENDER_WIDTH];  // used by older commits
 EyeState  eye;
 uint8_t   g_eye_side;
