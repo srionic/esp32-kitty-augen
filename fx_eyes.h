@@ -24,6 +24,7 @@ enum FxId : uint8_t {
   FX_TRIPPY,
   FX_DISCO_GRIN,
   FX_CAT_TUNNEL,
+  FX_KITTIES,
 };
 
 // Source resolution; the row expander scales it up like the baked eyes.

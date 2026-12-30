@@ -57,6 +57,7 @@ FX: list[tuple[str, str]] = [
     ("trippy", "FX_TRIPPY"),
     ("disco_grin", "FX_DISCO_GRIN"),
     ("cat_tunnel", "FX_CAT_TUNNEL"),
+    ("kitties", "FX_KITTIES"),
 ]
 
 # Computed designs that have the shape of an almond eye and use its tables.
