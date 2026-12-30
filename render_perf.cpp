@@ -1,11 +1,15 @@
 #include "render_perf.h"
 
 #include <Arduino.h>
+#include <string.h>
 
 static const char* s_eye = nullptr;
 static uint32_t    s_start_us;
 static uint32_t    s_frames;
 static uint32_t    s_last_us, s_slowest_us;
+static float       s_eye_fps = 0;
+
+float render_perf_eye_fps(void) { return s_eye_fps; }
 
 #if RENDER_PROFILE
 static const char* const k_names[PERF_PHASES] = {
@@ -24,6 +28,12 @@ void render_perf_frame(const char* eye_name) {
   PERF_LAP(PERF_OTHER);
   const uint32_t now     = micros();
   const uint32_t elapsed = now - s_start_us;
+
+  // At the end of an interval or when the eye changes; not from a few frames only.
+  if (s_frames && elapsed >= 1000000u && s_eye && strcmp(s_eye, RENDER_PERF_MENU) != 0 &&
+      (s_eye != eye_name || elapsed >= RENDER_PERF_INTERVAL_MS * 1000u)) {
+    s_eye_fps = s_frames * 1e6f / elapsed;
+  }
 
   if (s_eye == eye_name) {
     s_frames++;

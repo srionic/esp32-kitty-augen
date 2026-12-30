@@ -35774,6 +35774,14 @@ extern const EyeRuntime eye_gallery[] = {
     .fx = FX_DISCO_GRIN,
   },
   {
+    .name = "cat_tunnel",
+    .screen_w = FX_SIZE,
+    .screen_h = FX_SIZE,
+    .iris_min = 90,
+    .iris_max = 130,
+    .fx = FX_CAT_TUNNEL,
+  },
+  {
     .name = "kitties",
     .screen_w = FX_SIZE,
     .screen_h = FX_SIZE,

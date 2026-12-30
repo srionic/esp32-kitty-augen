@@ -76,6 +76,7 @@ effect first:
 | `sticker`, `sticker_black` | Glitter follows the hi-hats; turns start and winks land on a beat |
 | `trippy` | Melting follows the bass; the swirl comes at a drop |
 | `disco_grin` | Every jerk of the mouth lands on a kick, the ball breaks free at the drop |
+| `cat_tunnel` | The dive starts with the drop, its speed follows the energy; every new cat lands on a bar |
 | `kitties` | The heads sway to the beat, the stream follows the energy; the swirl comes at a drop |
 | `vinyl` | Scratches at breaks, glitter follows the hi-hats |
 | `kaleido`, `acid` | Only subtle: color and flow speed follow the energy |

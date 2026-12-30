@@ -24,6 +24,7 @@ enum FxId : uint8_t {
   FX_GLITCH_ALMOND,
   FX_TRIPPY,
   FX_DISCO_GRIN,
+  FX_CAT_TUNNEL,
   FX_KITTIES,
 };
 

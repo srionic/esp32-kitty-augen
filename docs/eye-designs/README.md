@@ -24,6 +24,7 @@ starting point: the designs in the firmware have moved on (`fx_eyes.cpp`, projec
 | 12 | Acid-Plasma | Flowing acid colors | very good | `acid` |
 
 Added later: `sticker` and `sticker_black`, the collective's logo, `trippy`, the same as a morphing neon sign, `disco_grin`,
-the cat whose grin turns into a mirror ball, and `kitties`, a swarm of small neon cats that streams out of the pupil.
+the cat whose grin turns into a mirror ball, `cat_tunnel`, an endless zoom into the eye of the cat, where
+the next cat waits, and `kitties`, a swarm of small neon cats that streams out of the pupil.
 
 Next steps: [audio-reactive follow-ups](../audio-reactive-followups.md).
