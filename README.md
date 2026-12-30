@@ -1,6 +1,6 @@
 # Uncanny Eyes on ESP32-S3 AMOLED
 
-A port of the classic Adafruit "Uncanny Eyes" demo to the **Waveshare ESP32-S3-Touch-AMOLED-1.75** (1.75" round 466×466 CO5300 AMOLED, QSPI). One eye per board; a second board can drive a second eye for a full pair (syncing is out of scope for v1).
+A port of the classic Adafruit "Uncanny Eyes" demo to the **Waveshare ESP32-S3-Touch-AMOLED-1.75** (1.75" round 466×466 CO5300 AMOLED, QSPI). Each board drives one eye. A pair shares the animation clock and touch gestures over ESP-NOW.
 
 Inspired by [Adafruit's Uncanny Eyes](https://github.com/adafruit/Uncanny_Eyes/). The renderer is descended from the [TFT_eSPI example](https://github.com/Bodmer/TFT_eSPI/), but the TFT_eSPI dependency has been removed — this port uses [moononournation/Arduino_GFX](https://github.com/moononournation/Arduino_GFX) for the CO5300 QSPI panel.
 
@@ -8,11 +8,11 @@ This repository previously targeted two 1.28" GC9A01 TFTs driven by an ESP32-WRO
 
 ## Scope (v2a renderer + v2b async QSPI)
 
-- Renders **one eye** (left or right, selected at compile time) full-panel 466×466 on the AMOLED, NN-stretched from the 240-baked asset via a row expander. Per-pixel iris / sclera / eyelid logic still runs at source resolution (57.6K ops/frame); horizontal + vertical nearest-neighbour duplication happens at render resolution.
+- Renders **one eye** per 466×466 AMOLED. The MAC address selects the side at boot. The renderer enlarges 240×240 designs by nearest neighbour. The `aurora` demo draws directly at 466×466.
 - Autonomous eye motion, autoblink, eyelid tracking, autonomous iris scaling — all preserved from the original.
-- **Runtime eye gallery:** six photorealistic 240² cat eyes baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`) and fourteen computed designs (`fx_eyes.cpp`); **tap** the panel (CST9217) or send **`n`** / newline on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
+- **Runtime eye gallery:** six photorealistic 240² cat eyes baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`) and fourteen computed designs. **Swipe** horizontally across the panel (CST9217) or send **`n`** on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
 - **v2b:** Pixels leave the MCU through a **second `spi_device_handle_t`** on `SPI2_HOST` (DMA queue + ping-pong buffers in `display_async.cpp`), while `Arduino_CO5300` / `Arduino_ESP32QSPI` keep the cold path (`setAddrWindow`, init, `fillScreen`, brightness). The library bus is opened for sharing (`is_shared_interface=true`). See `docs/superpowers/specs/2026-04-19-v2b-async-qspi-design.md`.
-- **Frame rate:** 34-35 FPS with the almond eyes, 28-40 with the others, see [Performance](#performance).
+- **Frame rate** on the almond eyes is 34–35 FPS. See [Performance](#performance) for the other measurements.
 
 ### v2b hardware verification (merge checklist)
 
@@ -116,8 +116,8 @@ Shows both displays at true scale in the cat head they are built into. It compil
 | Input | Effect |
 |-------|--------|
 | `←` / `→` | Previous / next eye |
-| Mouse drag on a display | Touch: a swipe to the left or right changes the eye; `vinyl`, `sticker`, `disco_grin` and `cat_tunnel` can be turned, `trippy` stirred |
-| `↑` / `↓` | Flick the right edge of `vinyl`, `sticker`, `trippy`, `disco_grin` or `cat_tunnel` under the mouse |
+| Mouse drag on a display | Touch: a swipe to the left or right changes the eye; `aurora`, `laser`, `vinyl`, `sticker`, `disco_grin` and `cat_tunnel` can be turned, `trippy` stirred |
+| `↑` / `↓` | Flick the right edge of `aurora`, `laser`, `vinyl`, `sticker`, `trippy`, `disco_grin` or `cat_tunnel` under the mouse |
 | `v` | View: head, eyes close-up, photo, both panels, raw panel orientation |
 | `a` | Ambient light: room, dusk, night |
 | `n` | Serial `n` to the board under the mouse |
@@ -213,9 +213,15 @@ python3 tools/gen_eye_gallery_bundles.py     # link them
 
 These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black around the iris and in the pupil), `lid_shade` (soft shadow below the upper lid), `full_disc` (lid maps only for blinking, synchronized pupil) and `lid_curves` (lid edges per column and side instead of lid maps, only 2 KB).
 
+### AMOLED demo
+
+**Swipe left once from the startup eye** to show `aurora` on both displays. Turn a finger along the rim to spin the two patterns in opposite directions. A quick swipe right across the middle takes you back. Set `WECHSEL` to `AUS` in the [settings menu](#settings-menu) to keep the demo running.
+
+To preview the pair on the desktop, run `make -C sim aurora`. The simulator uses a preset frame rate. Read the serial `FPS=` line on a board to measure actual performance.
+
 ### Computed eyes
 
-`fx_eyes.cpp` computes these designs live instead of reading baked images, so each costs only a few KB of flash. They come after the baked eyes: swipe back once from the first eye to get to the last one, `cat_tunnel`.
+The computed designs follow the baked eyes in the gallery. They use the shared clock in `fx_eyes.cpp`.
 
 | Name | What it does |
 |------|--------------|
@@ -234,6 +240,9 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 | `trippy` | The logo as a neon sign in changing colors: it melts and ripples, the outline echoes outward, the pupils change shape (slit, star, disk, heart, X). Every 12 seconds something bigger, in turn: a swirl, or the cat fades until only eyes and grin are left. A finger stirs it |
 | `disco_grin` | The cat of the sticker with a mirror ball in its mouth, its tiles look like teeth. Every 24 seconds it tears the mouth open, further with every jerk, until only the ball is left and turns for about 8 seconds; then the mouth snaps shut and the cat winks. Colored stars twinkle around it; can be turned by touch |
 | `cat_tunnel` | Endless dive into the eye of the Grinsekatze: in the pupil sits the next cat in another color, and so on. The grins glitter like that of `sticker`; the eyes have the iris of `amber_almond` in dark anthracite (`kIrisLight` sets how dark). Seven seconds from cat to cat, straight ahead at a steady speed. The left display dives into the left eye, the right one into the right eye; turns only by touch |
+| `aurora` | Mirrored cyan and pink ribbons unfold into a five-petal rosette and a green and violet cat eye over a 24-second loop. Turn either display by touch. |
+
+`fx_aurora.cpp` rasterizes antialiased filaments and stars at native resolution in strips of 24 lines. Only the diffuse glow uses a coarser grid, sampled every eight pixels. The two layers share an RGB565 mixing table. Everything fits in the existing FX scratch buffer.
 
 Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that both boards share. **To add a design:** write a begin function (once per frame) and a pixel function (integers and table lookups only, it runs about 45,000 times per frame), add an `FxId`, a `case` in `fx_begin_frame()` and an entry in `k_designs`, and add a line to `FX` in `tools/gen_eye_gallery_bundles.py`.
 
@@ -258,6 +267,7 @@ Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that
 | cheshire_almond, amber_almond, emerald_almond, ember_almond | `data/*AlmondEye.h` (generated, 240²) |
 | cheshire, amber | `data/cheshireEye.h`, `data/amberEye.h` (generated, 240²) |
 | glitch_almond, disco, laser, tunnel, hypno, symbols, kaleido, vinyl, acid, sticker, trippy, disco_grin, cat_tunnel | `fx_eyes.cpp` (computed, see above) |
+| aurora | `fx_aurora.cpp` (computed, 466²) |
 
 Not in the firmware, but ready to use: cheshire_full, amber_full, emerald_full, ember_full (generated, 240²) and cat, default, doe, dragon, goat, nauga, newt, nosclera, owl, terminator (128²).
 
@@ -381,7 +391,7 @@ Where the time goes with `cheshire_almond`, in ms per frame:
 | Now | 20.7 | 5.1 | 2.1 | 0.7 | 0.7 | 29.3 |
 
 - **To measure:** add `--build-property compiler.cpp.extra_flags=-DRENDER_PROFILE=1` to `arduino-cli compile`. Each `FPS=` line then lists the phases, and serial `n` switches the eye at once.
-- **To check that a change keeps the picture:** `sim/compare_pixels.sh [REF]` renders 39,000 frames with the working tree and with an older commit, for all eyes, both sides and both settings of `DISPLAY_ROTATE_CCW90`, and compares every pixel.
+- **To check that a change keeps the picture:** `sim/compare_pixels.sh [REF]` renders a sequence of frames with the working tree and with an older commit, for all eyes, both sides and both settings of `DISPLAY_ROTATE_CCW90`, and compares every pixel.
 - **To replace the enlarging:** `scaleLine()` in `eye_functions.cpp` turns one rendered line into one panel row; `emitLine()` repeats rows.
 - **Lower limit:** the transfer alone takes about 22 ms, so more than about 40 FPS needs a faster bus.
 

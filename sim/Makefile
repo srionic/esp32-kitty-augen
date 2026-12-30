@@ -33,9 +33,12 @@ $(BUILD)/%.o: %.cpp Makefile
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-.PHONY: run clean
+.PHONY: run aurora clean
 run: $(BIN)
 	$(BIN) $(ARGS)
+
+aurora: $(BIN)
+	$(BIN) --exec "view panels; wait 1300; swipe L left"
 
 clean:
 	rm -rf build build-san

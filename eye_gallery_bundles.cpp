@@ -35772,6 +35772,14 @@ extern const EyeRuntime eye_gallery[] = {
     .iris_min = 90,
     .iris_max = 130,
     .fx = FX_CAT_TUNNEL,
+  },
+  {
+    .name = "aurora",
+    .screen_w = FX_AURORA_SIZE,
+    .screen_h = FX_AURORA_SIZE,
+    .iris_min = 90,
+    .iris_max = 130,
+    .fx = FX_AURORA,
   }
 };
 
