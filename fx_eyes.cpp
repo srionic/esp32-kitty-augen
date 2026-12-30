@@ -2213,13 +2213,8 @@ static void dive_shrink(const uint8_t* from, int size, uint8_t* to) {
   }
 }
 
-// Turns of the head, > 0: clockwise. Rocks a little; about every other dive is a corkscrew.
-static float dive_own(uint32_t t) {
-  const uint32_t n = t / kDiveMs;
-  const float    f = cycle(t, kDiveMs), kind = rnd(n * 4 + 300);
-  const float    screw = kind < 0.25f ? 1 : kind < 0.5f ? -1 : 0;
-  return s_side * (screw * smooth(0.12f, 1, f) + 0.03f * sinf(f * 2 * kPi));
-}
+// The dive goes straight ahead. Only a finger turns it, and then it finds back upright.
+static float dive_own(uint32_t) { return 0; }
 
 static void dive_cat(DiveCat& c, float scale, uint32_t n, float fx, float fy, float sn, float cs) {
   c.on = scale > 0.03f;
