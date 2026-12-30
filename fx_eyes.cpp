@@ -1880,7 +1880,7 @@ static inline uint16_t trippy_px(const Px& p) {
 }
 
 // --- Kitties ---------------------------------------------------------------
-// A swarm of small neon cats that streams out of a slit pupil and grows on the way, ring
+// A swarm of small neon cats, faces cut out like in a pumpkin, that streams out of a slit pupil and grows on the way, ring
 // after ring, without end. The rings are ellipses around the slit (elliptic coordinates:
 // a conformal map, so the cats only change their size, not their shape). That map, bent
 // by a few waves, is computed for a coarse grid once per frame; the pixels in between are
@@ -1888,7 +1888,7 @@ static inline uint16_t trippy_px(const Px& p) {
 
 static constexpr int KIT_RINGS = 10;  // more than ever fit on the glass
 
-enum KitMaterial { KIT_OUT, KIT_FUR, KIT_EAR, KIT_EYE, KIT_DARK, KIT_GRIN, KIT_NOSE };
+enum KitMaterial { KIT_OUT, KIT_FUR, KIT_EAR, KIT_EYE, KIT_GRIN };
 enum KitFace { KIT_OPEN, KIT_HAPPY, KIT_WINK, KIT_HEARTS, KIT_CROSSED };
 
 static struct {
@@ -1896,7 +1896,6 @@ static struct {
   uint16_t slide[KIT_N];          // each ring turns on its own
   uint16_t flow;
   int32_t  pupil;                 // its edge, in the units of KitNode.u
-  uint8_t  rim_hue;
   float    rot, speed;  // by touch, clockwise turns (per second)
   uint32_t rot_t;
 } s_ki;
@@ -1927,30 +1926,23 @@ static uint8_t kit_texel(int look, float x, float y) {
   int         m     = d > 0 ? KIT_OUT : KIT_FUR;
   x = fabsf(x);
   if (d < 0) {
-    d = -d;
-    // Feature: distance to its edge, > 0 inside.
+    // Features: distance to their edge, > 0 inside.
     const float ear = min(min((x - 0.36f) * 0.75f - (y - 0.42f) * 0.66f, (y - 0.36f) * 0.8f), 0.62f - x);
-    if (ear > 0) m = KIT_EAR, d = ear;
-
     const float ex = x - 0.37f, ey = y + 0.08f;
     const bool  shut = look == KIT_HAPPY || (look == KIT_WINK && right);
     float       eye;
     if (shut) eye = 0.07f - fabsf(ey + 2.6f * ex * ex - 0.08f) - max(0.0f, fabsf(ex) - 0.20f);
     else if (look == KIT_HEARTS) eye = -0.30f * symbol_distance(0, fabsf(ex) / 0.27f, ey / 0.27f);
     else if (look == KIT_CROSSED) eye = -0.30f * symbol_distance(1, fabsf(ex) / 0.25f, ey / 0.25f);
-    else {  // almond, the outer corner higher
+    else {  // almond, the outer corner higher, with a slit pupil
       const float s = ey - 0.35f * ex;
-      eye = 0.9f * (0.21f - fabsf(s) - 2.6f * ex * ex);
-      if (eye > 0 && 0.055f - fabsf(ex) * 1.2f - fabsf(s) * 0.22f > 0) {
-        return KIT_DARK * 32 + 8;
-      }
+      eye = min(0.9f * (0.21f - fabsf(s) - 2.6f * ex * ex), fabsf(ex) * 1.2f + fabsf(s) * 0.22f - 0.055f);
     }
-    if (eye > 0) m = KIT_EYE, d = eye;
-
     const float grin = min(-0.42f + 0.72f * x * x - y, y + 0.67f - 1.22f * x * x) * 0.85f;
-    if (grin > 0) m = KIT_GRIN, d = grin;
-    const float nose = min(-0.23f - y, y + 0.35f - x) * 0.8f;
-    if (nose > 0) m = KIT_NOSE, d = nose;
+    // A bit smaller than drawn, so that the color wins.
+    d = max(max(ear - 0.03f, eye - 0.015f), grin - 0.01f);
+    if (d > 0) m = eye > 0.015f ? KIT_EYE : grin > 0.01f ? KIT_GRIN : KIT_EAR;
+    else d = -d;  // fur: how far the next feature is
   }
   int step = 0;
   while (step < 31 && kit_distance(step + 1) <= d) step++;
@@ -1973,31 +1965,23 @@ static void kitties_prepare(void) {
   }
   for (int size = 0; size < KIT_SIZES; size++) {
     const float px   = kit_pixels(size);
-    const float tube = 0.45f + 0.022f * px;       // half as wide as the lines, pixels
     const float in   = smooth(4, 10, px);         // too small for details
+    const float seen = smooth(2, 6, px);
     for (int i = 0; i < 256; i++) {
       const float cell = kit_distance(i & 31), d = cell * px / 2;
-      const float line = smooth(tube + 0.8f, tube - 0.3f, d);
-      const float glow = smooth(0.26f, 0, cell);
       float h = 0, tint = 0, light = 0;
       switch (i >> 5) {
-        case KIT_OUT:
-          tint  = 1.6f * line;
-          light = max(line, 0.45f * glow * glow);
-          h     = 0.10f * (1 - line);
+        case KIT_OUT: {
+          const float glow = smooth(0.26f, 0, cell);
+          light = 0.75f * glow * glow * seen;
           break;
-        case KIT_FUR:
-          tint  = 1.6f * line;
-          light = max(line, 0.16f + 0.40f * glow);
-          h     = 0.12f * (1 - line);
-          break;
-        case KIT_EAR:  h = 0.30f; light = 0.75f; break;
-        case KIT_EYE:  h = 0.42f; tint = 1; light = 0.8f + 0.2f * smooth(0, 0.7f, d); break;
-        case KIT_DARK: light = 0.65f * (1 - smooth(12, 18, px)); h = 0.42f; tint = 2; break;
-        case KIT_GRIN: h = 0.10f; tint = 6; light = 0.55f + 0.45f * smooth(0, 0.8f, d); break;
-        case KIT_NOSE: h = 0.55f; tint = 1; light = 0.9f; break;
+        }
+        case KIT_FUR:  light = (0.6f + 0.4f * smooth(0, 0.5f, d)) * seen; break;  // softer edge
+        case KIT_EAR:  break;
+        // Usually black, see Kitty::face.
+        case KIT_EYE:  h = 0.42f; tint = 1; light = (0.8f + 0.2f * smooth(0, 0.7f, d)) * in; break;
+        case KIT_GRIN: h = 0.10f; tint = 6; light = (0.55f + 0.45f * smooth(0, 0.8f, d)) * in; break;
       }
-      light *= in;
       s_mem.kit.neon[size][i] = {(uint8_t)(int)(h * 256), (uint8_t)clampi((int)(tint + 0.5f), 0, 7),
                             (uint8_t)clampi((int)(light * 32 + 0.5f), 0, 32)};
     }
@@ -2029,8 +2013,7 @@ static void kitties_begin(const FxFrame& f) {
   const float wide  = 0.24f + 0.26f * f.pupil / 1024 + 0.02f * fsin(cycle(t, 3100));
   const float focus = 88 - 10.0f * f.pupil / 1024;
   const float cx = -(f.gazeX - 512) * 26.0f / 512 - 6 * s_side, cy = (f.gazeY - 512) * 24.0f / 512;
-  s_ki.pupil   = (int32_t)(wide * 65536 / (2 * kPi));
-  s_ki.rim_hue = (uint8_t)(int)(cycle(t, 5000) * 256);
+  s_ki.pupil = (int32_t)(wide * 65536 / (2 * kPi));
 
   // Outward one ring in 0.6 s, sometimes a bit faster or slower.
   const float breath = 0.33f * fsin(cycle(t, 9100));
@@ -2082,8 +2065,8 @@ static void kitties_begin(const FxFrame& f) {
       // Two rainbow arms; every cat a bit off.
       const float h = hue + (3.0f * ring + 2.0f * i) / KIT_N + 0.08f * rnd(id);
       c.hue  = (uint8_t)(int)((h - floorf(h)) * 256);
-      const float shine = 0.88f + 0.12f * fsin(cycle(t, 3300) - out * 0.22f + 2.0f * i / KIT_N);
-      c.face = (uint8_t)clampi((int)(32 * (0.5f + 0.5f * shine)), 0, 32);
+      const float shine = 0.95f + 0.05f * fsin(cycle(t, 3300) - out * 0.22f + 2.0f * i / KIT_N);
+      c.face = (uint8_t)clampi((int)(32 * (1 - body) + 0.5f), 0, 32);  // lights up without the body
       c.body = (uint8_t)clampi((int)(32 * shine * body), 0, 32);
       c.tilt = (int8_t)(dance * ((ring + i) & 1 ? 15 : -15));
       const uint32_t kind = hash32(id + 5000) % 12;
@@ -2100,11 +2083,7 @@ static inline uint16_t kitties_at(uint32_t u, uint32_t v, uint32_t size) {
   // Distance to the pupil, 1/16 pixels.
   const int32_t edge = ((int32_t)u - s_ki.pupil) * (int32_t)(size >> 4) / (65536 / KIT_N);
   if (edge < 0) return 0;
-  int32_t light = 32;
-  if (edge < 144) {
-    if (edge < 40) return dim(s_neon_color[edge < 24 ? 4 : 1][s_ki.rim_hue], edge < 24 ? 32 : 40 - edge);
-    light = (edge - 40) * 32 / 104;  // the cats appear
-  }
+  int32_t light = edge < 110 ? edge * 32 / 110 : 32;  // they appear out of the dark
   const uint32_t ring = (uint32_t)(uint16_t)(u - s_ki.flow) * KIT_N;
   const uint32_t at   = (uint32_t)(uint16_t)(v + s_ki.slide[ring >> 16]) * KIT_N;
   const Kitty&   c    = s_mem.kit.cat[ring >> 16][at >> 16];
