@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <Wire.h>
+#include <esp_random.h>
 
 #include "config.h"
 #include "eye_gallery.h"
@@ -360,6 +361,22 @@ void eye_gallery_apply_remote_index(uint8_t idx) {
 
 void eye_gallery_touched(void) { s_active_ms = millis(); }
 
+// Any eye but the current one. From the hardware generator: random() is seeded for the
+// animation, which both boards have to run alike.
+static void show_random(void) {
+  if (EYE_GALLERY_NUM < 2) {
+    return;
+  }
+  s_gallery_idx = (s_gallery_idx + 1 + esp_random() % (EYE_GALLERY_NUM - 1)) % EYE_GALLERY_NUM;
+  s_active_ms   = millis();
+  eye_renderer_set_active(&eye_gallery[s_gallery_idx]);
+  Serial.print("eye_gallery: ~> ");
+  Serial.println(eye_gallery[s_gallery_idx].name);
+#if EYE_SYNC_ENABLE
+  eye_sync_broadcast_index((uint8_t)s_gallery_idx);
+#endif
+}
+
 void eye_gallery_auto_change(void) {
   const uint32_t interval_ms = settings_auto_change_s() * 1000u;
   const uint32_t now         = millis();
@@ -370,7 +387,7 @@ void eye_gallery_auto_change(void) {
   // One board changes both. The right one only does it if it is alone.
   int rssi;
   if (g_eye_side == EYE_SIDE_LEFT || !eye_sync_peer(&rssi)) {
-    eye_gallery_next();
+    show_random();
   }
 }
 
