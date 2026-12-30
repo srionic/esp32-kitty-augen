@@ -17,6 +17,7 @@
 #include "eye_side.h"
 #include "config.h"
 #include "data/logo.h"
+#include "eye_gallery.h"
 #include "eye_runtime.h"
 #include "fx_eyes.h"
 
@@ -2057,16 +2058,19 @@ static void maw_row(int sy, int from, int to, uint16_t* out) {
 
 static constexpr uint32_t kDiveMs   = 7000;  // from one cat to the next
 static constexpr float    kDiveStep = 13;    // size of a cat / size of the one in its pupil
-// Largest circle that fits into the left eye, in pixels of the logo. The wide pupil fills
-// it, and at kDiveStep it covers the display: kDiveR * kDiveStep > HALF.
+// Largest circle that fits into the left eye, in pixels of the logo. The pupil fills it, and at kDiveStep it covers the display: kDiveR * kDiveStep > HALF.
 static constexpr float kDiveX = 71.0f, kDiveY = 112.5f, kDiveR = 9.8f;
 
-// Squared radius of the wide pupil without the shadow at its edge, 1/256 square pixels.
+// Squared radius of the pupil without the shadow at its edge, 1/256 square pixels.
 static constexpr int32_t kDiveClear = (int32_t)(kDiveR * kDiveR * 256 * 0.87f);
 
 // The glint next to it, 1/64 pixels from the pupil; squared radius, 1/256 square pixels.
 static constexpr int32_t kDiveGlintX = (int32_t)(13.9f * 64), kDiveGlintY = 2 * 64;
 static constexpr int32_t kDiveGlint = (int32_t)(2.6f * 2.6f * 256);
+
+// The irises are those of the baked eyes.
+enum DiveIris : uint8_t { IRIS_AMBER, IRIS_CHESHIRE, IRIS_EMERALD, IRIS_EMBER, IRIS_NUM };
+static const char* const k_dive_irises[IRIS_NUM] = {"amber_almond", "cheshire_almond", "emerald_almond", "ember_almond"};
 
 struct DiveCat {
   bool     on;
@@ -2075,9 +2079,10 @@ struct DiveCat {
   uint8_t  shift;           // ... as a power of two
   int32_t  sharp;           // of the outlines, 256 = as in the logo
   uint16_t fur, ear;
-  int32_t  kx, ky;          // size of the pupils
   int32_t  open[2];         // lids of both eyes, 256 = open
-  bool     wide;            // the pupil is fully open
+  bool     close;           // too close to see it blink
+  const uint16_t* iris;     // nullptr = that eye is not in the firmware
+  int32_t  iris_rows;
   int32_t  cx, cy, zoom;    // near pupil on the display, as Px; from there to to_polar(), * 16
   uint8_t  fine;            // size of the iris picture: 0 = as in flash, 1 = half, ...
   int32_t  ring[2];         // Px::r -> its rows * 65536, for the near and the other eye
@@ -2090,7 +2095,8 @@ static struct {
   int32_t near;       // eye that the camera dives into
   int32_t next_x;     // from the cat in the near pupil to the one in the other pupil, 1/65536 pixels
   int32_t roll, ring;
-  const uint16_t* iris[4];  // of a baked eye, unrolled around the pupil; each half as large
+  int32_t iris_rows[IRIS_NUM];
+  const uint16_t* iris[IRIS_NUM][4];  // unrolled around the pupil; each half as large as the one before
   uint8_t* small;     // the logo at half and quarter size, in PSRAM
 } s_dv;
 
@@ -2149,21 +2155,19 @@ static void dive_clean(void) {
   }
 }
 
-// The iris is a picture from the baked eyes. From afar it is read from smaller copies,
-// otherwise it would flicker.
-static constexpr int kIrisCols = 512, kIrisRows = 96;
-static constexpr float kIrisPerPixel = 2.9f;  // rows per pixel of the logo
+// The irises are pictures from the baked eyes. From afar they are read from smaller copies,
+// otherwise they would flicker.
+static constexpr int   kIrisCols = 512;
+static constexpr float kIrisReach = 33;  // from the middle to the last row, in pixels of the logo
 
-static void dive_iris(const EyeRuntime* eye) {
-  static uint16_t* small = nullptr;
-  if (small) return;
-  for (auto& picture : s_dv.iris) picture = eye->iris;
-  small = (uint16_t*)ps_malloc(kIrisCols * kIrisRows / 3 * sizeof(uint16_t));
-  uint16_t* to = small;
-  for (int n = 1; small && n < 4; n++) {
-    const int cols = kIrisCols >> n, rows = kIrisRows >> n;
-    const uint16_t* from = s_dv.iris[n - 1];
-    s_dv.iris[n] = to;
+static void dive_iris(const uint16_t* iris[4], const uint16_t* flash, int height) {
+  for (int n = 0; n < 4; n++) iris[n] = flash;
+  uint16_t* to = (uint16_t*)ps_malloc(kIrisCols * height / 3 * sizeof(uint16_t));
+  if (!to) return;  // flickers a little
+  for (int n = 1; n < 4; n++) {
+    const int cols = kIrisCols >> n, rows = height >> n;
+    const uint16_t* from = iris[n - 1];
+    iris[n] = to;
     for (int y = 0; y < rows; y++) {
       for (int x = 0; x < cols; x++) {
         const uint16_t* const q = from + (y * cols * 2 + x) * 2;
@@ -2177,7 +2181,20 @@ static void dive_iris(const EyeRuntime* eye) {
       }
     }
   }
-  if (!small) small = (uint16_t*)eye->iris;  // no memory: flickers a little
+}
+
+static void dive_irises(void) {
+  static bool done = false;
+  if (done) return;
+  done = true;
+  for (int i = 0; i < IRIS_NUM; i++) {
+    for (unsigned n = 0; n < EYE_GALLERY_NUM; n++) {
+      const EyeRuntime& e = eye_gallery[n];
+      if (strcmp(e.name, k_dive_irises[i]) || e.iris_map_width != kIrisCols) continue;
+      s_dv.iris_rows[i] = e.iris_map_height;
+      dive_iris(s_dv.iris[i], e.iris, e.iris_map_height);
+    }
+  }
 }
 
 // Shrinks a picture of the logo to half its size.
@@ -2218,19 +2235,21 @@ static void dive_cat(DiveCat& c, float scale, uint32_t n, float fx, float fy, fl
   c.sharp = (int32_t)(256 * max(1.5f, scale * 0.8f));
 
   // The first color is the purple of the logo, the others follow around the color wheel.
-  static const float hues[] = {0.763f, 0.90f, 0.53f, 0.05f, 0.66f, 0.38f};
-  const float hue = hues[n % 6];
+  static const struct { float hue; DiveIris iris; } looks[] = {
+      {0.763f, IRIS_AMBER}, {0.90f, IRIS_CHESHIRE}, {0.53f, IRIS_EMBER},
+      {0.05f, IRIS_EMERALD}, {0.66f, IRIS_AMBER}, {0.38f, IRIS_CHESHIRE}};
+  const float hue = looks[n % 6].hue;
+  const int look = looks[n % 6].iris;
   c.hue  = (int32_t)(hue * 256);
   c.fur  = rgb(hsv(hue, 0.68f, 1));
   c.ear  = rgb(hsv(hue + 0.12f, 0.68f, 1));
 
-  const float wide = smooth(1.15f, 4, scale), w = 4.6f + (kDiveR - 4.6f) * wide;
-  c.kx = (int32_t)(65536 / (w * w));
-  c.ky = (int32_t)(65536 / (kDiveR * kDiveR));
-  c.wide  = scale >= 4;
+  c.close = scale > 1.7f;
   c.zoom  = (int32_t)(16 * min(4.0f, max(0.625f, 3 / scale)));
   c.fine  = scale > 6 ? 0 : scale > 3 ? 1 : scale > 1.5f ? 2 : 3;
-  const float row = kIrisPerPixel * FX_SIZE / 1024 * 65536 / (1 << c.fine);
+  c.iris      = s_dv.iris[look][c.fine];
+  c.iris_rows = s_dv.iris_rows[look] >> c.fine;
+  const float row = c.iris_rows / kIrisReach * FX_SIZE / 1024 * 65536;
   c.ring[0] = (int32_t)(row * 8 / (c.zoom * scale));
   c.ring[1] = (int32_t)(row / 6);
   c.glow  = (int32_t)(32 * smooth(0.12f, 0.6f, scale));
@@ -2248,7 +2267,7 @@ static void dive_begin(const FxFrame& f) {
       }
     }
   }
-  dive_iris(f.eye);
+  dive_irises();
   const uint32_t n = f.t / kDiveMs;
   const float    in = cycle(f.t, kDiveMs);
   // Slow while a whole cat is in view, but it never stops.
@@ -2307,7 +2326,7 @@ static inline uint16_t dive_px(const Px& p) {
       return dim(dive_rings(c, x, y), light);
     }
     // Close up most pixels are in the pupil, and that is quick to see.
-    if (c.wide) {
+    if (c.close) {
       const int32_t dx = (x - s_dv.eye_x[s_dv.near]) >> 4, dy = (y - (int32_t)(kDiveY * 256)) >> 4;
       if ((uint32_t)(dx + 256) < 512 && (uint32_t)(dy + 256) < 512 && dx * dx + dy * dy < kDiveClear) continue;
     }
@@ -2345,23 +2364,23 @@ static inline uint16_t dive_px(const Px& p) {
       if (below < 320) light = light * clampi(below >> 3, 0, 32) >> 5;  // edge of the lid
     }
     const int32_t dx = (x - s_dv.eye_x[e]) >> 2, dy = (y - (int32_t)(kDiveY * 256)) >> 2;  // 1/64
-    // The glint is so far out that the wide pupil does not reach it.
     const int32_t gx = (dx + (e ? kDiveGlintX : -kDiveGlintX)) >> 2, gy = (dy - kDiveGlintY) >> 2;
     const int32_t g  = gx * gx + gy * gy;
     if (g < kDiveGlint) return dim(0xFFFF, light);
     if (g < kDiveGlint * 5 >> 1) return 0;
-    const int32_t d = ((dx * dx >> 4) * c.kx + (dy * dy >> 4) * c.ky) >> 8;  // 65536 = edge
+    static constexpr int32_t k = (int32_t)(65536 / (kDiveR * kDiveR));
+    const int32_t d = ((dx * dx + dy * dy) >> 4) * k >> 8;  // 65536 = edge
     if (d >= 65536) {
-      // The iris depends only on the place in the eye, not on the pupil: it opens over it.
       int32_t r, a;
       const int other = e != s_dv.near;  // seen only from afar, does not have to be exact
       to_polar(other ? dx * 3 >> 5 : (p.x - c.cx) * c.zoom >> 4,
                other ? -dy * 3 >> 5 : (p.y - c.cy) * c.zoom >> 4, &r, &a);
       if (!other) a -= s_dv.roll;
       if (e) a = 2048 - a;  // the eyes mirror each other
-      const int rows = kIrisRows >> c.fine, row = r * c.ring[other] >> 16;
-      const uint16_t color = s_dv.iris[c.fine][(row < rows ? row : rows - 1) * (kIrisCols >> c.fine) +
-                                               ((a & 4095) >> (3 + c.fine))];
+      const int row = r * c.ring[other] >> 16;
+      const uint16_t color = c.iris ? c.iris[(row < c.iris_rows ? row : c.iris_rows - 1) * (kIrisCols >> c.fine) +
+                                             ((a & 4095) >> (3 + c.fine))]
+                                    : kLogoEye;
       return dim(color, light * clampi((d - 65536) >> 8, 0, 32) >> 5);  // dark edge
     }
     // Into the pupil: the next cat. The edge throws a shadow on it.

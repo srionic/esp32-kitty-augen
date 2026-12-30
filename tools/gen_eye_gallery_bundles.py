@@ -63,9 +63,6 @@ FX: list[tuple[str, str]] = [
 # Computed designs that have the shape of an almond eye and use its tables.
 FX_ALMOND = {"glitch_almond"}
 
-# Computed designs that use the iris picture of a baked eye.
-FX_IRIS = {"cat_tunnel": "amber_almond"}
-
 INT_DEFINES = [
     "SCREEN_WIDTH",
     "SCREEN_HEIGHT",
@@ -226,7 +223,6 @@ constexpr unsigned EYE_GALLERY_MAX_SCREEN_H = {max_sh};
 
     inits: list[str] = []
     seen: dict[str, str] = {}
-    iris: dict[str, str] = {}  # fields per eye, for FX_IRIS
     almond: tuple[str, str] | None = None  # fields of the first eye with lid_curves
 
     for slug, rel, d in rows:
@@ -267,12 +263,6 @@ constexpr unsigned EYE_GALLERY_MAX_SCREEN_H = {max_sh};
   }}"""
         )
 
-        if pre + "iris" in tables:
-            iris[slug] = f"""
-    .iris_map_width = {d["IRIS_MAP_WIDTH"]},
-    .iris_map_height = {d["IRIS_MAP_HEIGHT"]},
-    .iris = {tables[pre + "iris"]},"""
-
         if not almond and pre + "lid_curves" in tables and d["SCREEN_WIDTH"] == 240:  # FX_SIZE
             almond = f"""
     .iris_width = {d["IRIS_WIDTH"]},
@@ -287,14 +277,7 @@ constexpr unsigned EYE_GALLERY_MAX_SCREEN_H = {max_sh};
         if name in FX_ALMOND and not almond:
             print(f"error: {name} needs an almond eye in SPECS", file=sys.stderr)
             return 1
-        if name in FX_IRIS and FX_IRIS[name] not in iris:
-            print(f"error: {name} needs {FX_IRIS[name]} in SPECS", file=sys.stderr)
-            return 1
         size, shape = almond if name in FX_ALMOND else ("", "")
-        # The fields have to be in the order of EyeRuntime.
-        picture = iris[FX_IRIS[name]].split("\n    .iris = ") if name in FX_IRIS else ("", "")
-        size += picture[0]
-        shape += "\n    .iris = " + picture[1] if picture[1] else ""
         inits.append(
             f"""  {{
     .name = "{name}",
