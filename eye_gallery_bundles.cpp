@@ -35777,8 +35777,11 @@ extern const EyeRuntime eye_gallery[] = {
     .name = "cat_tunnel",
     .screen_w = FX_SIZE,
     .screen_h = FX_SIZE,
+    .iris_map_width = 512,
+    .iris_map_height = 96,
     .iris_min = 90,
     .iris_max = 130,
+    .iris = eye_amber_almond_iris,
     .fx = FX_CAT_TUNNEL,
   }
 };

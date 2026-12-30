@@ -2064,18 +2064,23 @@ static constexpr float kDiveX = 71.0f, kDiveY = 112.5f, kDiveR = 9.8f;
 // Squared radius of the wide pupil without the shadow at its edge, 1/256 square pixels.
 static constexpr int32_t kDiveClear = (int32_t)(kDiveR * kDiveR * 256 * 0.87f);
 
+// The glint next to it, 1/64 pixels from the pupil; squared radius, 1/256 square pixels.
+static constexpr int32_t kDiveGlintX = (int32_t)(13.9f * 64), kDiveGlintY = 2 * 64;
+static constexpr int32_t kDiveGlint = (int32_t)(2.6f * 2.6f * 256);
+
 struct DiveCat {
   bool     on;
   int32_t  mc, ms, x0, y0;  // display -> logo, 1/65536 pixels
   const uint8_t* map;       // logo at full, half or quarter size, ...
   uint8_t  shift;           // ... as a power of two
   int32_t  sharp;           // of the outlines, 256 = as in the logo
-  uint16_t fur, ear, grin;
-  uint16_t iris[64];        // from the edge of the pupil outwards
+  uint16_t fur, ear;
   int32_t  kx, ky;          // size of the pupils
   int32_t  open[2];         // lids of both eyes, 256 = open
-  int32_t  glint;           // squared radius, 1/256 square pixels
-  int32_t  fiber;           // how much of the iris can be seen, 0 .. 32
+  bool     wide;            // the pupil is fully open
+  int32_t  cx, cy, zoom;    // near pupil on the display, as Px; from there to to_polar(), * 16
+  uint8_t  fine;            // size of the iris picture: 0 = as in flash, 1 = half, ...
+  int32_t  ring[2];         // Px::r -> its rows * 65536, for the near and the other eye
   int32_t  glow;            // light of the rings around the cat, 0 .. 32
   int32_t  hue;
 };
@@ -2084,32 +2089,43 @@ static struct {
   int32_t eye_x[2];   // pupils, 1/256 pixels
   int32_t near;       // eye that the camera dives into
   int32_t next_x;     // from the cat in the near pupil to the one in the other pupil, 1/65536 pixels
-  int32_t cx, cy;     // near pupil of the first cat on the display, as Px
   int32_t roll, ring;
+  const uint16_t* iris[4];  // of a baked eye, unrolled around the pupil; each half as large
   uint8_t* small;     // the logo at half and quarter size, in PSRAM
 } s_dv;
 
-// The logo has thin white seams along its lines. Close up they would be seen, so white that
-// does not belong to a larger area turns black (next to a line) or into fur.
+// Is there an area of material m at this pixel or up to `reach` pixels away? That is where
+// 3 x 3 pixels are of that kind and not black.
+static bool dive_area(int x, int y, int m, int reach) {
+  for (int cy = max(1, y - reach); cy <= min(FX_SIZE - 2, y + reach); cy++) {
+    for (int cx = max(1, x - reach); cx <= min(FX_SIZE - 2, x + reach); cx++) {
+      int same = 0;
+      while (same < 9) {
+        const uint8_t q = logo_sticker[FX_SIZE - 1 - (cy + same / 3 - 1)][cx + same % 3 - 1];
+        if (q >> 5 != m || (q & 31) >= 24) break;
+        same++;
+      }
+      if (same == 9) return true;
+    }
+  }
+  return false;
+}
+
+// The logo has thin seams of other materials along its lines. Close up they would be seen,
+// so they are given to the nearest area.
 static void dive_clean(void) {
   uint8_t (*const map)[FX_SIZE] = s_mem.sticker;
   for (int y = 0; y < FX_SIZE; y++) {
     for (int x = 0; x < FX_SIZE; x++) {
-      const uint8_t m = map[y][x] & 0xE0;
-      if (m != LOGO_GRIN * 32 && m != LOGO_FOIL * 32) continue;
-      // Part of an area: 3 x 3 pixels around it or next to it are of that kind and not black.
-      bool area = false;
-      for (int cy = max(1, y - 3); cy <= min(FX_SIZE - 2, y + 3) && !area; cy++) {
-        for (int cx = max(1, x - 3); cx <= min(FX_SIZE - 2, x + 3) && !area; cx++) {
-          int same = 0;
-          for (int i = 0; i < 9; i++) {
-            const uint8_t q = logo_sticker[FX_SIZE - 1 - (cy + i / 3 - 1)][cx + i % 3 - 1];
-            same += (q & 0xE0) == m && (q & 31) < 24;
-          }
-          area = same == 9;
-        }
+      const int m = map[y][x] >> 5;
+      if (m == LOGO_EYE || m == LOGO_EAR || (m != LOGO_FUR && dive_area(x, y, m, 3))) continue;
+      int to = -1;
+      for (int reach = 0; to < 0 && reach < 5; reach++) {
+        if (dive_area(x, y, LOGO_FUR, reach)) to = LOGO_FUR;
+        else if (dive_area(x, y, LOGO_EYE, reach)) to = LOGO_EYE;
       }
-      if (!area) map[y][x] = (uint8_t)(LOGO_FUR * 32 | (map[y][x] & 31));
+      if (to < 0) to = LOGO_FUR;
+      map[y][x] = (uint8_t)(to * 32 | (map[y][x] & 31));
     }
   }
   // Soften the outlines of the eyes and ears: sharpened again they are smooth curves, not
@@ -2131,6 +2147,37 @@ static void dive_clean(void) {
     }
     memcpy(above, line, FX_SIZE);
   }
+}
+
+// The iris is a picture from the baked eyes. From afar it is read from smaller copies,
+// otherwise it would flicker.
+static constexpr int kIrisCols = 512, kIrisRows = 96;
+static constexpr float kIrisPerPixel = 2.9f;  // rows per pixel of the logo
+
+static void dive_iris(const EyeRuntime* eye) {
+  static uint16_t* small = nullptr;
+  if (small) return;
+  for (auto& picture : s_dv.iris) picture = eye->iris;
+  small = (uint16_t*)ps_malloc(kIrisCols * kIrisRows / 3 * sizeof(uint16_t));
+  uint16_t* to = small;
+  for (int n = 1; small && n < 4; n++) {
+    const int cols = kIrisCols >> n, rows = kIrisRows >> n;
+    const uint16_t* from = s_dv.iris[n - 1];
+    s_dv.iris[n] = to;
+    for (int y = 0; y < rows; y++) {
+      for (int x = 0; x < cols; x++) {
+        const uint16_t* const q = from + (y * cols * 2 + x) * 2;
+        int32_t red = 0, green = 0, blue = 0;
+        for (const uint16_t c : {q[0], q[1], q[cols * 2], q[cols * 2 + 1]}) {
+          red += c >> 11;
+          green += (c >> 5) & 63;
+          blue += c & 31;
+        }
+        *to++ = (uint16_t)((red + 2) >> 2 << 11 | (green + 2) >> 2 << 5 | (blue + 2) >> 2);
+      }
+    }
+  }
+  if (!small) small = (uint16_t*)eye->iris;  // no memory: flickers a little
 }
 
 // Shrinks a picture of the logo to half its size.
@@ -2176,23 +2223,17 @@ static void dive_cat(DiveCat& c, float scale, uint32_t n, float fx, float fy, fl
   c.hue  = (int32_t)(hue * 256);
   c.fur  = rgb(hsv(hue, 0.68f, 1));
   c.ear  = rgb(hsv(hue + 0.12f, 0.68f, 1));
-  c.grin = 0xFFFF;
 
   const float wide = smooth(1.15f, 4, scale), w = 4.6f + (kDiveR - 4.6f) * wide;
   c.kx = (int32_t)(65536 / (w * w));
   c.ky = (int32_t)(65536 / (kDiveR * kDiveR));
-  const float glint = LOGO_GLINT_R * (1 - smooth(1.3f, 3.5f, scale));
-  c.glint = (int32_t)(glint * glint * 256);
-  c.fiber = (int32_t)(32 * smooth(1.5f, 4, scale));
+  c.wide  = scale >= 4;
+  c.zoom  = (int32_t)(16 * min(4.0f, max(0.625f, 3 / scale)));
+  c.fine  = scale > 6 ? 0 : scale > 3 ? 1 : scale > 1.5f ? 2 : 3;
+  const float row = kIrisPerPixel * FX_SIZE / 1024 * 65536 / (1 << c.fine);
+  c.ring[0] = (int32_t)(row * 8 / (c.zoom * scale));
+  c.ring[1] = (int32_t)(row / 6);
   c.glow  = (int32_t)(32 * smooth(0.12f, 0.6f, scale));
-  for (int i = 0; i < 64; i++) {
-    // Flat yellow from afar; close up it glows at the pupil and darkens outwards.
-    const float far = i / 63.0f, k = c.fiber / 32.0f;
-    const Color a = hsv(0.155f, 0.70f, 0.95f);
-    const Color b = hsv(0.05f + 0.16f * smooth(0, 0.6f, far), 0.95f - 0.35f * smooth(0.1f, 0.5f, far),
-                        1 - 0.45f * smooth(0.4f, 1, far));
-    c.iris[i] = rgb(Color{a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k});
-  }
 }
 
 static void dive_begin(const FxFrame& f) {
@@ -2207,12 +2248,14 @@ static void dive_begin(const FxFrame& f) {
       }
     }
   }
+  dive_iris(f.eye);
   const uint32_t n = f.t / kDiveMs;
   const float    in = cycle(f.t, kDiveMs);
   // Slow while a whole cat is in view, but it never stops.
   const float scale = expf(logf(kDiveStep) * (0.35f * in + 0.65f * smooth(0, 1, in)));
   const float turns = -spin_angle(f.t, dive_own, true, 2);
   const float sn = sinf(turns * 2 * kPi), cs = cosf(turns * 2 * kPi);
+  glitter_begin(turns + cycle(f.t, 5200), f.t);  // the grins, like the sticker
 
   s_dv.near     = s_side < 0 ? 0 : 1;
   s_dv.eye_x[0] = (int32_t)(kDiveX * 256);
@@ -2226,6 +2269,9 @@ static void dive_begin(const FxFrame& f) {
   for (int i = 0; i < 3; i++, size /= kDiveStep) {
     DiveCat& c = s_dv.cat[i];
     dive_cat(c, size, n + i, fx, fy, sn, cs);
+    const float px = 2 * (fx + (ex - fx) * size), py = -2 * (fy + (ey - fy) * size);
+    c.cx = (int32_t)lroundf(px * cs - py * sn);
+    c.cy = (int32_t)lroundf(py * cs + px * sn);
     // Blinks only while its whole face can be seen; now and then the other eye winks.
     const float seen = smooth(0.5f, 0.9f, size) * (1 - smooth(1.2f, 1.6f, size));
     const float open = 1 - (1 - f.open / 256.0f) * seen;
@@ -2234,9 +2280,6 @@ static void dive_begin(const FxFrame& f) {
     c.open[1 - s_dv.near] = (int32_t)(256 * open * (1 - wink));
   }
 
-  const float px = 2 * (fx + (ex - fx) * scale), py = -2 * (fy + (ey - fy) * scale);
-  s_dv.cx   = (int32_t)(px * cs - py * sn);
-  s_dv.cy   = (int32_t)(py * cs + px * sn);
   s_dv.roll = (int32_t)(turns * 4096);
   s_dv.ring = turn(f.t, 2600);
 }
@@ -2264,7 +2307,7 @@ static inline uint16_t dive_px(const Px& p) {
       return dim(dive_rings(c, x, y), light);
     }
     // Close up most pixels are in the pupil, and that is quick to see.
-    if (c.fiber == 32) {
+    if (c.wide) {
       const int32_t dx = (x - s_dv.eye_x[s_dv.near]) >> 4, dy = (y - (int32_t)(kDiveY * 256)) >> 4;
       if ((uint32_t)(dx + 256) < 512 && (uint32_t)(dy + 256) < 512 && dx * dx + dy * dy < kDiveClear) continue;
     }
@@ -2285,7 +2328,11 @@ static inline uint16_t dive_px(const Px& p) {
     switch (m) {
       case LOGO_FUR:  return light == 32 ? c.fur : dim(c.fur, light);
       case LOGO_EAR:  return light == 32 ? c.ear : dim(c.ear, light);
-      case LOGO_GRIN: return light == 32 ? c.grin : dim(c.grin, light);
+      case LOGO_GRIN: {
+        const int      row = s_st.cell[y >> 8] & 63;
+        const uint16_t g   = s_gt.grin[s_gt.flake[row][(s_st.cell[x >> 8] + s_gt.shift[row]) & 63]];
+        return light == 32 ? g : dim(g, light);
+      }
       case LOGO_EYE:  break;
       default:        return dim(dive_rings(c, x, y), light);
     }
@@ -2298,26 +2345,24 @@ static inline uint16_t dive_px(const Px& p) {
       if (below < 320) light = light * clampi(below >> 3, 0, 32) >> 5;  // edge of the lid
     }
     const int32_t dx = (x - s_dv.eye_x[e]) >> 2, dy = (y - (int32_t)(kDiveY * 256)) >> 2;  // 1/64
-    if (c.glint > 64) {
-      static constexpr int32_t away = (int32_t)((LOGO_GLINT_X - kDiveX) * 64);
-      const int32_t gx = (dx + (e ? away : -away)) >> 2, gy = dy >> 2;
-      const int32_t g = gx * gx + gy * gy;
-      if (g < c.glint) return dim(0xFFFF, light);
-      if (g < c.glint * 5 >> 1) return 0;
-    }
+    // The glint is so far out that the wide pupil does not reach it.
+    const int32_t gx = (dx + (e ? kDiveGlintX : -kDiveGlintX)) >> 2, gy = (dy - kDiveGlintY) >> 2;
+    const int32_t g  = gx * gx + gy * gy;
+    if (g < kDiveGlint) return dim(0xFFFF, light);
+    if (g < kDiveGlint * 5 >> 1) return 0;
     const int32_t d = ((dx * dx >> 4) * c.kx + (dy * dy >> 4) * c.ky) >> 8;  // 65536 = edge
     if (d >= 65536) {
-      int32_t at = (d - 65536) >> 12;
-      if (c.fiber && i == 0) {
-        int32_t r, a;
-        to_polar((p.x - s_dv.cx) * 5 >> 3, (p.y - s_dv.cy) * 5 >> 3, &r, &a);
-        a -= s_dv.roll;
-        const int32_t fiber = isin(a * 31) + isin(a * 47 + 900) + isin(a * 18 + (d >> 6));
-        light = light * (32 - ((fiber + 49152) * c.fiber >> 17)) >> 5;
-        at += fiber >> 13;
-      }
-      light = light * clampi((d - 65536) >> 8, 0, 32) >> 5;  // dark edge
-      return dim(c.iris[clampi(at, 0, 63)], light);
+      // The iris depends only on the place in the eye, not on the pupil: it opens over it.
+      int32_t r, a;
+      const int other = e != s_dv.near;  // seen only from afar, does not have to be exact
+      to_polar(other ? dx * 3 >> 5 : (p.x - c.cx) * c.zoom >> 4,
+               other ? -dy * 3 >> 5 : (p.y - c.cy) * c.zoom >> 4, &r, &a);
+      if (!other) a -= s_dv.roll;
+      if (e) a = 2048 - a;  // the eyes mirror each other
+      const int rows = kIrisRows >> c.fine, row = r * c.ring[other] >> 16;
+      const uint16_t color = s_dv.iris[c.fine][(row < rows ? row : rows - 1) * (kIrisCols >> c.fine) +
+                                               ((a & 4095) >> (3 + c.fine))];
+      return dim(color, light * clampi((d - 65536) >> 8, 0, 32) >> 5);  // dark edge
     }
     // Into the pupil: the next cat. The edge throws a shadow on it.
     light = light * clampi((65536 - d) >> 8, 0, 32) >> 5;
