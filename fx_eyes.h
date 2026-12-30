@@ -51,6 +51,14 @@ struct FxFrame {
 /** Prepare one frame. Call before the lines of that frame. */
 void fx_begin_frame(uint8_t fx, const FxFrame& f);
 
+// Coordinates in the unmirrored scene, 0..255 from left/top to right/bottom.
+struct FxContacts {
+  uint8_t count;
+  struct { uint8_t x, y; } point[2];
+};
+inline bool fx_tracks_fingers(uint8_t fx) { return fx == FX_PLASMA || fx == FX_DMT; }
+void fx_set_contacts(uint8_t fx, const FxContacts& fingers, bool remote, uint32_t t);
+
 /** True for designs that can be turned by touch like a record, or stirred (FX_TRIPPY). */
 bool fx_can_spin(uint8_t fx);
 

@@ -57,7 +57,27 @@ void Show::Electric::arc(Pt p, Pt q, float power) {
   g[Grid + 1] += l * a * b >> 12;
 }
 
-void Show::Electric::plasma(uint32_t t, float roll) {
+void Show::Electric::plasma(uint32_t t, const FxContacts& fingers) {
+  const float roll = cycle(t, 9200);
+  const float ms = max((int32_t)0, (int32_t)(t - last));
+  last = t;
+  // Half of the leaders can split off to a second finger. Let each bundle
+  // stretch along the stroke, then fan back out when the finger lifts.
+  for (int i = 0; i < 2; i++) {
+    Stream& s = stream[i];
+    if (fingers.count) {
+      const auto& p = fingers.point[i < fingers.count ? i : 0];
+      s.tip = {(p.x - 127.5f) * (N - 1) / 255, (p.y - 127.5f) * (N - 1) / 255};
+      if (!s.pull) s.tail = s.tip;
+      const float follow = 1 - expf(-ms / 105);
+      s.tail.x = mix(s.tail.x, s.tip.x, follow);
+      s.tail.y = mix(s.tail.y, s.tip.y, follow);
+      s.pull = min(1.f, s.pull + ms / 115);
+    } else {
+      s.pull = max(0.f, s.pull - ms / 440);
+    }
+  }
+  const float pull = smooth(stream[0].pull);
   const float charge = cycle(t, 6700);
   const float fire = smooth((charge - .68f) * 5) * smooth((1 - charge) * 10);
   const float flow = cycle(t, 2350);
@@ -65,19 +85,33 @@ void Show::Electric::plasma(uint32_t t, float roll) {
     const float phase = i * .38197f;
     const float a = roll + i / 13.f + .042f * wave(flow + phase);
     const float dx = wave(a + .25f), dy = wave(a);
-    const float light = 130 + 90 * wave(flow - phase) + 60 * fire;
+    // Take alternate filaments so the free arcs still cover the whole rim.
+    const Stream& s = stream[(i / 2) & 1];
+    const float attract = (i & 1) ? pull : 0.f;
+    const float light = (130 + 90 * wave(flow - phase) + 60 * fire) *
+                        (1 - .63f * pull) + 195 * attract;
     Pt prev = {}, veil = {};
     for (int j = 1; j <= 56; j++) {
       const float r = j * 3.f, f = j / 56.f;
       const float bend = f * (42 * wave(phase + f * .64f - flow) +
                                11 * wave(3 * phase - f * 2.4f + 2 * flow) +
                                4 * wave(f * 6 + phase - 3 * flow) + 2 * noise(81 * i + j));
-      const Pt tip = {r * dx - bend * dy, r * dy + bend * dx};
+      Pt tip = {r * dx - bend * dy, r * dy + bend * dx};
+      if (attract) {
+        // Keep the roots separate, bend their middle into the wake, and
+        // pin the last segment exactly to the glass under the fingertip.
+        const float bow = 4 * f * (1 - f);
+        const float curve = .32f * bow;
+        const float wake = bow * f;
+        tip.x = mix(tip.x, f * s.tip.x + curve * tip.x + wake * (s.tail.x - s.tip.x), attract);
+        tip.y = mix(tip.y, f * s.tip.y + curve * tip.y + wake * (s.tail.y - s.tip.y), attract);
+      }
       arc(prev, tip, light * (1.3f - .5f * f));
       // A fainter stream peels away from the hotter leader.
-      const float split = f * (19 + 26 * wave(phase + f * 1.5f - flow)) + 4 * wave(f * 4 - flow);
+      const float split = (f * (19 + 26 * wave(phase + f * 1.5f - flow)) + 4 * wave(f * 4 - flow)) *
+                          (1 - attract * f);
       const Pt wisp = {tip.x + split * dy, tip.y - split * dx};
-      arc(veil, wisp, (240 - light * .65f) * (.28f + f * .6f));
+      arc(veil, wisp, (240 - light * .65f) * (.28f + f * .6f) * (1 - .6f * (pull - attract)));
       veil = wisp;
       if ((j + i) % 14 == 0) {
         Pt branch = tip;
@@ -95,6 +129,16 @@ void Show::Electric::plasma(uint32_t t, float roll) {
   for (int i = 0; i < 512; i++) {
     const float u = i / 128.f;
     colors[i] = rgb(255 * u, 15 * u + 108 * max(0.f, u - 1), 85 * u + 57 * wave(u * .48f) + 99 * max(0.f, u - 1.6f));
+  }
+  // Paint a short incandescent wake on the glow grid before diffusion.
+  for (const Stream& s : stream) {
+    if (!pull) break;
+    for (int k = 0; k < 32; k++) {
+      const float u = k / 32.f;
+      const int x = (int)((mix(s.tip.x, s.tail.x, u) + 161.5f) / 4);
+      const int y = (int)((mix(s.tip.y, s.tail.y, u) + 161.5f) / 4);
+      glow[y * Grid + x] += (uint16_t)(650 * pull * (1 - u));
+    }
   }
   // An imploding core releases a shock front once per cycle.
   const float radius = 200 * smooth((charge - .82f) * 6);
@@ -235,17 +279,36 @@ void Show::Electric::render(bool column, int index, uint16_t* out, int core) {
 // In a cylindrical tunnel the same wall goes past faster near the rim.
 // The quarter-circle map fits in 72 KiB of flash. Smaller textures toward
 // the vanishing point keep the intricate highlights from sparkling.
-void Show::Tunnel::begin(uint32_t t, float roll) {
+void Show::Tunnel::begin(uint32_t t, const FxContacts& fingers) {
+  const float roll = -cycle(t, 14600);
+  // A damped displacement, never angular momentum. Even a fast flick
+  // stays within the 192-pixel quarter-map and settles back on its own.
+  const float ms = max((int32_t)0, (int32_t)(t - last));
+  last = t;
+  const float ease = 1 - expf(-ms / (fingers.count ? 175.f : 410.f));
+  float x = 0, y = 0;
+  for (int i = 0; i < fingers.count; i++) {
+    x += (fingers.point[i].x - 127.5f) / (127.5f * fingers.count);
+    y += (fingers.point[i].y - 127.5f) / (127.5f * fingers.count);
+  }
+  lift = mix(lift, fingers.count ? 1.f : 0.f, ease);
+  leanX = mix(leanX, x, ease);
+  leanY = mix(leanY, y, ease);
+  if (!fingers.count && lift < .005f) lift = leanX = leanY = 0;
   const float bend = cycle(t, 7300);
-  cx = N / 2 + (int)(26 * wave(bend));
-  cy = N / 2 + (int)(22 * wave(cycle(t, 5300)));
+  cx = N / 2 + (int)((26 - 18 * lift) * wave(bend) + 23 * leanX);
+  cy = N / 2 + (int)((22 - 14 * lift) * wave(cycle(t, 5300)) + 23 * leanY);
   for (int r = 0; r < 256; r++) {
     const float z = logf(164.f / (r + 4));
     twist[r] = (int)(-1024 * roll + 80 * z + 42 * wave(z * .27f + bend));
-    depth[r] = (int)(-304 * z - 512 * cycle(t, 5300));
+    const float swell = lift ? 29 * lift * wave(.58f * z - bend * 2 + .22f * leanY) : 0;
+    depth[r] = (int)(-304 * z - 512 * cycle(t, 5300) + swell);
   }
-  for (int a = 0; a < 1024; a++)
-    warp[a] = (int)(33 * wave(3 * a / 1024.f - bend) + 10 * wave(7 * a / 1024.f + bend));
+  for (int a = 0; a < 1024; a++) {
+    const float wall = 33 * wave(3 * a / 1024.f - bend) + 10 * wave(7 * a / 1024.f + bend);
+    const float petals = lift ? 52 * wave(6 * a / 1024.f + bend + .24f * leanX) : 0;
+    warp[a] = (int)mix(wall, petals, lift);
+  }
 }
 
 void Show::Tunnel::render(bool column, int index, uint16_t* out) {
@@ -423,21 +486,32 @@ void Show::Chrome::render(bool column, int index, uint16_t* out) {
   }
 }
 
-void Show::begin(uint8_t fx, const FxFrame& f, int side, float roll, bool firstFrame) {
+void Show::begin(uint8_t fx, const FxFrame& f, int side, const FxContacts& fingers, bool firstFrame) {
   mirror = side < 0;
   if (fx == FX_CHROME) chrome.begin(f.t);
   if (fx == FX_DRAGON) {
     if (firstFrame) dragon.blinking = false;
     dragon.begin(f, side);
   }
-  if (fx == FX_DMT) tunnel.begin(f.t, roll);
+  if (fx == FX_DMT) {
+    if (firstFrame) {
+      tunnel.last = f.t - 40;
+      tunnel.lift = tunnel.leanX = tunnel.leanY = 0;
+    }
+    tunnel.begin(f.t, fingers);
+  }
   if (fx == FX_PLASMA || fx == FX_STORM) {
     for (auto& strip : electric.strips) strip.first = -RENDER_STRIP_LINES;  // none
     electric.count = 0;
     memset(electric.glow, 0, sizeof(electric.glow));
     electric.sky = 0;
-    if (fx == FX_PLASMA) electric.plasma(f.t, roll);
-    else electric.storm(f.t, side);
+    if (fx == FX_PLASMA) {
+      if (firstFrame) {
+        electric.last = f.t - 40;
+        for (auto& s : electric.stream) s = {};
+      }
+      electric.plasma(f.t, fingers);
+    } else electric.storm(f.t, side);
     electric.diffuse();
   }
 }

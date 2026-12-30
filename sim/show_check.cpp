@@ -1,12 +1,49 @@
 // Run with make -C sim check-show SAN=1. Exercise both scan directions,
 // including the first frame after every change of scratch-buffer owner.
 #include <Arduino.h>
+#include "config.h"
 #include "eye_gallery.h"
 #include "eye_side.h"
 #include "fx_eyes.h"
 
 uint8_t g_eye_side;
 static uint16_t frame[466][466];
+
+// Exercise the real pixel path, including the mirrored glass, the timeout
+// after a lost release packet and a swipe to the limits of the polar map.
+static bool checkContacts(const EyeRuntime& eye) {
+  const uint8_t fx = eye.fx;
+  const FxContacts pair{2, {{42, 74}, {208, 178}}};
+  auto draw = [&](uint32_t t) {
+    fx_begin_frame(fx, {t, 512, 512, 512, 256, &eye});
+    uint32_t hash = 0;
+    for (int y = 0; y < FX_SHOW_SIZE; y++) {
+      fx_render_line(false, y, frame[y], y & 1);
+      for (int x = 0; x < FX_SHOW_SIZE; x++) hash = hash * 31 + frame[y][x];
+    }
+    return hash;
+  };
+  const uint32_t base = draw(5230), released = draw(9000), rest = draw(16000);
+  draw(5000);
+  fx_set_contacts(fx, pair, true, 5010);
+  draw(5020);
+  if (draw(5230) == base) return false;
+  if (fx == FX_PLASMA) {
+    for (auto p : pair.point) {
+      int x = p.x * (FX_SHOW_SIZE - 1) / 255, y = p.y * (FX_SHOW_SIZE - 1) / 255;
+      if (g_eye_side == EYE_SIDE_LEFT) x = FX_SHOW_SIZE - 1 - x;
+      if ((frame[y][x] & 0x7e0) < 0x400) return false;
+    }
+  }
+  if (draw(9000) != released) return false;
+  fx_set_contacts(fx, {}, true, 9000);
+  for (uint8_t v : {0, 255}) {
+    fx_set_contacts(fx, {1, {{v, v}}}, false, 9000);
+    draw(9100 + 10 * v);
+  }
+  fx_set_contacts(fx, {}, false, 12000);
+  return draw(16000) == rest;
+}
 
 // One short pulse should give a full blink, even across a clock wrap.
 static bool checkDragonBlink(const EyeRuntime& eye) {
@@ -61,6 +98,10 @@ int main() {
       }
       if (eye.fx == FX_DRAGON && !checkDragonBlink(eye)) {
         fprintf(stderr, "Dragon blink failed on side %d\n", side);
+        return 1;
+      }
+      if (fx_tracks_fingers(eye.fx) && !checkContacts(eye)) {
+        fprintf(stderr, "%s touch failed on side %d\n", eye.name, side);
         return 1;
       }
     }

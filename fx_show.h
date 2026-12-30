@@ -5,7 +5,7 @@
 #include "render_cores.h"
 
 struct Show {
-  void begin(uint8_t fx, const FxFrame& f, int side, float roll, bool firstFrame);
+  void begin(uint8_t fx, const FxFrame& f, int side, const FxContacts& fingers, bool firstFrame);
   void render(uint8_t fx, bool column, int index, uint16_t* out, int core);
 
  private:
@@ -25,7 +25,12 @@ struct Show {
     } strips[2];
     uint16_t colors[512];
     void arc(Pt p, Pt q, float power);
-    void plasma(uint32_t t, float roll);
+    struct Stream {
+      Pt tip, tail;
+      float pull;
+    } stream[2];
+    uint32_t last;
+    void plasma(uint32_t t, const FxContacts& fingers);
     void storm(uint32_t t, int side);
     void diffuse();
     void paint(Strip& strip, bool column) const;
@@ -34,7 +39,9 @@ struct Show {
   struct Tunnel {
     int cx, cy;
     int16_t twist[256], depth[256], warp[1024];
-    void begin(uint32_t t, float roll);
+    uint32_t last;
+    float lift, leanX, leanY;
+    void begin(uint32_t t, const FxContacts& fingers);
     void render(bool column, int index, uint16_t* out);
   };
   struct Dragon {
