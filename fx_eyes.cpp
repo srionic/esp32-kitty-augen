@@ -2727,7 +2727,8 @@ static float dmt_own(uint32_t t) { return -s_side * cycle(t, 14600); }
 void fx_begin_frame(uint8_t fx, const FxFrame& f) {
   make_tables();
   s_side = g_eye_side == EYE_SIDE_LEFT ? -1 : 1;
-  if (fx != s_fx) {
+  const bool firstFrame = fx != s_fx;
+  if (firstFrame) {
     s_fx        = fx;
     // s_mem belongs to someone else now.
     s_sy.loaded = s_sy.next = -1;
@@ -2758,7 +2759,7 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
     case FX_CHROME: {
       const float roll = fx == FX_PLASMA ? spin_angle(f.t, plasma_own, true, 3) :
                          fx == FX_DMT ? spin_angle(f.t, dmt_own, true, 3) : 0;
-      s_mem.show.begin(fx, f, s_side, s_side * roll);
+      s_mem.show.begin(fx, f, s_side, s_side * roll, firstFrame);
       break;
     }
     case FX_AURORA:

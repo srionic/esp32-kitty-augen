@@ -266,6 +266,22 @@ void Show::Tunnel::render(bool column, int index, uint16_t* out) {
   }
 }
 
+// Use the shared blink as a trigger. The heavy lid needs several frames
+// to cross the full panel, even at low frame rates.
+float Show::Dragon::lidOpening(const FxFrame& f) {
+  constexpr uint32_t closeMs = 160, holdMs = 100, openMs = 260;
+  if (!blinking) {
+    if (f.open == 256) return 1.f;
+    blinkStart = f.t;
+    blinking = true;
+  }
+  const uint32_t elapsed = f.t - blinkStart;
+  if (elapsed < closeMs) return 1.f - smooth((float)elapsed / closeMs);
+  if (elapsed < closeMs + holdMs) return 0.f;
+  if (elapsed >= closeMs + holdMs + openMs) blinking = false;
+  return smooth((float)(elapsed - closeMs - holdMs) / openMs);
+}
+
 // A slit contracts against the fibres of the iris. The fibres slide apart
 // as it dilates, while reflections stay on the curved surface above them.
 void Show::Dragon::begin(const FxFrame& f, int side) {
@@ -273,6 +289,9 @@ void Show::Dragon::begin(const FxFrame& f, int side) {
   const float flare = smooth((fire - .54f) * 7) * smooth((1 - fire) * 4);
   const float open = .5f + .5f * wave(cycle(f.t, 4240));
   const float width = 11 + 25 * open + 26 * flare + .013f * f.pupil;
+  const float opening = lidOpening(f);
+  const float lidTop = (Size + 16) * (1 - opening) - 16;
+  const float curvature = .0009f * wave(opening * .5f);
   cx = Size / 2 + side * (f.gazeX - 512) / 26 - 3;
   cy = Size / 2 + (f.gazeY - 512) / 26;
   dx = cx + side * (int)(-61 + 8 * wave(cycle(f.t, 9200)));
@@ -284,8 +303,7 @@ void Show::Dragon::begin(const FxFrame& f, int side) {
     const float stretch = (width - 39) * wave(x / 500) * .52f;
     tex[i] = max(0, min(511, (int)(256 + x - stretch)));
     heat[i] = (int)(19 * wave(fabsf(x) / 155 - fire * 3) + 10 * wave(x / 72 + 2 * fire));
-    lid[i] = (int)((Size + 16) * (256 - f.open) / 256.f - 16 +
-                   x*x * .0009f * wave(f.open / 512.f));
+    lid[i] = (int)(lidTop + x*x * curvature);
   }
   for (int i = 0; i < 512; i++) {
     const float u = max(0.f, (i - 26) / 185.f) * (1 + flare * .32f);
@@ -399,10 +417,13 @@ void Show::Chrome::render(bool column, int index, uint16_t* out) {
   }
 }
 
-void Show::begin(uint8_t fx, const FxFrame& f, int side, float roll) {
+void Show::begin(uint8_t fx, const FxFrame& f, int side, float roll, bool firstFrame) {
   mirror = side < 0;
   if (fx == FX_CHROME) chrome.begin(f.t);
-  if (fx == FX_DRAGON) dragon.begin(f, side);
+  if (fx == FX_DRAGON) {
+    if (firstFrame) dragon.blinking = false;
+    dragon.begin(f, side);
+  }
   if (fx == FX_DMT) tunnel.begin(f.t, roll);
   if (fx == FX_PLASMA || fx == FX_STORM) {
     electric.first = -1;

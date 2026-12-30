@@ -8,6 +8,26 @@
 uint8_t g_eye_side;
 static uint16_t frame[466][466];
 
+// One short pulse should give a full blink, even across a clock wrap.
+static bool checkDragonBlink(const EyeRuntime& eye) {
+  auto litPixels = [&](uint32_t ms, int open) {
+    const FxFrame f{0xffffff80u + ms, 512, 512, 512, open, &eye};
+    fx_begin_frame(FX_DRAGON, f);
+    int lit = 0;
+    for (int y = 0; y < FX_DRAGON_SIZE; y++) {
+      fx_render_line(false, y, frame[y]);
+      for (uint16_t pixel : frame[y]) lit += pixel != 0;
+    }
+    return lit;
+  };
+  const int full = litPixels(0, 120);
+  const int closing = litPixels(80, 1);
+  if (!full || closing < full / 4 || closing > full * 3 / 4) return false;
+  if (litPixels(160, 256) || litPixels(259, 256)) return false;
+  const int opening = litPixels(390, 256);
+  return opening > full / 4 && opening < full * 3 / 4 && litPixels(520, 256) > full * 3 / 4;
+}
+
 int main() {
   const uint8_t order[] = {FX_PLASMA, FX_DMT, FX_STORM, FX_DRAGON, FX_CHROME};
   for (int j = 0; j < 5; j++) {
@@ -38,6 +58,10 @@ int main() {
           }
         }
         if (lit < size) return 1;
+      }
+      if (eye.fx == FX_DRAGON && !checkDragonBlink(eye)) {
+        fprintf(stderr, "Dragon blink failed on side %d\n", side);
+        return 1;
       }
     }
     printf("%s %dx%d OK\n", eye.name, size, size);
