@@ -254,7 +254,7 @@ The computed designs follow the baked eyes in the gallery. They use the shared c
 | `kitties` | About a hundred small cats, filled with neon colors and with the faces cut out, stream out of a pointed slit pupil in rings of the same shape and grow on the way, without end, in two rainbow arms. Neighboring rings turn against each other, the heads sway, single cats wink, some have hearts or crosses for eyes, and all close their eyes when the big eye blinks: a black lid comes down from above, a bit slower than for the other eyes. Every 14 seconds something bigger, in turn: a swirl, or the cats fade ring by ring while their eyes and grins light up. A finger turns them around the pupil |
 | `aurora` | Mirrored cyan and pink ribbons unfold into a five-petal rosette and a green and violet cat eye over a 24-second loop. Turn either display by touch. |
 
-`fx_aurora.cpp` rasterizes antialiased filaments and stars at native resolution in strips of 24 lines. Only the diffuse glow uses a coarser grid, sampled every eight pixels. The two layers share an RGB565 mixing table. Everything fits in the existing FX scratch buffer.
+`fx_aurora.cpp` rasterizes antialiased filaments and stars at native resolution in strips of 12 lines, one strip per core. Only the diffuse glow uses a coarser grid, sampled every eight pixels. The two layers share an RGB565 mixing table. Everything fits in the existing FX scratch buffer.
 
 Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that both boards share. **To add a design:** write a begin function (once per frame) and a pixel function (integers and table lookups only, it runs about 45,000 times per frame), add an `FxId`, a `case` in `fx_begin_frame()` and an entry in `k_designs`, and add a line to `FX` in `tools/gen_eye_gallery_bundles.py`.
 
@@ -387,14 +387,18 @@ Measured on the left board (2026-12-30) with `RENDER_PROFILE` 1, 5 seconds per e
 | `disco_grin` | 25.1 FPS | **34.5 FPS** | 31.1 ms | 3.1 ms | 28.1 ms |
 | `cat_tunnel` | 20.7 FPS | **29.2 FPS** | 45.9 ms | 2.2 ms | 37.5 ms |
 | `kitties` | 19.2 FPS | **25.4 FPS** | 42.3 ms | 11.4 ms | 32.1 ms |
-| `aurora` | 14.0 FPS | **14.0 FPS** | 73.7 ms | 8.8 ms | 52.2 ms |
+| `aurora` | 14.0 FPS | **18.8 FPS** | 55.7 ms | 8.8 ms | 52.2 ms |
 | `liquid_chrome` | 16.8 FPS | **20.6 FPS** | 53.2 ms | 23.7 ms | 25.9 ms |
 | `dragon_awakening` | 16.4 FPS | **25.5 FPS** | 42.3 ms | 2.8 ms | 48.1 ms |
-| `storm` | 25.7 FPS | **25.5 FPS** | 42.4 ms | 3.5 ms | 25.6 ms |
+| `storm` | 25.7 FPS | **35.5 FPS** | 31.1 ms | 3.5 ms | 25.6 ms |
 | `dmt` | 16.3 FPS | **23.9 FPS** | 45.7 ms | 3.4 ms | 48.0 ms |
-| `plasma` | 20.8 FPS | **20.7 FPS** | 50.7 ms | 17.7 ms | 16.2 ms |
+| `plasma` | 20.8 FPS | **23.8 FPS** | 43.5 ms | 17.7 ms | 16.2 ms |
 
-`aurora`, `plasma` and `storm` draw several lines ahead into a strip, so one core renders them alone (`fx_lines_independent()`). `kaleido`, `acid` and `liquid_chrome` are limited by their prepare step. Selecting `symbols` or `vinyl` takes one slow frame (about 130 and 75 ms), because their tables are computed then. `glitch_almond` keeps its iris in PSRAM (161 KB).
+`aurora`, `plasma` and `storm` draw 12 lines ahead into a strip. Each core has its own strip and gets the lines in blocks of that size (`fx_block_lines()`). Their times for one core are from before, with strips of 24 lines. `disco_grin` and `cat_tunnel` vary by about 5 FPS with the picture.
+
+The buffer for finished lines holds three blocks. With it, 20 KB of internal RAM are free while WiFi and the pair sync run (19 KB at the lowest; 39 KB before these blocks). If that gets too tight, `RENDER_STRIP_LINES` 8 saves 11 KB and costs some speed.
+
+`kaleido`, `acid` and `liquid_chrome` are limited by their prepare step. Selecting `symbols` or `vinyl` takes one slow frame (about 130 and 75 ms), because their tables are computed then. `glitch_almond` keeps its iris in PSRAM (161 KB).
 
 Where the time goes with `cheshire_almond`, in ms per frame ("before" is commit `22616c6`; with both cores, "render" is only the waiting for lines that are not ready):
 
@@ -416,5 +420,5 @@ An early v2a variant that scales to 466×466 directly inside `drawEye()`. It was
 ## Known limitations / ideas for later
 
 - **Nearest-neighbour upscale.** v2a fills the panel via integer-Bresenham NN duplication from the 240-baked asset; the scale factor (~1.94×) means obvious row/column repeats. A bilinear expander or a native-466 asset would look sharper. See `docs/superpowers/specs/2026-04-18-v2a-row-expand-design.md` "Future Work".
-- **More speed.** See [Performance](#performance). Untested ideas: a strip per core, so that `aurora`, `plasma` and `storm` can use both; transpose the eye tables or copy them to PSRAM (the rotated renderer reads them column by column, which suits the 32 KB data cache badly), compute the visible part of a column once instead of testing the lids per pixel. Assessment, cost of higher resolutions and suggested order: [docs/rendering-pipeline-notes.md](docs/rendering-pipeline-notes.md).
+- **More speed.** See [Performance](#performance). Untested ideas: transpose the eye tables or copy them to PSRAM (the rotated renderer reads them column by column, which suits the 32 KB data cache badly), compute the visible part of a column once instead of testing the lids per pixel. Assessment, cost of higher resolutions and suggested order: [docs/rendering-pipeline-notes.md](docs/rendering-pipeline-notes.md).
 - **TCA9554 expander, AXP2101 PMU, QMI8658 IMU, PCF85063 RTC** — present on the board, unused in this sketch. **CST9217** is used for gallery tap-to-advance. See `docs/hardware-notes.md` for pins and I²C addresses.
