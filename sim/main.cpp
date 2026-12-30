@@ -436,7 +436,8 @@ static void touch_up(int side) { s_shm->board[side].touch_down = false; }
 
 // Simulated swipes, from the script or the arrow keys.
 // turn != 0: around the middle, in degrees, starting on the right.
-static struct { bool active; int side, x, y, dx, dy, turn; uint32_t start, ms; } s_swipe;
+// back: goes there and back again.
+static struct { bool active; int side, x, y, dx, dy, turn; uint32_t start, ms; bool back; } s_swipe;
 static uint32_t        s_swipe_until = 0;  // swipe and firmware debounce, ticks
 static std::deque<int> s_key_swipes;       // waiting arrow keys: side * 4 + left, right, up, down
 
@@ -465,10 +466,18 @@ static void hold_start(int side, int x, int y, uint32_t now, uint32_t ms) {
   s_swipe_until = now + ms;
 }
 
+// A straight stroke anywhere, lifted at its end.
+static void drag_start(int side, int x, int y, int dx, int dy, uint32_t ms, bool back, uint32_t now) {
+  s_swipe = {true, side, x, y, dx, dy, 0, now, ms, back};
+  touch_down(side, x, y);
+  s_swipe_until = now + ms;
+}
+
 // Returns true while a swipe is running or the firmware still debounces it.
 static bool swipe_tick(uint32_t now) {
   if (s_swipe.active) {
-    const int t = (int)SDL_min(now - s_swipe.start, s_swipe.ms);
+    int t = (int)SDL_min(now - s_swipe.start, s_swipe.ms);
+    if (s_swipe.back) t = SDL_min(t, (int)s_swipe.ms - t) * 2;
     const float a = s_swipe.turn * (float)M_PI / 180 * t / s_swipe.ms;
     const int   r = s_swipe.x - PANEL_WIDTH / 2;
     if (s_swipe.turn) {
@@ -554,6 +563,11 @@ static void script_tick(uint32_t now) {
     int ms = 1000;
     in >> ms;
     turn_start(side, atoi(b.c_str()), (uint32_t)SDL_max(ms, 1), now);
+  } else if (cmd == "drag" && has_side) {
+    int         y = PANEL_HEIGHT / 2, dx = 0, dy = 0, ms = kSwipeMs;
+    std::string back;
+    in >> y >> dx >> dy >> ms >> back;
+    drag_start(side, atoi(b.c_str()), y, dx, dy, (uint32_t)SDL_max(ms, 1), back == "back", now);
   } else if (cmd == "hold" && has_side) {
     const int x = atoi(b.c_str());
     int       y = PANEL_HEIGHT / 2, ms = 0;
@@ -608,6 +622,7 @@ int main(int argc, char** argv) {
     } else {
       printf("usage: eyesim [--fps N] [--exec \"cmd; cmd; ...\"]\n"
              "--exec commands: wait MS | swipe L|R left|right|up|down [X [MS]] | hold L|R X Y [MS] |\n"
+             "  drag L|R X Y DX DY [MS [back]] |\n"
              "  turn L|R DEGREES [MS] | next L|R | link on|off | router CHANNEL | reset L|R |\n"
              "  view head|eyes|photo|panels|raw |\n"
              "  light room|dusk|night | key X|left|right | shot FILE.bmp | quit\n\nControls:\n");
