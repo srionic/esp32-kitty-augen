@@ -45,7 +45,7 @@ static volatile bool    s_restart = false;
 static volatile bool    s_auto_gain = true;
 static volatile int     s_gain_steps = 0;         // requested by key, +1 = 3 dB
 static volatile uint8_t s_mic = 3;                // bit 0 = microphone 1, bit 1 = 2
-static volatile uint8_t s_rotation = 0;
+static volatile uint8_t s_rotation = 3;           // 90 degrees counterclockwise
 static const char      *s_error = nullptr;
 
 static MessageBufferHandle_t s_messages;          // audio task -> USB task
@@ -333,13 +333,13 @@ void setup() {
 }
 
 void loop() {
+  if (s_gfx->getRotation() != s_rotation) s_gfx->setRotation(s_rotation);
   if (s_error) {
     Serial.printf("mic_test: ERROR %s\n", s_error);
     show_error();
     delay(2000);
     return;
   }
-  if (s_gfx->getRotation() != s_rotation) s_gfx->setRotation(s_rotation);
   draw();
   delay(1);
 }
