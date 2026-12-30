@@ -2080,9 +2080,10 @@ static void kitties_begin(const FxFrame& f) {
 }
 
 static inline uint16_t kitties_at(uint32_t u, uint32_t v, uint32_t size) {
+  // Only from here on the cats are computed.
+  if ((int32_t)u < s_ki.pupil) return 0;
   // Distance to the pupil, 1/16 pixels.
   const int32_t edge = ((int32_t)u - s_ki.pupil) * (int32_t)(size >> 4) / (65536 / KIT_N);
-  if (edge < 0) return 0;
   int32_t light = edge < 110 ? edge * 32 / 110 : 32;  // they appear out of the dark
   const uint32_t ring = (uint32_t)(uint16_t)(u - s_ki.flow) * KIT_N;
   const uint32_t at   = (uint32_t)(uint16_t)(v + s_ki.slide[ring >> 16]) * KIT_N;
