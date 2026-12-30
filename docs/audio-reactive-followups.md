@@ -28,6 +28,9 @@ Tasks:
       level, peak and clipping over serial
 - [x] Works on a board with six real tracks: bands (bass, mids, highs) and a beat
       detector in the sketch, shown on the display
+- [x] Works on the desktop with 50 labelled tracks: breaks, drops and the beat within the phrase
+      (1-32), see [measurements](../tools/mic_test/README.md#breaks-drops-and-the-count-1-32)
+- [ ] The same with the microphones of the display
 - [ ] Record or log at the DJ booth, with the board inside the cat head. Open questions: does the
       microphone clip, does enough sound get into the head, how much gain is right?
 - [ ] Automatic gain, so that quiet and loud sets both work (written, not tried); detect silence

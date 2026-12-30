@@ -349,5 +349,6 @@ void BeatDetector::update_grid() {
     if (s > score) { score = s; error = -d; }
   }
   next_beat_ += 0.3f * error;
-  if (next_beat_ <= 0) next_beat_ += period_;
+  // Pulled past the beat: it is due now. Skipping it would shift every count of beats.
+  if (next_beat_ <= 0) next_beat_ = 0.01f;
 }

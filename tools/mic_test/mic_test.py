@@ -8,6 +8,8 @@ Without a board:
     uv run tools/mic_test/mic_test.py selftest              synthetic techno, 100-140 BPM
     uv run tools/mic_test/mic_test.py file TRACK...         real tracks
         --speeds 0.8,1,1.1      also play them slower and faster, like a turntable
+    uv run tools/mic_test/mic_test.py labels                breaks, drops and the count 1-32
+        --conditions clean,club     on the labelled tracks of this disk
 
 With a board running mic_test.ino on USB:
     uv run tools/mic_test/mic_test.py play [TRACK...]       play here, record there, compare
@@ -19,11 +21,13 @@ With a board running mic_test.ino on USB:
 Recordings go to tools/mic_test/recordings/ and stay out of git.
 """
 import argparse
+import os
 import re
 import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -32,12 +36,14 @@ from scipy.io import wavfile
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "host"))
+import labels  # noqa: E402
 import techno  # noqa: E402
 
 RATE = 16000
 HOP = 128
 BIN = HERE / "build" / "beat_host"
 RECORDINGS = HERE / "recordings"
+LABELS = RECORDINGS / "raveform_labels.json"
 SETTLE_S = 8            # time the detector gets to lock before it is judged
 TOLERANCE_S = 0.035     # a beat this far off still looks on time
 
@@ -45,8 +51,8 @@ TOLERANCE_S = 0.035     # a beat this far off still looks on time
 # --- Detector on the desktop -------------------------------------------------
 def build():
     BIN.parent.mkdir(exist_ok=True)
-    sources = [HERE / "host/beat_host.cpp", HERE / "beat_detector.cpp"]
-    needs = sources + [HERE / "beat_detector.h", HERE / "packet.h"]
+    sources = [HERE / "host/beat_host.cpp", HERE / "beat_detector.cpp", HERE / "song_structure.cpp"]
+    needs = sources + [HERE / "beat_detector.h", HERE / "song_structure.h", HERE / "packet.h"]
     if not BIN.exists() or BIN.stat().st_mtime < max(p.stat().st_mtime for p in needs):
         subprocess.run(["c++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-o", BIN, *sources],
                        check=True)
@@ -70,9 +76,13 @@ def parse(lines):
     return np.array(beats), np.array(kicks), np.array(status).reshape(-1, 8)
 
 
-def detect(x, gain_db=0.0):
+def detect_lines(x, gain_db=0.0):
     out = subprocess.run([BIN, str(gain_db)], input=raw16(x), capture_output=True, check=True)
-    return parse(out.stdout.decode().splitlines())
+    return out.stdout.decode().splitlines()
+
+
+def detect(x, gain_db=0.0):
+    return parse(detect_lines(x, gain_db))
 
 
 # --- Reference grid ----------------------------------------------------------
@@ -233,6 +243,30 @@ def cmd_file(args):
                 print(row(f"{Path(path).stem[:24]:24} {bpm:6.1f} {condition}", r), flush=True)
                 weak += not r["ok"]
     return 0 if args.no_fail else weak
+
+
+def label_job(job):
+    label, conditions = job
+    x = load(label["path"])
+    return [labels.compare(label, labels.events(detect_lines(techno.spoil(x, c)), RATE))
+            for c in conditions]
+
+
+def cmd_labels(args):
+    found = [t for t in labels.load_labels(LABELS) if os.path.exists(t["path"])]
+    if not found:
+        sys.exit(f"No labelled tracks, {LABELS} is missing.")
+    with ProcessPoolExecutor(6) as pool:
+        results = list(pool.map(label_job, [(t, args.conditions) for t in found]))
+    print(labels.HEADER)
+    for i, condition in enumerate(args.conditions):
+        if args.tracks:
+            for t, r in zip(found, results):
+                print(f"{t['title'][:33]:34}{condition:10}{labels.line([r[i]])}")
+        for name, held in (("used for tuning", False), ("held back", True)):
+            some = [r[i] for t, r in zip(found, results) if labels.held_back(t) == held]
+            print(f"{f'{len(some)} tracks {name}, {condition}':44}{labels.line(some)}")
+    return 0
 
 
 # --- Board -------------------------------------------------------------------
@@ -413,7 +447,25 @@ def cmd_record(args):
     return 0 if report(path, args.bpm) else 1
 
 
+def report_song(path, label, start, source):
+    """Breaks, drops and count of a recorded track that has labels."""
+    _, stereo = wavfile.read(path)
+    head, *lines = Path(path).with_suffix(".txt").read_text().splitlines()
+    first = int(head.split()[1]) / RATE
+    heard = labels.events(lines, RATE)
+    heard["X"], heard["D"] = heard["X"] - first, heard["D"] - first
+    heard["C"][:, 0] -= first
+    r = labels.compare(label, heard, delay_of(stereo.mean(axis=1) / 32768, source) - start,
+                       len(stereo) / RATE)
+    print(labels.HEADER)
+    print(f"{'on the board':44}{labels.line([r])}")
+
+
 def cmd_play(args):
+    known = {os.path.realpath(t["path"]): t for t in labels.load_labels(LABELS)}
+    if args.labelled:
+        args.tracks += [t["path"] for t in known.values()
+                        if labels.held_back(t) and os.path.exists(t["path"])][:args.labelled]
     if args.tracks:
         jobs = [(Path(t).stem, tag_bpm(t), load(t, start=args.start, seconds=args.seconds, rate=44100))
                 for t in args.tracks]
@@ -422,7 +474,7 @@ def cmd_play(args):
                 for style, bpm in zip(("plain", "rolling", "rumble", "acid", "break"),
                                       (100, 110, 120, 130, 140))]
     link, good = Link.open(args.port), []
-    for name, bpm, x in jobs:
+    for i, (name, bpm, x) in enumerate(jobs):
         print(f"\nPlaying {name} ({bpm or '?'} BPM), {args.seconds} s ...")
         with tempfile.NamedTemporaryFile(suffix=".wav") as wav:
             wavfile.write(wav.name, 44100, (np.clip(x, -1, 1) * 32767).astype(np.int16))
@@ -434,7 +486,11 @@ def cmd_play(args):
                 player.terminate()
                 player.wait()
         path = save(link, sound, f"{args.label + '_' if args.label else ''}{name}")
-        good.append(report(path, bpm, signal.resample_poly(x, 160, 441)))
+        source = signal.resample_poly(x, 160, 441)
+        good.append(report(path, bpm, source))
+        label = known.get(os.path.realpath(args.tracks[i])) if args.tracks else None
+        if label:
+            report_song(path, label, args.start, source)
         time.sleep(1)
     link.close()
     print(f"\n{sum(good)} of {len(good)} good")
@@ -455,10 +511,16 @@ def main():
     c.add_argument("--conditions", type=lambda s: s.split(","), default=["clean"],
                    help=",".join(techno.CONDITIONS))
     c.add_argument("--no-fail", action="store_true")
+    c = sub.add_parser("labels")
+    c.add_argument("--conditions", type=lambda s: s.split(","), default=["clean"],
+                   help=",".join(techno.CONDITIONS))
+    c.add_argument("--tracks", action="store_true", help="also every single track")
     c = sub.add_parser("play")
     c.add_argument("tracks", nargs="*")
     c.add_argument("--start", type=float, default=60)
     c.add_argument("--seconds", type=float, default=45)
+    c.add_argument("--labelled", type=int, default=0, metavar="N",
+                   help="add N labelled tracks and compare breaks, drops and count")
     c.add_argument("--label", default="")
     c.add_argument("--port")
     c = sub.add_parser("record")

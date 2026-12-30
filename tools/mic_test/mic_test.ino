@@ -5,7 +5,9 @@
  * Standalone, shares no code with the eyes yet. Instructions: README.md.
  *
  * The display shows
- *   BPM and "locked" once the grid is found
+ *   count      1 to 32, the beat within the phrase; gray while the 1 is a guess
+ *   ring       the same as 32 dots, filled up to the current beat
+ *   top        BREAK with its length in beats, DROP
  *   dot left   beat of the grid (predicted)      dot right   kick (heard)
  *   bars       bass, low mids, mids, highs, relative to the last seconds
  *   bottom     level of both microphones, peak, gain, red CLIP
@@ -23,16 +25,20 @@
 #include "beat_detector.h"
 #include "es7210.h"
 #include "packet.h"
+#include "song_structure.h"
 
 static const char HELP[] =
     "keys: s/x stream sound on/off  +/- gain  a automatic gain  1/2/b microphone 1, 2, both\n"
     "      r restart detection  o turn display  d registers  wRRVV write register (hex)\n"
-    "lines: B sample bpm | K sample strength | S sample locked bpm confidence low lowmid mid\n"
+    "lines: B sample bpm | K sample strength | C sample count known | X sample (break)\n"
+    "       D sample (drop) | S sample locked bpm confidence low lowmid mid\n"
     "       high gain peak clipped lost rms1 rms2 cpu_us";
 
 // --- State shared between the tasks ----------------------------------------
 struct Shown {
   BeatOutput out;
+  SongOutput song;
+  uint32_t   drop_ms;             // time of the last drop, 0 = none yet
   float      gain, peak_db, rms_db[2];
   uint32_t   beats, kicks;        // counters, so that the display misses none
   uint32_t   clip_ms;             // time of the last clipped sample, 0 = never
@@ -92,6 +98,7 @@ static float next_gain(float gain, float peak_db) {
 
 static void audio_task(void *) {
   static BeatDetector detector;
+  static SongStructure song;
   static struct { uint32_t first; int16_t frames[BEAT_HOP][2]; } block;
   static float mono[BEAT_HOP];
   float    gain = ES7210_GAIN_FULL_BASS;
@@ -130,11 +137,16 @@ static void audio_task(void *) {
     if (s_restart) {
       s_restart = false;
       detector.reset();
+      song.reset();
     }
     const BeatOutput &out = detector.process(mono, gain);
+    const SongOutput &part = song.process(out);
 
     if (out.beat) send_line("B %lu %.2f", (unsigned long)sample, out.bpm);
     if (out.kick) send_line("K %lu %.1f", (unsigned long)sample, out.kick_strength);
+    if (part.beat) send_line("C %lu %d %d", (unsigned long)sample, part.count, part.count_known);
+    if (part.break_start) send_line("X %lu", (unsigned long)sample);
+    if (part.drop) send_line("D %lu", (unsigned long)sample);
     if (hop % 31 == 0) {
       send_line("S %lu %d %.2f %.3f %.1f %.1f %.1f %.1f %.1f %.1f %lu %lu %.1f %.1f %lu",
                 (unsigned long)sample, out.locked, out.bpm, out.confidence, out.level_db[0],
@@ -147,6 +159,8 @@ static void audio_task(void *) {
 
     portENTER_CRITICAL(&s_shown_lock);
     s_shown.out = out;
+    s_shown.song = part;
+    if (part.drop) s_shown.drop_ms = millis();
     s_shown.gain = gain;
     s_shown.peak_db = max(db_of(peak), s_shown.peak_db - 0.15f);
     for (int c = 0; c < 2; c++) s_shown.rms_db[c] = db_of(sqrtf(square[c]));
@@ -259,11 +273,25 @@ static void draw() {
   draw_dot(163, "beat", ms - beat_ms, RGB565(60, 220, 120));
   draw_dot(303, "kick", ms - kick_ms, RGB565(250, 160, 40));
 
-  if (now.out.locked) snprintf(text, sizeof(text), "%.1f", now.out.bpm);
-  else strcpy(text, "---");
-  centered(text, 172, 9, now.out.locked ? RGB565_WHITE : gray(90));
-  snprintf(text, sizeof(text), "%s  %d%%", now.out.locked ? "locked" : "searching",
-           (int)(now.out.confidence * 100));
+  const int count = now.song.count;
+  for (int i = 0; i < 32; i++) {
+    const float a = (i / 32.0f - 0.25f) * 2 * PI;
+    const bool  reached = i < count;
+    s_gfx->fillCircle(233 + (int)(222 * cosf(a)), 233 + (int)(222 * sinf(a)), i % 4 ? 3 : 6,
+                      !reached ? gray(50) : now.song.count_known ? RGB565(60, 220, 120) : gray(130));
+  }
+  if (now.song.in_break) {
+    snprintf(text, sizeof(text), "BREAK %d", now.song.break_beats);
+    centered(text, 38, 3, RGB565(90, 170, 250));
+  } else if (now.drop_ms && ms - now.drop_ms < 4000) {
+    centered("DROP", 32, 4, RGB565(250, 90, 60));
+  }
+
+  if (count) snprintf(text, sizeof(text), "%d", count);
+  else strcpy(text, "--");
+  centered(text, 172, 9, now.song.count_known ? RGB565_WHITE : gray(110));
+  if (now.out.locked) snprintf(text, sizeof(text), "%.1f BPM  %d%%", now.out.bpm, (int)(now.out.confidence * 100));
+  else strcpy(text, "searching");
   centered(text, 252, 2, gray(160));
 
   static const char *const NAMES[BAND_COUNT] = {"bass", "low", "mid", "high"};

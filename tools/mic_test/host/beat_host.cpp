@@ -8,10 +8,14 @@
 // at which the detector knew, that is the end of the hop:
 //   B sample bpm                          beat of the grid
 //   K sample strength                     kick
+//   C sample count known                  beat of the phrase, 1 to 32
+//   X sample                              a break has begun
+//   D sample                              drop
 //   S sample locked bpm confidence low lowmid mid high      four times per second
 
 #include "../beat_detector.h"
 #include "../packet.h"
+#include "../song_structure.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +34,7 @@ static void line(const char *text) {
 
 int main(int argc, char **argv) {
   static BeatDetector detector;
+  static SongStructure song;
   s_packets = argc > 1 && !strcmp(argv[1], "packets");
   const float gain = argc > 1 && !s_packets ? (float)atof(argv[1]) : 0;
   int16_t raw[BEAT_HOP];
@@ -45,6 +50,7 @@ int main(int argc, char **argv) {
       send('A', &sound, sizeof(sound));
     }
     const BeatOutput &o = detector.process(samples, gain);
+    const SongOutput &s = song.process(o);
     const long t = ++hop * BEAT_HOP;
     if (o.beat) {
       snprintf(text, sizeof(text), "B %ld %.2f", t, o.bpm);
@@ -52,6 +58,18 @@ int main(int argc, char **argv) {
     }
     if (o.kick) {
       snprintf(text, sizeof(text), "K %ld %.1f", t, o.kick_strength);
+      line(text);
+    }
+    if (s.beat) {
+      snprintf(text, sizeof(text), "C %ld %d %d", t, s.count, s.count_known);
+      line(text);
+    }
+    if (s.break_start) {
+      snprintf(text, sizeof(text), "X %ld", t);
+      line(text);
+    }
+    if (s.drop) {
+      snprintf(text, sizeof(text), "D %ld", t);
       line(text);
     }
     if (hop % 31 == 0) {

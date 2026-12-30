@@ -50,6 +50,16 @@ all of them again, no board needed:
 uv run tools/mic_test/mic_test.py check tools/mic_test/recordings/*.wav
 ```
 
+**6. Breaks, drops and the count 1-32.** Plays four labelled tracks from the start and compares.
+Needs `recordings/raveform_labels.json`, see below:
+
+```bash
+uv run tools/mic_test/mic_test.py play --labelled 4 --start 0 --seconds 300 --label table
+```
+
+On the display: the big number is the count (gray while the 1 is a guess), the ring shows the same
+as 32 dots, `BREAK` counts its beats, `DROP` stays for four seconds.
+
 ## Reading the result
 
 | Column | Meaning | Good |
@@ -91,6 +101,44 @@ same track with 12 and with 15 dB (`+` on the serial port) and compare the 31-63
   second, two blocks long. The columns above count samples and do not show that delay. Spread
   it over several blocks before it goes into the eyes.
 
+## Breaks, drops and the count 1-32
+
+`song_structure.cpp` sits on top of the beat detector and hears only the past. **Desktop only so
+far, not tried with the microphones.**
+
+- **Break:** the kick (bass hits times bass energy) falls under 62 % of its usual strength and stays
+  away. Kicks that stop in the second half of a phrase are mostly fills, so it waits for the next 1.
+- **Drop:** the kick is back after at least 20 beats. Reported 0.4 beats (0.2 s) after the first kick,
+  two beats later if that kick does not fall on the 8-beat grid.
+- **Count:** changes in level over 1, 2, 4 and 8 beats vote for a place in the phrase of 32. In a
+  break an own clock goes on, because the beat grid gets pulled away by basses and chords.
+
+Measured with 50 tracks (120-130 BPM), 24 of them by other artists and never used for tuning:
+
+| | drops | false | breaks | false | 1 known | right when known |
+|-|-------|-------|--------|-------|---------|------------------|
+| 26 tracks for tuning | 62 of 63 | 2 | 61 of 72 | 41 | 84 % | 92 % |
+| **24 held back** (170 min) | **43 of 48** | **4** | **50 of 59** | **30** | **76 %** | **93 %** |
+| held back, club noise | 48 of 48 | 3 | 53 of 59 | 32 | 76 % | 89 % |
+| held back, 96-102 BPM | 38 of 48 | 4 | 44 of 59 | 39 | 73 % | 88 % |
+| held back, 132-141 BPM | 45 of 48 | 2 | 50 of 59 | 35 | 74 % | 92 % |
+
+An event counts from one beat before to eight beats after the label.
+
+- **Not heard:** drops without a break before them, where only more sounds come in (0 of 11).
+- **False breaks** are nearly all real gaps of the kick that the labels do not call a breakdown.
+- **Finding the 1** takes about a minute on an unknown track (half of the held back ones). In a mix it
+  should go on across the tracks; not tested.
+- **Without bass** (small speaker, `nosub`) only about half of the drops are found.
+
+```bash
+uv run tools/mic_test/mic_test.py labels --conditions clean,club     # --tracks for each one
+```
+
+**The labels** are from [Raveform](https://mir-aidj.github.io/raveform/) (CC BY 4.0): drops and
+breakdowns set by hand for 1,423 tracks, without sound. `recordings/raveform_labels.json` holds the
+50 that are also on the local disk and whose sound agrees with them. It is not in git.
+
 ## What the desktop tests say
 
 Six real house and techno tracks (124-130 BPM), whole length, plus synthetic techno:
@@ -118,7 +166,8 @@ uv run tools/mic_test/mic_test.py file TRACK.flac --speeds 0.8,1,1.1 --condition
 mic_test.ino         test firmware: display, serial keys (? lists them), USB stream
 es7210.cpp/.h        microphone converter
 beat_detector.cpp/.h tempo, beat grid, kick, band levels; no Arduino, meant for the eyes later
+song_structure.cpp/.h breaks, drops, count 1-32; the same
 packet.h             frames on the USB port
 mic_test.py          play, record, evaluate, desktop tests (needs uv and ffmpeg; play needs a Mac)
-host/                desktop build of the detector, synthetic techno
+host/                desktop build of the detectors, synthetic techno, comparison with labels
 ```
