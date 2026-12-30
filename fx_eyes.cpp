@@ -2739,7 +2739,12 @@ void fx_set_contacts(uint8_t fx, const FxContacts& fingers, bool remote, uint32_
 static FxContacts contacts(uint8_t fx, uint32_t t) {
   if (s_local.fx == fx && s_local.fingers.count) return s_local.fingers;
   // Lost release or radio link. A held contact is repeated every frame.
-  if (s_peer.fx == fx && t - s_peer.t < 350) return s_peer.fingers;
+  if (s_peer.fx == fx) {
+    FxContacts peer = s_peer.fingers;
+    if (peer.count && t - s_peer.t >= 350) peer = {0, {}, s_peer.t + 350};
+    if (peer.count || s_local.fx != fx || t - peer.changed < t - s_local.fingers.changed) return peer;
+  }
+  if (s_local.fx == fx) return s_local.fingers;
   return {};
 }
 

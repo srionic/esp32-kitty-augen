@@ -55,6 +55,7 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f);
 struct FxContacts {
   uint8_t count;
   struct { uint8_t x, y; } point[2];
+  uint32_t changed = 0;  // press or release on the shared clock, ms
 };
 inline bool fx_tracks_fingers(uint8_t fx) { return fx == FX_PLASMA || fx == FX_DMT; }
 void fx_set_contacts(uint8_t fx, const FxContacts& fingers, bool remote, uint32_t t);

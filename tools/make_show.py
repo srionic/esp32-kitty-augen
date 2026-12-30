@@ -67,6 +67,16 @@ def crystal():
     def mip(n):
         return tiles(rgb565(tex.reshape(1024//n,n,512//n,n,3).mean(axis=(1,3))))
     emit('crystal_wall', np.concatenate([mip(2), mip(4), mip(8)]))
+    # Integrate the same wall along the flight path in linear light.
+    # Blur makes it safe to store fewer samples along the direction of travel.
+    wall = tex.reshape(512, 2, 256, 2, 3).mean(axis=(1, 3))
+    def exposure(span, speed, step):
+        samples = [np.roll(wall, (-round(span*f), round(11*f*span/80)),
+                           axis=(0, 1))**2 for f in np.linspace(0, 1, 16)]
+        c = np.sqrt(np.mean(samples, axis=0))
+        c = (c - speed*(.4*c.min(axis=2, keepdims=True) + 14/255)) * (1+.37*speed)
+        return tiles(rgb565(c.reshape(512//step, step, 256, 3).mean(axis=1)))
+    emit('flight_wall', np.concatenate([exposure(22, .53, 4), exposure(80, 1., 8)]))
     x, y = np.indices((192,192)) + .5
     a = np.rint(np.arctan2(y,x) * 1024 / TAU).astype(np.uint16)
     r = np.minimum(255, np.rint(np.hypot(x,y))).astype(np.uint16)

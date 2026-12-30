@@ -146,8 +146,10 @@ static bool drag_active(void) {
 }
 
 static void drag_end(bool stop) {
-  if (s_fingers.count) s_fingers = {};
-  else fx_spin_release(eye_sync_clock_ms(), stop);
+  if (s_fingers.count) {
+    s_fingers = {};
+    s_fingers.changed = eye_sync_clock_ms();
+  } else fx_spin_release(eye_sync_clock_ms(), stop);
   s_pending_drag_end = true;
 }
 
@@ -174,6 +176,7 @@ static void touch_poll_once(void) {
         auto scale = [](int v) -> uint8_t {
           return constrain(v, 0, PANEL_WIDTH - 1) * 255 / (PANEL_WIDTH - 1);
         };
+        if (!s_fingers.count) s_fingers.changed = eye_sync_clock_ms();
         s_fingers.count = min(2, (int)n);
         for (int i = 0; i < s_fingers.count; i++) {
           const auto& point = tp.getPoint(i);
@@ -199,7 +202,10 @@ static void touch_poll_once(void) {
   }
 
   // Also while the finger holds an interactive picture.
-  if (pressed && (!track || n < 2) && s_still && now - s_down_ms >= MENU_HOLD_MS &&
+  // A stationary DMT flight reaches full speed at three seconds. Leave
+  // the top of the glass available for the usual long press.
+  const bool menuZone = fx != FX_DMT || s_touch_y0 < PANEL_HEIGHT / 6;
+  if (pressed && menuZone && (!track || n < 2) && s_still && now - s_down_ms >= MENU_HOLD_MS &&
       (s_gesture_state == GestureState::PENDING || s_gesture_state == GestureState::DRAG)) {
     if (drag_active()) {
       drag_end(true);

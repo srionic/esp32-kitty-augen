@@ -38,9 +38,17 @@ struct Show {
   };
   struct Tunnel {
     int cx, cy;
-    int16_t twist[256], depth[256], warp[1024];
-    uint32_t last;
-    float lift, leanX, leanY;
+    static constexpr int Radii = 384, Rim = 64;
+    int16_t twist[Radii], depth[Radii], warp[1024];
+    uint8_t blur[Radii], shade[Rim];
+    uint16_t gold[Rim][64];
+    bool lens;
+    struct Motion { float pull, speed, travel; };
+    Motion start;
+    bool held;
+    uint32_t since, last;
+    float aimX, aimY;
+    Motion at(uint32_t t) const;
     void begin(uint32_t t, const FxContacts& fingers);
     void render(bool column, int index, uint16_t* out);
   };
