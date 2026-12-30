@@ -21,6 +21,7 @@
 #include "eye_anim.h"
 #include "fx_eyes.h"
 #include "menu.h"
+#include "render_cores.h"
 #include "render_perf.h"
 #include "wifi_ota.h"
 
@@ -35,9 +36,6 @@ void eye_renderer_set_active(const EyeRuntime* e) {
 // major reaction of the eye plus the continuous smaller adjustments.
 uint16_t oldIris = 110, newIris = 110;
 
-// One rendered source line (defined in esp32-kitty-augen.ino).
-extern uint16_t line_src[];
-
 #include "display_async.h"
 #include "display_sketch.h"
 
@@ -51,20 +49,20 @@ extern uint16_t line_src[];
 // (Arduino_CO5300.cpp:43, no MV bit in MADCTL), so we render the eye in
 // column-major source order and stream the result into the chip's normal
 // row-major framebuffer. Each rendered+expanded source column becomes one
-// or more panel rows. line_src is reused to hold a source column instead
-// of a source row; that requires it to be at least as long along the H
-// axis as it is along W.
+// or more panel rows. The line buffers hold a source column instead
+// of a source row; that requires them to be at least as long along the H
+// axis as they are along W.
 static_assert(EYE_GALLERY_MAX_SCREEN_H <= EYE_GALLERY_MAX_SCREEN_W,
-              "DISPLAY_ROTATE_CCW90 reuses line_src (sized to "
+              "DISPLAY_ROTATE_CCW90 reuses the line buffers (sized to "
               "EYE_GALLERY_MAX_SCREEN_W) to hold one source column; "
               "MAX_SCREEN_H must not exceed MAX_SCREEN_W");
 static void drawEyeColumn(uint32_t sx, uint32_t scleraYsave, uint32_t scleraX,
                           int32_t irisX, uint32_t iScale,
-                          uint32_t uT, uint32_t lT);
+                          uint32_t uT, uint32_t lT, uint16_t* out);
 #else
 static void drawEyeRow(uint32_t sy, uint32_t scleraXsave, uint32_t scleraY,
                        int32_t irisY, uint32_t iScale,
-                       uint32_t uT, uint32_t lT);
+                       uint32_t uT, uint32_t lT, uint16_t* out);
 #endif
 static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
                     uint32_t uT, uint32_t lT);
@@ -172,14 +170,14 @@ static uint16_t* nextPanelRow() {
 
 // Sends line number i of the picture, which has `lines` lines of n pixels, as often
 // as it takes to fill the panel.
-static void emitLine(uint32_t i, uint32_t lines, uint16_t n) {
+static void emitLine(const uint16_t* src, uint32_t i, uint32_t lines, uint16_t n) {
   static uint32_t accum;
   if (i == 0) accum = 0;
   const uint16_t* row = nullptr;
   for (accum += RENDER_HEIGHT; accum >= lines; accum -= lines) {
     uint16_t* next = nextPanelRow();
     if (row) memcpy(next, row, RENDER_WIDTH * sizeof(uint16_t));
-    else scaleLine(line_src, n, next);
+    else scaleLine(src, n, next);
     row = next;
   }
   PERF_LAP(PERF_SCALE);
@@ -204,40 +202,39 @@ static void drawMenu() {
   display_pixelsEnd();
 }
 
+// What renderLine() needs to know about the frame.
+static struct {
+  uint32_t iScale, scleraX, scleraY, uT, lT;
+} s_frame;
+
+// Line i in the order of sending. Runs on both cores, see render_cores.h.
 #if DISPLAY_ROTATE_CCW90
 // 90° CCW rotation: feed the chip's row-major framebuffer with image
 // columns read right-to-left. Panel row 0 = image column W-1 (rightmost);
 // panel row W-1 = image column 0 (leftmost). Within each panel row, panel
 // pixel px = image row iy = px (top-to-bottom of the source column).
-static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
-                    uint32_t uT, uint32_t lT) {
-  display_setAddrWindow(0, 0, RENDER_WIDTH, RENDER_HEIGHT);
-
-  display_pixelsBegin();
-  PERF_LAP(PERF_OTHER);
-
-  const uint32_t scleraYsave = scleraY;
-  const int32_t  irisXsave   = (int32_t)scleraX -
-                               (g_eye->sclera_width - g_eye->iris_width) / 2;
-
-  // Source columns iterate right-to-left; each becomes one or more panel rows.
-  for (int32_t sx = (int32_t)g_eye->screen_w - 1; sx >= 0; sx--) {
-    eye_gallery_check_fast_touch();
-    PERF_LAP(PERF_TOUCH);
-    if (g_eye->fx) {
-      fx_render_line(true, (uint16_t)sx, line_src);
-    } else {
-      drawEyeColumn((uint32_t)sx, scleraYsave, scleraX + (uint32_t)sx,
-                    irisXsave + sx, iScale, uT, lT);
-    }
-    PERF_LAP(PERF_RENDER);
-    emitLine(g_eye->screen_w - 1 - sx, g_eye->screen_w, g_eye->screen_h);
+static void renderLine(uint32_t i, uint16_t* out) {
+  const uint32_t sx = g_eye->screen_w - 1 - i;
+  if (g_eye->fx) {
+    fx_render_line(true, (uint16_t)sx, out);
+    return;
   }
-
-  submitRows();
-  display_pixelsEnd();
+  const int32_t irisX = (int32_t)s_frame.scleraX - (g_eye->sclera_width - g_eye->iris_width) / 2;
+  drawEyeColumn(sx, s_frame.scleraY, s_frame.scleraX + sx, irisX + (int32_t)sx,
+                s_frame.iScale, s_frame.uT, s_frame.lT, out);
 }
 #else
+static void renderLine(uint32_t sy, uint16_t* out) {
+  if (g_eye->fx) {
+    fx_render_line(false, (uint16_t)sy, out);
+    return;
+  }
+  const int32_t irisY = (int32_t)s_frame.scleraY - (g_eye->sclera_height - g_eye->iris_height) / 2;
+  drawEyeRow(sy, s_frame.scleraX, s_frame.scleraY + sy, irisY + (int32_t)sy,
+             s_frame.iScale, s_frame.uT, s_frame.lT, out);
+}
+#endif
+
 static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
                     uint32_t uT, uint32_t lT) {
   display_setAddrWindow(0, 0, RENDER_WIDTH, RENDER_HEIGHT);
@@ -245,27 +242,23 @@ static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
   display_pixelsBegin();
   PERF_LAP(PERF_OTHER);
 
-  const uint32_t scleraXsave = scleraX;
-  int32_t        irisY       = (int32_t)scleraY -
-                         (g_eye->sclera_height - g_eye->iris_height) / 2;
-
-  for (uint32_t sy = 0; sy < g_eye->screen_h; sy++) {
+  // Rotated, the lines of the picture are its columns.
+  const uint32_t lines  = DISPLAY_ROTATE_CCW90 ? g_eye->screen_w : g_eye->screen_h;
+  const uint16_t length = DISPLAY_ROTATE_CCW90 ? g_eye->screen_h : g_eye->screen_w;
+  s_frame = {iScale, scleraX, scleraY, uT, lT};
+  render_lines_begin(renderLine, lines, fx_lines_independent(g_eye->fx));
+  for (uint32_t i = 0; i < lines; i++) {
     eye_gallery_check_fast_touch();
     PERF_LAP(PERF_TOUCH);
-    if (g_eye->fx) {
-      fx_render_line(false, (uint16_t)sy, line_src);
-    } else {
-      drawEyeRow(sy, scleraXsave, scleraY + sy, irisY + (int32_t)sy,
-                 iScale, uT, lT);
-    }
+    const uint16_t* const line = render_lines_take(i);
     PERF_LAP(PERF_RENDER);
-    emitLine(sy, g_eye->screen_h, g_eye->screen_w);
+    emitLine(line, i, lines, length);
+    render_lines_release(i);
   }
 
   submitRows();
   display_pixelsEnd();
 }
-#endif
 
 #if DISPLAY_ROTATE_CCW90
 // Per-column dual of drawEyeRow: scleraX, irisX, lidX are constant for the
@@ -275,7 +268,7 @@ static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
 // the only way to rotate without a full framebuffer.
 static void drawEyeColumn(uint32_t sx, uint32_t scleraYsave, uint32_t scleraX,
                           int32_t irisX, uint32_t iScale,
-                          uint32_t uT, uint32_t lT) {
+                          uint32_t uT, uint32_t lT, uint16_t* out) {
   const uint16_t lidX = (g_eye_side == EYE_SIDE_LEFT)
                           ? (g_eye->screen_w - 1 - sx)
                           : sx;
@@ -291,7 +284,7 @@ static void drawEyeColumn(uint32_t sx, uint32_t scleraYsave, uint32_t scleraX,
     uint32_t p, a, d;
     const uint32_t light = lidLight(sx, sy, sy * g_eye->screen_w + lidX, uT, lT);
     if (light == 0) {
-      line_src[sy] = 0;
+      out[sy] = 0;
       continue;
     } else if (!irisXok || (irisY < 0) || (irisY >= g_eye->iris_height)) {
       p = g_eye->sclera ? pgm_read_word(g_eye->sclera + scleraY * g_eye->sclera_width + scleraX) : 0;
@@ -306,13 +299,13 @@ static void drawEyeColumn(uint32_t sx, uint32_t scleraYsave, uint32_t scleraX,
       }
     }
     if (light < 32) p = dim(p, light);
-    line_src[sy] = (uint16_t)p;
+    out[sy] = (uint16_t)p;
   }
 }
 #else
 static void drawEyeRow(uint32_t sy, uint32_t scleraXsave, uint32_t scleraY,
                        int32_t irisY, uint32_t iScale,
-                       uint32_t uT, uint32_t lT) {
+                       uint32_t uT, uint32_t lT, uint16_t* out) {
   const uint16_t lidX_start =
       (g_eye_side == EYE_SIDE_LEFT) ? (g_eye->screen_w - 1) : 0;
   const int16_t lidX_step = (g_eye_side == EYE_SIDE_LEFT) ? -1 : 1;
@@ -335,7 +328,7 @@ static void drawEyeRow(uint32_t sy, uint32_t scleraXsave, uint32_t scleraY,
     uint32_t p, a, d;
     const uint32_t light = lidLight(sx, sy, sy * g_eye->screen_w + lidX, uT, lT);
     if (light == 0) {
-      line_src[sx] = 0;
+      out[sx] = 0;
       continue;
     } else if (!irisYok || (irisX < 0) || (irisX >= g_eye->iris_width)) {
       p = g_eye->sclera ? pgm_read_word(sclera_row + scleraX) : 0;
@@ -350,7 +343,7 @@ static void drawEyeRow(uint32_t sy, uint32_t scleraXsave, uint32_t scleraY,
       }
     }
     if (light < 32) p = dim(p, light);
-    line_src[sx] = (uint16_t)p;
+    out[sx] = (uint16_t)p;
   }
 }
 #endif

@@ -26,8 +26,10 @@ sharper eyes, change the table format first (points 1 and 2 below).
    Fine for 128 pixels, acceptable for 240, too coarse from about 256.
 3. **Lids are tested per pixel.** With `lid_curves` the visible range can be computed
    once per column. That is also the place to smooth the lid edge.
-4. **Only one core renders.** The other mostly runs WiFi and is the largest reserve for
-   higher resolutions. ESP-NOW sync must keep working.
+4. **Done (2026-12-30):** both cores render, see `render_cores.h`. The helper on the WiFi
+   core has a low priority; the sending core renders every line that is not ready in time.
+   Checked on the boards: `cat_tunnel` went from 20.7 to 29.2 FPS, the pair stays in sync,
+   updates over WiFi work.
 
 ## Estimated cost of higher resolutions
 
@@ -69,13 +71,27 @@ share only enlarging and sending with the baked eyes. Frame rates per design: se
 | 4. Second core | **large**, see below |
 | Smooth enlarging | softer steps on hard edges (grin, symbols, laser); costs time and blurs fine patterns a little |
 
-- **Second core.** After `fx_begin_frame()` no line depends on another one, so two cores can
-  share the lines. Two things to watch: buffers that a design reuses for every line must
-  exist once per core, and `fx_begin_frame()` itself stays on one core unless it is split
+- **Second core (done).** After `fx_begin_frame()` no line depends on another one, so two
+  cores share the lines. Two things to watch in new designs: line and pixel functions must
+  not write to anything `static`, and `fx_begin_frame()` itself stays on one core unless it is split
   too. That limits designs with a long prepare step (`acid`, `kaleido`).
 - **Higher resolution** needs no flash, but time and RAM. The polar table `s_polar` alone
   grows from 58 KB at 240x240 to 102 KB at 320x320. About 165 KB of RAM were free after
   static data when the designs were added, and WiFi needs part of that.
+
+### 240 smoothed or 320?
+
+Compared on a Mac (2026-12-30) for 11 pictures, as the difference (RMS) to the same picture
+computed at 466x466. Nothing of this is in the firmware.
+
+| | Difference compared with today |
+|---|---|
+| 240, bilinear enlarging | 19-47% smaller |
+| 320, nearest neighbour | 6-19% smaller |
+| 320, bilinear enlarging | 36-62% smaller |
+
+So smooth enlarging comes first; 320 without it is hardly worth it. 320 helps thin lines most
+(`vinyl`, `sticker`), the photorealistic eyes gain little.
 
 ### 233x233 instead of 240x240?
 
@@ -95,5 +111,5 @@ The photorealistic eyes would have to be rendered again, including their lid cur
 ### Order for the computed eyes
 
 1. Speed up single slow designs first; that needs no change to the pipeline.
-2. If that is not enough, or for a higher resolution: the second core.
+2. The second core (done).
 3. Smooth enlarging or 233x233 only after looking at the real panel.

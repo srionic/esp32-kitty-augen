@@ -70,5 +70,9 @@ void fx_spin_release(uint32_t t, bool stop);  // stop: without momentum
 bool fx_spin_state(FxSpin* out);
 void fx_spin_follow(const FxSpin& other);
 
+/** False for designs that keep something from line to line: their lines have to be rendered
+ *  in order and by one core. All others may be rendered by both cores at the same time. */
+bool fx_lines_independent(uint8_t fx);
+
 /** Render one column (top to bottom) or row (left to right) of screen_w pixels. */
 void fx_render_line(bool column, uint16_t index, uint16_t* out);

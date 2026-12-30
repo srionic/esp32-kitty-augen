@@ -29,6 +29,11 @@
 #define QSPI_ASYNC_CHUNK_ROWS 8
 #define QSPI_ASYNC_CHUNK_PX   (QSPI_ASYNC_CHUNK_ROWS * RENDER_WIDTH)
 
+// 1 = both cores render (render_cores.h), 0 = only the one that also sends the picture.
+#ifndef RENDER_DUAL_CORE
+#define RENDER_DUAL_CORE 1
+#endif
+
 // Upscale-only guard. The Bresenham expander is correct under downscale
 // too, but shipping a misconfigured downscale build is almost certainly
 // unintentional -- lock it out.

@@ -12,7 +12,7 @@ This repository previously targeted two 1.28" GC9A01 TFTs driven by an ESP32-WRO
 - Autonomous eye motion, autoblink, eyelid tracking, autonomous iris scaling — all preserved from the original.
 - **Runtime eye gallery:** six photorealistic 240² cat eyes baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`) and twenty computed designs. **Swipe** horizontally across the panel (CST9217) or send **`n`** on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
 - **v2b:** Pixels leave the MCU through a **second `spi_device_handle_t`** on `SPI2_HOST` (DMA queue + ping-pong buffers in `display_async.cpp`), while `Arduino_CO5300` / `Arduino_ESP32QSPI` keep the cold path (`setAddrWindow`, init, `fillScreen`, brightness). The library bus is opened for sharing (`is_shared_interface=true`). See `docs/superpowers/specs/2026-04-19-v2b-async-qspi-design.md`.
-- **Frame rate** on the almond eyes is 34–35 FPS. See [Performance](#performance) for the other measurements.
+- **Frame rate** on the almond eyes is about 41 FPS. See [Performance](#performance) for the other measurements.
 
 ### v2b hardware verification (merge checklist)
 
@@ -21,7 +21,7 @@ This repository previously targeted two 1.28" GC9A01 TFTs driven by an ESP32-WRO
 | `arduino-cli compile` (FQBN below) | clean |
 | Serial after `display_begin()` | `qspi_async: init ok` |
 | Panel | full-panel eye, motion/blink/iris as v2a |
-| Serial `FPS=` | 34 with `cheshire_almond`, see [Performance](#performance) |
+| Serial `FPS=` | 41 with `cheshire_almond`, see [Performance](#performance) |
 
 ## Hardware
 
@@ -94,7 +94,7 @@ uncanny-eyes: display_begin()
 qspi_async: init ok
 eye_gallery: touch ok CST9217
 uncanny-eyes: running
-FPS=34.6 eye=cheshire_almond slowest=31.3ms
+FPS=41.4 eye=cheshire_almond slowest=25.5ms
 ...
 ```
 
@@ -299,6 +299,7 @@ eye_functions.cpp                        Scanline-streaming renderer + animation
 eyes.h                                   Shared blink state + init/update prototypes
 eye_gallery.cpp / eye_gallery.h          Runtime style index, serial + touch poll
 fx_eyes.cpp / fx_eyes.h                  Computed designs (disco ball, lasers, ...)
+render_cores.cpp / render_cores.h        Shares the lines of a frame between both cores
 menu.cpp / menu.h                        Hidden settings menu
 settings.cpp / settings.h                Values of the menu, the same on both boards; saves the channel
 font5x7.h                                Font of the menu and the simulator
@@ -362,49 +363,49 @@ Design: phase C `docs/superpowers/specs/2026-04-28-eye-sync-phase-c-design.md`, 
 
 ## Performance
 
-Measured on the left board with `RENDER_PROFILE` 1, about 15 seconds per eye, at 40 MHz QSPI. "Before" is commit `22616c6`.
+Measured on the left board (2026-12-30) with `RENDER_PROFILE` 1, 5 seconds per eye, at 40 MHz QSPI. Both cores share the lines of a frame (`render_cores.cpp`); `RENDER_DUAL_CORE 0` in `config.h` switches back to one. "Prepare" is the work once per frame, always on one core; "render" is the time for all lines on one core.
 
-| Eye | Before | Now | Slowest frame |
-|-----|-------:|----:|--------------:|
-| `cheshire_almond` | 14.3 FPS | **34.2 FPS** | 32.1 ms |
-| `amber_almond` | 14.3 | **34.6** | 31.1 ms |
-| `emerald_almond` | 14.4 | **35.2** | 29.9 ms |
-| `ember_almond` | 14.4 | **34.7** | 30.3 ms |
-| `cheshire` | 13.1 | **28.7** | 40.3 ms |
-| `amber` | 12.9 | **28.4** | 38.4 ms |
-| `cat` | 16.4 | **36.1** | 29.3 ms |
-| `dragon` | 15.6 | **33.8** | 31.5 ms |
-| `nauga` | 17.0 | **40.5** | 25.7 ms |
-| `terminator` | 14.4 | **31.4** | 33.7 ms |
+| Eye | One core | Both cores | Slowest frame | Prepare | Render |
+|-----|---------:|-----------:|--------------:|--------:|-------:|
+| `cheshire_almond` | 33.7 FPS | **41.4 FPS** | 25.5 ms | 0.5 ms | 20.8 ms |
+| `amber_almond` | 33.0 FPS | **41.3 FPS** | 25.9 ms | 0.5 ms | 21.2 ms |
+| `emerald_almond` | 32.6 FPS | **41.6 FPS** | 25.8 ms | 0.5 ms | 21.6 ms |
+| `ember_almond` | 34.2 FPS | **41.5 FPS** | 25.3 ms | 0.5 ms | 20.4 ms |
+| `cheshire` | 28.8 FPS | **39.9 FPS** | 28.5 ms | 0.5 ms | 25.8 ms |
+| `amber` | 28.1 FPS | **40.9 FPS** | 27.9 ms | 0.5 ms | 26.7 ms |
+| `glitch_almond` | 31.2 FPS | **41.1 FPS** | 25.7 ms | 0.9 ms | 22.3 ms |
+| `disco` | 39.4 FPS | **39.4 FPS** | 26.2 ms | 2.2 ms | 8.9 ms |
+| `laser` | 32.6 FPS | **41.0 FPS** | 25.4 ms | 1.1 ms | 20.4 ms |
+| `tunnel` | 37.9 FPS | **40.2 FPS** | 26.0 ms | 1.7 ms | 14.6 ms |
+| `hypno` | 33.8 FPS | **41.8 FPS** | 25.0 ms | 0.7 ms | 19.7 ms |
+| `symbols` | 41.0 FPS | **41.2 FPS** | 28.1 ms | 1.1 ms | 9.6 ms |
+| `kaleido` | 29.2 FPS | **29.2 FPS** | 35.1 ms | 11.0 ms | 6.0 ms |
+| `vinyl` | 35.4 FPS | **36.1 FPS** | 28.9 ms | 4.5 ms | 11.6 ms |
+| `acid` | 31.9 FPS | **31.9 FPS** | 32.2 ms | 8.2 ms | 6.0 ms |
+| `sticker` | 30.8 FPS | **39.1 FPS** | 28.0 ms | 2.1 ms | 21.4 ms |
+| `trippy` | 25.0 FPS | **35.0 FPS** | 31.1 ms | 2.2 ms | 29.0 ms |
+| `disco_grin` | 25.1 FPS | **34.5 FPS** | 31.1 ms | 3.1 ms | 28.1 ms |
+| `cat_tunnel` | 20.7 FPS | **29.2 FPS** | 45.9 ms | 2.2 ms | 37.5 ms |
+| `kitties` | 19.2 FPS | **25.4 FPS** | 42.3 ms | 11.4 ms | 32.1 ms |
+| `aurora` | 14.0 FPS | **14.0 FPS** | 73.7 ms | 8.8 ms | 52.2 ms |
+| `liquid_chrome` | 16.8 FPS | **20.6 FPS** | 53.2 ms | 23.7 ms | 25.9 ms |
+| `dragon_awakening` | 16.4 FPS | **25.5 FPS** | 42.3 ms | 2.8 ms | 48.1 ms |
+| `storm` | 25.7 FPS | **25.5 FPS** | 42.4 ms | 3.5 ms | 25.6 ms |
+| `dmt` | 16.3 FPS | **23.9 FPS** | 45.7 ms | 3.4 ms | 48.0 ms |
+| `plasma` | 20.8 FPS | **20.7 FPS** | 50.7 ms | 17.7 ms | 16.2 ms |
 
-The last four are no longer in the firmware.
+`aurora`, `plasma` and `storm` draw several lines ahead into a strip, so one core renders them alone (`fx_lines_independent()`). `kaleido`, `acid` and `liquid_chrome` are limited by their prepare step. Selecting `symbols` or `vinyl` takes one slow frame (about 130 and 75 ms), because their tables are computed then. `glitch_almond` keeps its iris in PSRAM (161 KB).
 
-The computed eyes (`fx_eyes.cpp`), measured on the left board for 5 seconds each or longer. "Prepare" is the work once per frame, "render" the pixel functions. "Before" is commit `67c18b6`, measured on the right board.
-
-| Eye | Before | Now | Slowest frame | Prepare | Render |
-|-----|-------:|----:|--------------:|--------:|-------:|
-| `disco` | 37.9 | **40.1** | 26.7 ms | 1.8 ms | 8.9 ms |
-| `laser` | 22.9 | **26.4** | 38.7 ms | 0.4 ms | 29.0 ms |
-| `tunnel` | 35.7 | **39.0** | 26.2 ms | 1.2 ms | 14.4 ms |
-| `hypno` | 29.5 | **34.6** | 29.4 ms | 0.5 ms | 19.5 ms |
-| `grin` | 36.1 | **38.1** | 26.9 ms | 1.1 ms | 15.7 ms |
-| `symbols` | 35.9 | **41.7** | 27.6 ms | 0.8 ms | 9.1 ms |
-| `kaleido` | 29.5 | **29.5** | 34.5 ms | 10.8 ms | 5.9 ms |
-| `vinyl` | 37.9 | **36.1** | 28.2 ms | - | - |
-| `acid` | 14.9 | **32.2** | 31.4 ms | 8.0 ms | 5.8 ms |
-| `sticker` | - | **31.8** | 33.9 ms | - | - |
-
-`laser` was measured before it got its trails and a faster column loop; on a Mac it now takes about 40% less time than before, on a board it has not been measured again. `trippy` has not been measured on a board yet; on a Mac it takes about 5% longer than `sticker`. Neither has `disco_grin`; on a Mac it takes about as long as `laser` did then. Nor has `cat_tunnel`; on a Mac it takes about 20% longer than that, so it is probably the slowest design (a guess: 20-25 FPS). `kitties` has not been measured either; on a Mac it takes about a third less time than `trippy`, but it also computes 961 grid points per frame with floats, which weighs more on the ESP32. The glitter label of `vinyl` is newer, only its frame rate was measured. Selecting `symbols` or `vinyl` takes one slow frame (about 130 and 75 ms), because their tables are computed then. `glitch_almond` keeps its iris in PSRAM (161 KB) and has not been measured yet. About 98 KB of internal heap stay free with WiFi running.
-
-Where the time goes with `cheshire_almond`, in ms per frame:
+Where the time goes with `cheshire_almond`, in ms per frame ("before" is commit `22616c6`; with both cores, "render" is only the waiting for lines that are not ready):
 
 | | Render | Enlarge, copy, byte swap | SPI driver | Wait for DMA | Rest | Total |
 |---|---:|---:|---:|---:|---:|---:|
 | Before | 21.7 | 41.6 | 5.3 | 0.7 | 0.9 | 70.1 |
-| Now | 20.7 | 5.1 | 2.1 | 0.7 | 0.7 | 29.3 |
+| One core | 20.8 | 5.1 | 2.2 | 0.6 | 0.9 | 29.7 |
+| Both cores | 0.9 | 5.1 | 1.1 | 16.1 | 1.0 | 24.1 |
 
-- **To measure:** add `--build-property compiler.cpp.extra_flags=-DRENDER_PROFILE=1` to `arduino-cli compile`. Each `FPS=` line then lists the phases, and serial `n` switches the eye at once.
-- **To check that a change keeps the picture:** `sim/compare_pixels.sh [REF]` renders a sequence of frames with the working tree and with an older commit, for all eyes, both sides and both settings of `DISPLAY_ROTATE_CCW90`, and compares every pixel.
+- **To measure:** add `--build-property compiler.cpp.extra_flags=-DRENDER_PROFILE=1` to `arduino-cli compile`. Each `FPS=` line then lists the phases (`render`: until the next line was ready), and serial `n` switches the eye at once.
+- **To check that a change keeps the picture:** `sim/compare_pixels.sh [REF]` renders a sequence of frames with the working tree and with an older commit, for all eyes, both sides and both settings of `DISPLAY_ROTATE_CCW90`, and compares every pixel. A second thread helps with the lines, like the second core.
 - **To replace the enlarging:** `scaleLine()` in `eye_functions.cpp` turns one rendered line into one panel row; `emitLine()` repeats rows.
 - **Lower limit:** the transfer alone takes about 22 ms, so more than about 40 FPS needs a faster bus.
 
@@ -415,5 +416,5 @@ An early v2a variant that scales to 466×466 directly inside `drawEye()`. It was
 ## Known limitations / ideas for later
 
 - **Nearest-neighbour upscale.** v2a fills the panel via integer-Bresenham NN duplication from the 240-baked asset; the scale factor (~1.94×) means obvious row/column repeats. A bilinear expander or a native-466 asset would look sharper. See `docs/superpowers/specs/2026-04-18-v2a-row-expand-design.md` "Future Work".
-- **More speed.** Rendering takes about 20 of 29 ms per frame, see [Performance](#performance). Untested ideas: split rendering between both cores, transpose the eye tables or copy them to PSRAM (the rotated renderer reads them column by column, which suits the 32 KB data cache badly), compute the visible part of a column once instead of testing the lids per pixel. Assessment, cost of higher resolutions and suggested order: [docs/rendering-pipeline-notes.md](docs/rendering-pipeline-notes.md).
+- **More speed.** See [Performance](#performance). Untested ideas: a strip per core, so that `aurora`, `plasma` and `storm` can use both; transpose the eye tables or copy them to PSRAM (the rotated renderer reads them column by column, which suits the 32 KB data cache badly), compute the visible part of a column once instead of testing the lids per pixel. Assessment, cost of higher resolutions and suggested order: [docs/rendering-pipeline-notes.md](docs/rendering-pipeline-notes.md).
 - **TCA9554 expander, AXP2101 PMU, QMI8658 IMU, PCF85063 RTC** — present on the board, unused in this sketch. **CST9217** is used for gallery tap-to-advance. See `docs/hardware-notes.md` for pins and I²C addresses.

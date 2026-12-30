@@ -13,9 +13,6 @@
 #include "settings.h"
 #include "wifi_ota.h"
 
-// One rendered source line, enlarged into the DMA buffers by the renderer.
-uint16_t line_src[EYE_GALLERY_MAX_SCREEN_W];
-
 EyeState eye;
 
 void setup() {
