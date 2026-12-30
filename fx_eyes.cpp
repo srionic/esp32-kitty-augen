@@ -278,12 +278,35 @@ static bool spin_lost(uint32_t t) {
   return age < -1000 || age > 60000 || (s_sp.mode == SPIN_HELD && s_sp.remote && age > (int32_t)kLostMs);
 }
 
+// Another way to lose the momentum: rolls on, and then swings back and forth around the
+// place where it ends, a few times and softer each time. All from the time since it was
+// let go, so it looks the same at any frame rate. speed: turns per second.
+struct Swing {
+  float speed, roll, last;  // last: speed after the roll, where the swinging starts
+  explicit Swing(float pushed) {
+    speed = pushed / (1 + 0.25f * fabsf(pushed));  // hard pushes are too fast to look at
+    roll  = 0.9f + 0.9f * fabsf(speed);
+    last  = 0.9f * speed / (1 + 0.9f * fabsf(speed));
+  }
+  static constexpr float kPeriod = 1.6f, kLength = 10;  // seconds
+  float way() const { return last * roll + (speed - last) * roll / 3; }
+  float at(float sec) const {
+    if (sec < roll) {
+      const float left = 1 - sec / roll;
+      return last * sec + (speed - last) * roll / 3 * (1 - left * left * left);
+    }
+    sec -= roll;
+    const float a = 2 * kPi / kPeriod;
+    return way() + last / a * sinf(a * sec) * expf(-0.42f * sec) * smooth(kLength, 0.7f * kLength, sec);
+  }
+};
+
 // Angle at time t. own(t): the design's own movement on this display. mirrored: the
 // displays turn against each other. settle: seconds per turn to find back to it. pause: if
 // given, the own movement only goes on at the first pause(time) after the momentum is gone.
-// glide: seconds that the momentum lasts longer; fast pushes are slowed down for it.
+// swings: see Swing.
 static float spin_target(uint32_t t, float (*own)(uint32_t), bool mirrored, float settle,
-                         uint32_t (*pause)(uint32_t), float glide) {
+                         uint32_t (*pause)(uint32_t), bool swings) {
   float angle = own(t);
   if (s_sp.mode != SPIN_OFF) {
     const float sign = mirrored && s_sp.remote ? -1 : 1;
@@ -296,11 +319,15 @@ static float spin_target(uint32_t t, float (*own)(uint32_t), bool mirrored, floa
       const float held = sign * s_sp.angle + s_sp.apart;
       // Relative to the own movement, so that the record does not stop first.
       const float drive = pause ? 0 : wrap(own(s_sp.t + 10) - own(s_sp.t - 10)) * 50;
-      float speed = sign * s_sp.speed - drive;
-      if (glide > 0) speed /= 1 + 0.25f * fabsf(speed);
-      float run = 0.6f + glide + 0.8f * fabsf(speed);  // seconds until the momentum is gone
+      const float speed = sign * s_sp.speed - drive;
+      const Swing swing(speed);
+      float run = 0.6f + 0.8f * fabsf(speed);  // seconds until the momentum is gone
       float way = speed * run / 3;             // turns until then
 
+      if (swings) {
+        run = swing.roll + Swing::kLength;
+        way = swing.way();
+      }
       uint32_t from  = s_sp.t;  // the own movement goes on
       float    start = 0, rest = 0;
       if (!pause) {
@@ -327,7 +354,7 @@ static float spin_target(uint32_t t, float (*own)(uint32_t), bool mirrored, floa
       const float end  = rest == 0 ? run : run + 0.5f + settle * fabsf(rest);
       const float left = 1 - min(1.0f, sec / run);
       if (sec >= end && (int32_t)(t - from) >= 0) s_sp.mode = SPIN_OFF;
-      else angle += start + way * (1 - left * left * left) + rest * smooth(0, end, sec);
+      else angle += start + (swings ? swing.at(sec) : way * (1 - left * left * left)) + rest * smooth(0, end, sec);
     }
   }
   return angle;
@@ -354,8 +381,8 @@ static float spin_show(uint32_t t, bool circle, Target target) {
 }
 
 static float spin_angle(uint32_t t, float (*own)(uint32_t), bool mirrored, float settle,
-                        uint32_t (*pause)(uint32_t) = nullptr, float glide = 0) {
-  const auto target = [=](uint32_t at) { return spin_target(at, own, mirrored, settle, pause, glide); };
+                        uint32_t (*pause)(uint32_t) = nullptr, bool swings = false) {
+  const auto target = [=](uint32_t at) { return spin_target(at, own, mirrored, settle, pause, swings); };
   if (s_sp.news && s_sp.first) {
     s_sp.first = false;
     s_sp.apart = 0;
@@ -1871,7 +1898,6 @@ static struct {
   int32_t  pupil;                 // its edge, in the units of KitNode.u
   uint8_t  rim_hue;
   float    rot, speed;  // by touch, clockwise turns (per second)
-  float    drag, drag_speed;  // how far the middle lags behind, turns
   uint32_t rot_t;
 } s_ki;
 
@@ -1982,21 +2008,15 @@ static void kitties_begin(const FxFrame& f) {
   if (!s_ki.ready) kitties_prepare();
   const uint32_t t    = f.t;
 
-  // Turned by touch: it rolls on for long, and finds back so slowly (40 s per turn) that it
-  // does not feel like a spring. The middle lags behind and swings back and forth.
-  const float   rot = spin_angle(t, [](uint32_t) { return 0.0f; }, true, 40, nullptr, 3);
+  // Turned by touch: it rolls on, swings back and forth, and finds back so slowly (40 s per
+  // turn) that nobody notices. While it turns, the middle lags behind a little.
+  const float   rot = spin_angle(t, [](uint32_t) { return 0.0f; }, true, 40, nullptr, true);
   const int32_t ms  = (int32_t)(t - s_ki.rot_t);
-  if (ms < 0 || ms > 500) s_ki.speed = s_ki.drag = s_ki.drag_speed = 0;
+  if (ms < 0 || ms > 500) s_ki.speed = 0;
   else if (ms > 0) s_ki.speed += (wrap(rot - s_ki.rot) * 1000 / ms - s_ki.speed) * (1 - expf(-ms / 150.0f));
   s_ki.rot   = rot;
   s_ki.rot_t = t;
-  // A weight on a spring: one swing takes 1.4 s, a third is left after 2 s.
-  static constexpr float kPull = 2 * kPi / 1.4f;
-  for (int32_t left = ms > 500 ? 0 : ms; left > 0; left -= 10) {
-    const float sec = min(left, (int32_t)10) / 1000.0f;
-    s_ki.drag_speed += ((0.17f * soft_limit(s_ki.speed) - s_ki.drag) * kPull * kPull - 1.1f * s_ki.drag_speed) * sec;
-    s_ki.drag += s_ki.drag_speed * sec;
-  }
+  const float drag   = 0.13f * soft_limit(s_ki.speed);
   const float energy = fabsf(soft_limit(s_ki.speed / 2));
 
   // Every 14 s something bigger, in turn: a swirl, or the cats fade ring by ring until
@@ -2035,7 +2055,7 @@ static void kitties_begin(const FxFrame& f) {
       const float v  = atan2f(across * ch, along * sh) / (2 * kPi);
       KitNode& n = s_mem.kit.node[i][j];
       n.u    = (uint16_t)(u * 65536);
-      n.v    = (uint16_t)(int32_t)((v + swirl * u - (rot - s_ki.drag * (1 - u / 0.28f)) * s_side) * 65536);
+      n.v    = (uint16_t)(int32_t)((v + swirl * u - (rot - drag * (1 - u / 0.28f)) * s_side) * 65536);
       n.size = (uint16_t)min(focus * sqrtf(d1 * d2) * (kPi / KIT_N) * 256, 65535.0f);
     }
   }
