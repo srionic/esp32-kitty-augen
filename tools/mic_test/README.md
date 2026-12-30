@@ -126,7 +126,8 @@ Measured with 50 tracks (120-130 BPM), 24 of them by other artists and never use
 An event counts from one beat before to eight beats after the label.
 
 - **Not heard:** drops without a break before them, where only more sounds come in (0 of 11).
-- **False breaks** are nearly all real gaps of the kick that the labels do not call a breakdown.
+- **False breaks:** the kick got weaker or stopped, but the labels do not call it a breakdown. Many
+  sit at the end of a section. Nobody has listened to them yet.
 - **Finding the 1** takes about a minute on an unknown track (half of the held back ones). In a mix it
   should go on across the tracks; not tested.
 - **Without bass** (small speaker, `nosub`) only about half of the drops are found.
