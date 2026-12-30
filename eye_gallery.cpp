@@ -51,6 +51,7 @@ static int             s_touch_side = 1;      // half of the picture it is on: -
 static uint32_t        s_spin_end_ms = 0;
 static uint32_t        s_spin_tx_ms = 0;
 static uint32_t        s_touch_start_ms = 0;
+static int             s_far_dx = 0;          // furthest sideways since s_touch_x0
 static uint32_t        s_down_ms = 0;         // finger down
 static bool            s_still = false;       // it has not moved since
 static uint32_t        s_last_touch_ms = 0;   // latest point
@@ -92,6 +93,38 @@ static float spin_turns(int16_t x, int16_t y) {
   }
   const float d = rx * rx + ry * ry;
   return (rx * dy - ry * dx) / (d > kLever * kLever ? d : kLever * kLever) / 6.2831853f;
+}
+
+// Next to turning, a swipe is what hardly turns the picture: sideways through the middle.
+// Along the upper or lower edge the same movement turns it.
+static constexpr int      kSwipeMin    = 80;   // pixels, about 8 mm
+static constexpr int      kSwipeBand   = 80;   // pixels above and below the middle
+static constexpr int      kSwipeBack   = 25;   // pixels; going back further is scratching
+static constexpr uint32_t kSwipeRestMs = 250;
+static constexpr uint32_t kSwipeMaxMs  = 500;
+
+// Whether the finger, still on the glass, does something that no swipe does.
+static bool swipe_ruled_out(int dx, uint32_t now) {
+  const uint32_t age = now - s_touch_start_ms;
+  if (age > kSwipeMaxMs || (s_still && age > kSwipeRestMs)) {
+    return true;
+  }
+  if (abs(s_far_dx) > kSwipeBack && (s_far_dx > 0 ? s_far_dx - dx : dx - s_far_dx) > kSwipeBack) {
+    return true;
+  }
+  if (abs(dx) > abs(s_far_dx)) {
+    s_far_dx = dx;
+  }
+  return false;
+}
+
+// Whether the whole way of the finger, now lifted, was a swipe.
+static bool was_swipe(void) {
+  const int dx = s_touch_x - s_touch_x0, dy = s_touch_y - s_touch_y0;
+  // Reports go on for about 60 ms after lifting.
+  return s_last_report_ms - s_touch_start_ms <= kSwipeMaxMs + 60 && abs(dx) >= kSwipeMin &&
+         abs(dx) > abs(dy) * 2 &&
+         abs((s_touch_y0 + s_touch_y) / 2 - PANEL_WIDTH / 2) <= kSwipeBand;
 }
 
 static bool spin_active(void) {
@@ -147,7 +180,11 @@ static void touch_poll_once(void) {
     // is gone. It comes about 60 ms late; meanwhile the picture moves on.
     const uint32_t silent = now - s_last_report_ms;
     if (spin_active()) {
-      if (silent > 45) {
+      if (silent > 45 && s_gesture_state == GestureState::PENDING && was_swipe()) {
+        spin_end(true);
+        (s_touch_x > s_touch_x0 ? s_pending_next : s_pending_prev) = true;
+        s_gesture_state = GestureState::DONE;
+      } else if (silent > 45) {
         // Hardly any point for so long: the finger was resting before it was lifted.
         spin_end(s_last_report_ms - s_last_touch_ms > 170);
         s_spin_end_ms   = now;
@@ -175,6 +212,7 @@ static void touch_poll_once(void) {
     s_touch_y        = py;
     s_touch_side     = px < PANEL_WIDTH / 2 ? -1 : 1;
     s_touch_start_ms = now;
+    s_far_dx         = 0;
     if (menu_visible()) {
       s_pending_tap   = true;
       s_gesture_state = GestureState::DONE;
@@ -206,24 +244,18 @@ static void touch_poll_once(void) {
   }
 
   if (s_gesture_state == GestureState::PENDING) {
-    if (can_spin && now - s_touch_start_ms > 250) {
-      s_gesture_state = GestureState::SPIN;  // rested first
-    } else if (!s_still) {
-      // Next to turning only a clearly horizontal swipe changes the style.
-      if (abs(dx) > abs(dy) * (can_spin ? 2 : 1)) {
-        if (can_spin) {
-          spin_end(true);
-        }
-        if (dx > 0) {
-          s_pending_next = true;
-        } else {
-          s_pending_prev = true;
-        }
-        // Discrete style switching: one change per swipe.
-        s_gesture_state = GestureState::DONE;
-      } else {
-        s_gesture_state = can_spin ? GestureState::SPIN : GestureState::DONE;
+    if (can_spin) {
+      // Whether it was a swipe is decided when the finger lifts; until then the picture
+      // follows it.
+      if (swipe_ruled_out(dx, now)) {
+        s_gesture_state = GestureState::SPIN;
       }
+    } else if (!s_still) {
+      // Discrete style switching: one change per swipe.
+      if (abs(dx) > abs(dy)) {
+        (dx > 0 ? s_pending_next : s_pending_prev) = true;
+      }
+      s_gesture_state = GestureState::DONE;
     }
   }
 }
