@@ -1910,6 +1910,10 @@ static struct {
   uint16_t flow;
   int32_t  pupil;                 // its edge, in the units of KitNode.u
   float    rot, speed;  // by touch, clockwise turns (per second)
+  bool     blinks, lids;            // lids: they are visible
+  uint32_t blink_t;                 // start of the latest blink
+  int16_t  top[FX_SIZE], bottom[FX_SIZE];  // edges of the lids, as Px::y
+  uint8_t  lid_hue;
   uint32_t rot_t;
 } s_ki;
 
@@ -2001,9 +2005,37 @@ static void kitties_prepare(void) {
   }
 }
 
+// Blinks at the same time as the other eyes, but slower: there is a neon line to see. Returns
+// how far the lids are open, 0 .. 1.
+static float kitties_blink(const FxFrame& f) {
+  static constexpr int32_t kClose = 130, kShut = 90, kOpen = 280;  // ms
+  const bool blinks = f.open < 256;
+  int32_t    age    = (int32_t)(f.t - s_ki.blink_t);
+  if (blinks && !s_ki.blinks && (age < 0 || age > kClose + kShut + kOpen)) {
+    s_ki.blink_t = f.t - 30;  // it has already begun
+    age          = 30;
+  }
+  s_ki.blinks = blinks;
+  const float open = age < 0 ? 1 : max(1 - smooth(0, kClose, age), smooth(kClose + kShut, kClose + kShut + kOpen, age));
+  s_ki.lids   = open < 1;
+  if (!s_ki.lids) return 1;
+  s_ki.lid_hue = (uint8_t)(int)(cycle(f.t, 5000) * 256);
+  for (int sx = 0; sx < FX_SIZE; sx++) {
+    const float x = (2 * sx - (FX_SIZE - 1)) / (float)FX_SIZE, wide = open * (1 - 0.45f * x * x);
+    const float shut = -50 + 55 * x * x + 18 * x * s_side;  // where they meet: a smile, outer corner higher
+    s_ki.top[sx]    = (int16_t)(shut + 310 * wide);
+    s_ki.bottom[sx] = (int16_t)(shut - 270 * wide);
+  }
+  return open;
+}
+
 static void kitties_begin(const FxFrame& f) {
-  if (!s_ki.ready) kitties_prepare();
+  if (!s_ki.ready) {
+    kitties_prepare();
+    s_ki.blink_t = f.t - 100000;
+  }
   const uint32_t t    = f.t;
+  const float    open = kitties_blink(f);
 
   // Turned by touch: it rolls on, swings back and forth, and finds back so slowly (40 s per
   // turn) that nobody notices. While it turns, the middle lags behind a little.
@@ -2087,7 +2119,7 @@ static void kitties_begin(const FxFrame& f) {
       // Now and then one winks or smiles; when the big eye blinks, all close their eyes.
       const uint32_t slot = t / 1300 + id * 7;
       if (rnd(slot * 193 + id) < 0.16f) c.look = hash32(slot + id) & 1 ? KIT_WINK : KIT_HAPPY;
-      if (f.open < 170) c.look = KIT_HAPPY;
+      if (open < 0.7f) c.look = KIT_HAPPY;
     }
   }
 }
@@ -2130,11 +2162,24 @@ static void kitties_line(const KitNode* node, int side, int step, int part, int 
     }
   }
 }
+// The lids: black, with a neon tube along the edge that shines on them.
+static inline uint16_t kitties_lid(int sx, int sy, uint16_t eye) {
+  const int32_t y = (FX_SIZE - 1) - 2 * sy;
+  const int32_t in = min(s_ki.top[sx] - y, y - s_ki.bottom[sx]);  // half pixels, < 0 on the lid
+  if (in >= 4) return eye;
+  const int hue = (s_ki.lid_hue + sx * s_side / 2) & 255;
+  if (in >= -2) return s_neon_color[4][hue];
+  return in > -24 ? dim(s_neon_color[0][hue], (24 + in) * (24 + in) / 22) : 0;
+}
 static void kitties_column(int sx, int from, int to, uint16_t* out) {
   kitties_line(&s_mem.kit.node[sx / KIT_GRID][0], KIT_NODES, 1, sx % KIT_GRID, from, to, out);
+  if (!s_ki.lids) return;
+  for (int sy = from; sy < to; sy++) out[sy] = kitties_lid(sx, sy, out[sy]);
 }
 static void kitties_row(int sy, int from, int to, uint16_t* out) {
   kitties_line(&s_mem.kit.node[0][sy / KIT_GRID], 1, KIT_NODES, sy % KIT_GRID, from, to, out);
+  if (!s_ki.lids) return;
+  for (int sx = from; sx < to; sx++) out[sx] = kitties_lid(sx, sy, out[sx]);
 }
 
 // --- Disco grin ------------------------------------------------------------
