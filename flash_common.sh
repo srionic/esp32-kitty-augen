@@ -1,8 +1,8 @@
 # shellcheck shell=bash disable=SC2034
 # Shared by the flash scripts; source it from the repo root.
 
-# Two app partitions of 3 MB each: an update over WiFi goes into the unused one.
-FQBN="esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB"
+# "custom" takes partitions.csv from the sketch folder.
+FQBN="esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio,FlashSize=16M,PSRAM=opi,PartitionScheme=custom"
 
 secrets_filled() {
   [ -f "$1" ] && ! grep -qE '^#define .*"(YOUR_WIFI_NAME|YOUR_WIFI_PASSWORD|CHOOSE_ANY_PASSWORD)"' "$1"
@@ -27,5 +27,15 @@ SKETCH=build/esp32-kitty-augen
 stage_sketch() {
   mkdir -p "$SKETCH"
   rsync -a --delete --delete-excluded --include='/data/***' --include='/generated/***' \
-    --include='/*.ino' --include='/*.h' --include='/*.cpp' --exclude='*' ./ "$SKETCH/"
+    --include='/*.ino' --include='/*.h' --include='/*.cpp' \
+    --include='/partitions.csv' --exclude='*' ./ "$SKETCH/"
+}
+
+# compile_sketch [options for arduino-cli]
+# "custom" has no size limit of its own, so take the size of app0: too large a firmware
+# has to fail here and not on the board.
+compile_sketch() {
+  local app_size
+  app_size=$(awk -F'[ ,]+' '$1 == "app0" { print $5 }' partitions.csv)
+  arduino-cli compile --fqbn "$FQBN" --build-property "upload.maximum_size=$((app_size))" "$@" "$SKETCH"
 }

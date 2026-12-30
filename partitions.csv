@@ -1,0 +1,10 @@
+# Two app partitions of 6.25 MB each: an update over WiFi goes into the unused one.
+# Same layout as default_16MB.csv of the ESP32 core. nvs, otadata and app0 start where
+# they always did, so the settings survive a change from the older layouts.
+# Name,   Type, SubType, Offset,  Size, Flags
+nvs,      data, nvs,     0x9000,  0x5000,
+otadata,  data, ota,     0xe000,  0x2000,
+app0,     app,  ota_0,   0x10000, 0x640000,
+app1,     app,  ota_1,   0x650000,0x640000,
+spiffs,   data, spiffs,  0xc90000,0x360000,
+coredump, data, coredump,0xFF0000,0x10000,

@@ -22,7 +22,7 @@ OTA_PASSWORD=$(sed -n 's/^#define WIFI_OTA_PASSWORD *"\(.*\)".*/\1/p' wifi_secre
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 stage_sketch
-arduino-cli compile --fqbn "$FQBN" --output-dir "$OUT" "$SKETCH"
+compile_sketch --output-dir "$OUT"
 CORE=$(arduino-cli compile --fqbn "$FQBN" --show-properties=expanded "$SKETCH" |
        sed -n 's/^runtime\.platform\.path=//p')
 

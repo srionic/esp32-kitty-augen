@@ -58,7 +58,9 @@ void display_pixelsBegin(void) {
   s_hash   = 0xcbf29ce484222325ull;
   s_pixels = 0;
 }
+static uint16_t s_picture[PANEL_WIDTH * PANEL_HEIGHT];  // the frame itself, for eye_shots.cpp
 static void hash_pixel(uint16_t p) {
+  if (s_pixels < PANEL_WIDTH * PANEL_HEIGHT) s_picture[s_pixels] = p;
   s_hash = (s_hash ^ p) * 0x100000001b3ull;
   s_pixels++;
 }
