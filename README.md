@@ -242,7 +242,7 @@ Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that
 
 `trippy` does not spin: the finger pulls its middle into a swirl and melts it, and when it is let go it swings back and forth like jelly until it rests.
 
-- **Changing the eye** on these designs takes a quick, clearly horizontal swipe right after touching the display. Everything else turns the picture, also a sideways movement after resting for a quarter of a second.
+- **Changing the eye** on these designs takes a quick swipe to the side through the middle third of the display: at least 6 mm, in one go, lifted within half a second. The eye changes when the finger lifts; until then the picture rests as long as it may become a swipe. Everything else turns the picture: moving along the upper or lower edge, going back and forth, staying on the glass, resting first. The limits are the `kSwipe...` constants in `eye_gallery.cpp`.
 - **Where it is:** the gesture in `touch_poll_once()` and `spin_turns()` in `eye_gallery.cpp`, the movement in `spin_target()` in `fx_eyes.cpp`. `spin_boost()` gives fast flicks more speed than the finger had; the constants 3.5 and 0.9 in `spin_target()` set how long the momentum lasts: slow turns roll on for about 5 seconds, and rather onwards to the upright position than back.
 - **To make another design turn:** name it in `fx_can_spin()`, move its own movement into a function of the clock and take the angle from `spin_angle()`; or use `wobble()` to let it swing.
 
