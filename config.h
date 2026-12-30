@@ -39,7 +39,7 @@ static_assert(EYE_GALLERY_MAX_SCREEN_H <= RENDER_HEIGHT,
 
 // Both after every start, until they are changed in the menu (settings.h).
 #define DISPLAY_BRIGHTNESS 100  // percent
-#define EYE_AUTO_CHANGE_S  120  // the next eye after so many seconds without a touch; a
+#define EYE_AUTO_CHANGE_S  120  // another eye, at random, after so many seconds without a touch; a
                                 // value of k_auto_change_s in settings.cpp, 0 = never
 
 // CST9217 touch support. Requires SensorLib (arduino-cli lib install SensorLib).

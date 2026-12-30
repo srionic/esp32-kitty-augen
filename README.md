@@ -174,7 +174,7 @@ Hidden: keep a finger still on one eye for **3 seconds**. The menu covers this e
 |-------|--------|
 | `HELLIGKEIT` | Brightness, 2 to 100 % (default 100 %) |
 | `WLAN-KANAL` | 1 to 13, for the pair sync and the updates over WiFi. Both eyes change together about 1.5 seconds after the last tap |
-| `WECHSEL` | Shows the next eye automatically: off, or after 15 s to 30 min (default 2 min). Every touch on either eye starts the time over, also turning a picture |
+| `WECHSEL` | Shows another eye, picked at random, automatically: off, or after 15 s to 30 min (default 2 min). Every touch on either eye starts the time over, also turning a picture |
 
 Below that is the status: the home network (signal, or on which channel it is instead), the signal of the other eye, and the frame rate of the eye before the menu was opened. While the menu is open, the board searches for the network on all channels every few seconds.
 
