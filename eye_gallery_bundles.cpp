@@ -35777,8 +35777,15 @@ extern const EyeRuntime eye_gallery[] = {
     .name = "kitties",
     .screen_w = FX_SIZE,
     .screen_h = FX_SIZE,
+    .iris_width = 284,
+    .iris_height = 284,
     .iris_min = 90,
     .iris_max = 130,
+    .lid_shade = 19,
+    .lid_drop_min = 4,
+    .lid_drop_max = 50,
+    .lid_curves = eye_cheshire_almond_lid_curves,
+    .polar = eye_cheshire_almond_polar,
     .fx = FX_KITTIES,
   }
 };

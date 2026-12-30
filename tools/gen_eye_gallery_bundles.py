@@ -61,7 +61,7 @@ FX: list[tuple[str, str]] = [
 ]
 
 # Computed designs that have the shape of an almond eye and use its tables.
-FX_ALMOND = {"glitch_almond"}
+FX_ALMOND = {"glitch_almond", "kitties"}
 
 INT_DEFINES = [
     "SCREEN_WIDTH",
