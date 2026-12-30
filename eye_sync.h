@@ -23,6 +23,7 @@
 // 6 was a push without holding.
 #define EYE_SYNC_TYPE_SPIN       7u
 #define EYE_SYNC_TYPE_SETTINGS   8u
+#define EYE_SYNC_TYPE_CONTACTS   9u
 
 #define EYE_SYNC_WIRE_MAX        16u
 
@@ -85,6 +86,15 @@ struct __attribute__((packed)) EyeSyncMsgSettings {
 };
 static_assert(sizeof(EyeSyncMsgSettings) == 12, "EyeSyncMsgSettings");
 
+struct EyeSyncMsgContacts {
+  uint8_t magic[4];
+  uint8_t msg_type;
+  uint8_t gallery_idx;
+  uint8_t count;
+  uint8_t xy[4];  // unmirrored x0, y0, x1, y1
+};
+static_assert(sizeof(EyeSyncMsgContacts) <= EYE_SYNC_WIRE_MAX, "EyeSyncMsgContacts");
+
 // --- Public API ------------------------------------------------------------
 // All functions are no-ops when EYE_SYNC_ENABLE == 0.
 
@@ -111,6 +121,8 @@ void eye_sync_broadcast_touch(void);
 /** Let the other display follow a LOCAL touch: fx_spin_state(). Call it about every
  *  30 ms while the picture is held and once when it is let go. */
 void eye_sync_broadcast_spin(void);
+struct FxContacts;
+void eye_sync_broadcast_contacts(const struct FxContacts* fingers);
 
 /** Milliseconds that run in step on both boards (a few ms apart): the left eye's
  *  millis(). Just millis() until the right eye has heard from the left one. */

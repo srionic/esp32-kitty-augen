@@ -317,6 +317,18 @@ static void drain_one_rx(const EyeSyncRxSlot* slot) {
   }
 #endif  // EYE_SYNC_ANIM_ENABLE
 
+  if (msg_type == EYE_SYNC_TYPE_CONTACTS) {
+    if (len != sizeof(EyeSyncMsgContacts)) return;
+    EyeSyncMsgContacts m;
+    memcpy(&m, p, sizeof(m));
+    if (m.gallery_idx != s_local_index || m.gallery_idx >= EYE_GALLERY_NUM || m.count > 2) return;
+    const uint8_t fx = eye_gallery[m.gallery_idx].fx;
+    if (!fx_tracks_fingers(fx)) return;
+    const FxContacts fingers{m.count, {{m.xy[0], m.xy[1]}, {m.xy[2], m.xy[3]}}};
+    fx_set_contacts(fx, fingers, true, eye_sync_clock_ms());
+    return;
+  }
+
   if (msg_type == EYE_SYNC_TYPE_SPIN) {
     if (len != (int)sizeof(EyeSyncMsgSpin)) {
       return;
@@ -475,6 +487,20 @@ void eye_sync_broadcast_touch(void) {
   }
 }
 
+void eye_sync_broadcast_contacts(const FxContacts* fingers) {
+  if (!s_inited) return;
+  EyeSyncMsgContacts msg{};
+  fill_magic(msg.magic);
+  msg.msg_type = EYE_SYNC_TYPE_CONTACTS;
+  msg.gallery_idx = s_local_index;
+  msg.count = fingers->count;
+  for (int i = 0; i < msg.count; i++) {
+    msg.xy[2*i] = fingers->point[i].x;
+    msg.xy[2*i+1] = fingers->point[i].y;
+  }
+  (void)esp_now_send(s_broadcast_addr, (const uint8_t*)&msg, sizeof(msg));
+}
+
 void eye_sync_broadcast_spin(void) {
   FxSpin spin;
   if (!s_inited || !fx_spin_state(&spin)) {
@@ -514,6 +540,7 @@ void eye_sync_tick(void)                    {}
 void eye_sync_broadcast_index(uint8_t idx)  { (void)idx; }
 void eye_sync_broadcast_touch(void)         {}
 void eye_sync_broadcast_spin(void)          {}
+void eye_sync_broadcast_contacts(const FxContacts*) {}
 uint32_t eye_sync_clock_ms(void)            { return millis(); }
 uint8_t eye_sync_channel(void)              { return EYE_SYNC_CHANNEL; }
 bool eye_sync_settings_pending(void)        { return false; }

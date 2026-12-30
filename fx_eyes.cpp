@@ -2716,15 +2716,32 @@ static uint8_t s_fx = FX_NONE;
 bool fx_can_spin(uint8_t fx) {
   return fx == FX_LASER || fx == FX_VINYL || fx == FX_STICKER || fx == FX_STICKER_BLACK ||
          fx == FX_TRIPPY || fx == FX_DISCO_GRIN || fx == FX_CAT_TUNNEL ||
-         fx == FX_KITTIES || fx == FX_AURORA || fx == FX_PLASMA || fx == FX_DMT;
+         fx == FX_KITTIES || fx == FX_AURORA;
 }
 
 static float aurora_own(uint32_t t) {
   return s_side * cycle(t, 24000);
 }
 
-static float plasma_own(uint32_t t) { return s_side * cycle(t, 9200); }
-static float dmt_own(uint32_t t) { return -s_side * cycle(t, 14600); }
+// A finger on this glass takes priority over its reflection from the peer.
+// Keep the two streams separate so lifting one hand reveals the other.
+struct ContactStream {
+  FxContacts fingers;
+  uint8_t fx;
+  uint32_t t;
+};
+static ContactStream s_local, s_peer;
+
+void fx_set_contacts(uint8_t fx, const FxContacts& fingers, bool remote, uint32_t t) {
+  (remote ? s_peer : s_local) = {fingers, fx, t};
+}
+
+static FxContacts contacts(uint8_t fx, uint32_t t) {
+  if (s_local.fx == fx && s_local.fingers.count) return s_local.fingers;
+  // Lost release or radio link. A held contact is repeated every frame.
+  if (s_peer.fx == fx && t - s_peer.t < 350) return s_peer.fingers;
+  return {};
+}
 
 void fx_begin_frame(uint8_t fx, const FxFrame& f) {
   make_tables();
@@ -2759,9 +2776,7 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
     case FX_STORM:
     case FX_DRAGON:
     case FX_CHROME: {
-      const float roll = fx == FX_PLASMA ? spin_angle(f.t, plasma_own, true, 3) :
-                         fx == FX_DMT ? spin_angle(f.t, dmt_own, true, 3) : 0;
-      s_mem.show.begin(fx, f, s_side, s_side * roll, firstFrame);
+      s_mem.show.begin(fx, f, s_side, contacts(fx, f.t), firstFrame);
       break;
     }
     case FX_AURORA:
