@@ -174,10 +174,10 @@ void Show::Electric::diffuse() {
   }
 }
 
-// Draw into a strip so the full-resolution sharp cores need only 7.5 KiB.
-void Show::Electric::paint(int index, bool column) {
-  first = index / Rows * Rows;
-  memset(strip, 0, sizeof(strip));
+// Draw into strips so the full-resolution sharp cores need only 7.5 KiB.
+void Show::Electric::paint(Strip& strip, bool column) const {
+  const int first = strip.first;
+  memset(strip.light, 0, sizeof(strip.light));
   for (int i = 0; i < count; i++) {
     const Segment& s = lines[i];
     int x = column ? s.y : s.x, y = column ? s.x : s.y;
@@ -191,7 +191,7 @@ void Show::Electric::paint(int index, bool column) {
         const int row = (v >> 4) + b - first;
         if ((unsigned)row >= Rows) continue;
         const int l = s.light * (b ? v & 15 : 16 - (v & 15));
-        uint8_t* p = strip[row] + (u >> 4);
+        uint8_t* p = strip.light[row] + (u >> 4);
         p[0] = min(255, p[0] + (l * (16 - (u & 15)) >> 8));
         p[1] = min(255, p[1] + (l * (u & 15) >> 8));
       }
@@ -199,16 +199,22 @@ void Show::Electric::paint(int index, bool column) {
   }
 }
 
-void Show::Electric::render(bool column, int index, uint16_t* out) {
-  if (first < 0 || (unsigned)(index - first) >= Rows) paint(index, column);
-  const uint8_t* core = strip[index - first];
+void Show::Electric::render(bool column, int index, uint16_t* out, int core) {
+  Strip& strip = strips[core];
+  const int first = render_block_first(index, N, Rows);
+  if (strip.first != first) {
+    strip.first = first;
+    paint(strip, column);
+  }
+  const uint8_t* const arcs = strip.light[index - first];
+  const uint8_t* light = arcs;
   uint8_t skyLine[N];
   if (sky) {
-    core = skyLine;
+    light = skyLine;
     for (int i = 0; i < N; i++) {
       const int x = column ? index : i, y = column ? i : index;
       const int cloud = cloud_layer[384 * (x + cloudX[y]) + y + cloudY[x]];
-      skyLine[i] = min(255, strip[index - first][i] + ((cloud * sky) >> 8));
+      skyLine[i] = min(255, arcs[i] + ((cloud * sky) >> 8));
     }
   }
   const int stride = column ? Grid : 1, step = column ? 1 : Grid;
@@ -220,7 +226,7 @@ void Show::Electric::render(bool column, int index, uint16_t* out) {
     const int b = sample(src);
     for (int j = 0; j < 4; j++) {
       const int halo = (a * 4 + (b - a) * j) >> 5;
-      out[i + j] = colors[min(511, core[i + j] + halo)];
+      out[i + j] = colors[min(511, light[i + j] + halo)];
     }
     a = b;
   }
@@ -426,7 +432,7 @@ void Show::begin(uint8_t fx, const FxFrame& f, int side, float roll, bool firstF
   }
   if (fx == FX_DMT) tunnel.begin(f.t, roll);
   if (fx == FX_PLASMA || fx == FX_STORM) {
-    electric.first = -1;
+    for (auto& strip : electric.strips) strip.first = -RENDER_STRIP_LINES;  // none
     electric.count = 0;
     memset(electric.glow, 0, sizeof(electric.glow));
     electric.sky = 0;
@@ -436,12 +442,12 @@ void Show::begin(uint8_t fx, const FxFrame& f, int side, float roll, bool firstF
   }
 }
 
-void Show::render(uint8_t fx, bool column, int index, uint16_t* out) {
+void Show::render(uint8_t fx, bool column, int index, uint16_t* out, int core) {
   const int width = fx == FX_DRAGON ? FX_DRAGON_SIZE : N;
   if (mirror && column) index = width - 1 - index;
   if (fx == FX_CHROME) chrome.render(column, index, out);
   else if (fx == FX_DRAGON) dragon.render(column, index, out);
   else if (fx == FX_DMT) tunnel.render(column, index, out);
-  else electric.render(column, index, out);
+  else electric.render(column, index, out, core);
   if (mirror && !column) std::reverse(out, out + width);
 }

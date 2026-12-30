@@ -22,6 +22,7 @@
 #include "eye_runtime.h"
 #include "fx_eyes.h"
 #include "fx_aurora.h"
+#include "render_cores.h"
 #include "fx_show.h"
 
 // The Arduino core builds with -Os; the pixel loops need speed.
@@ -2764,7 +2765,7 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
       break;
     }
     case FX_AURORA:
-      s_mem.aurora.begin(f.t, s_side, spin_angle(f.t, aurora_own, true, 3), s_sin);
+      s_mem.aurora.begin(f.t, f.column, s_side, spin_angle(f.t, aurora_own, true, 3), s_sin);
       break;
   }
 }
@@ -2827,16 +2828,17 @@ static const Design k_designs[] = {
 };
 static_assert(sizeof(k_designs) / sizeof(k_designs[0]) == FX_KITTIES + 1, "one entry per FxId");
 
-// These draw several lines ahead into a strip.
-bool fx_lines_independent(uint8_t fx) { return fx != FX_AURORA && fx != FX_PLASMA && fx != FX_STORM; }
+uint32_t fx_block_lines(uint8_t fx) {
+  return fx == FX_AURORA || fx == FX_PLASMA || fx == FX_STORM ? RENDER_STRIP_LINES : 1;
+}
 
-void fx_render_line(bool column, uint16_t index, uint16_t* out) {
+void fx_render_line(bool column, uint16_t index, uint16_t* out, int core) {
   if (s_fx >= FX_PLASMA && s_fx <= FX_CHROME) {
-    s_mem.show.render(s_fx, column, index, out);
+    s_mem.show.render(s_fx, column, index, out, core);
     return;
   }
   if (s_fx == FX_AURORA) {
-    s_mem.aurora.render(column, index, out);
+    s_mem.aurora.render(index, out, core);
     return;
   }
   // The part of the line that is inside the round glass. The table is symmetric.

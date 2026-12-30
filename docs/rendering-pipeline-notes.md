@@ -73,7 +73,8 @@ share only enlarging and sending with the baked eyes. Frame rates per design: se
 
 - **Second core (done).** After `fx_begin_frame()` no line depends on another one, so two
   cores share the lines. Two things to watch in new designs: line and pixel functions must
-  not write to anything `static`, and `fx_begin_frame()` itself stays on one core unless it is split
+  not write to anything `static` (designs that draw a strip ahead keep one per core, see
+  `fx_block_lines()`), and `fx_begin_frame()` itself stays on one core unless it is split
   too. That limits designs with a long prepare step (`acid`, `kaleido`).
 - **Higher resolution** needs no flash, but time and RAM. The polar table `s_polar` alone
   grows from 58 KB at 240x240 to 102 KB at 320x320. About 165 KB of RAM were free after

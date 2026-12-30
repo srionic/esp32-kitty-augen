@@ -213,10 +213,10 @@ static struct {
 // columns read right-to-left. Panel row 0 = image column W-1 (rightmost);
 // panel row W-1 = image column 0 (leftmost). Within each panel row, panel
 // pixel px = image row iy = px (top-to-bottom of the source column).
-static void renderLine(uint32_t i, uint16_t* out) {
+static void renderLine(uint32_t i, uint16_t* out, int core) {
   const uint32_t sx = g_eye->screen_w - 1 - i;
   if (g_eye->fx) {
-    fx_render_line(true, (uint16_t)sx, out);
+    fx_render_line(true, (uint16_t)sx, out, core);
     return;
   }
   const int32_t irisX = (int32_t)s_frame.scleraX - (g_eye->sclera_width - g_eye->iris_width) / 2;
@@ -224,9 +224,9 @@ static void renderLine(uint32_t i, uint16_t* out) {
                 s_frame.iScale, s_frame.uT, s_frame.lT, out);
 }
 #else
-static void renderLine(uint32_t sy, uint16_t* out) {
+static void renderLine(uint32_t sy, uint16_t* out, int core) {
   if (g_eye->fx) {
-    fx_render_line(false, (uint16_t)sy, out);
+    fx_render_line(false, (uint16_t)sy, out, core);
     return;
   }
   const int32_t irisY = (int32_t)s_frame.scleraY - (g_eye->sclera_height - g_eye->iris_height) / 2;
@@ -246,7 +246,7 @@ static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
   const uint32_t lines  = DISPLAY_ROTATE_CCW90 ? g_eye->screen_w : g_eye->screen_h;
   const uint16_t length = DISPLAY_ROTATE_CCW90 ? g_eye->screen_h : g_eye->screen_w;
   s_frame = {iScale, scleraX, scleraY, uT, lT};
-  render_lines_begin(renderLine, lines, fx_lines_independent(g_eye->fx));
+  render_lines_begin(renderLine, lines, fx_block_lines(g_eye->fx));
   for (uint32_t i = 0; i < lines; i++) {
     eye_gallery_check_fast_touch();
     PERF_LAP(PERF_TOUCH);
@@ -495,6 +495,7 @@ static void frame(uint16_t iScale) {
     f.pupil = use_sync_motion ? eye_anim_frame_pupil(t) : 512;
     f.open  = blinkOpen(t);
     f.eye   = g_eye;
+    f.column = DISPLAY_ROTATE_CCW90;
     fx_begin_frame(g_eye->fx, f);
     drawEye(0, 0, 0, 0, 0);
     return;
