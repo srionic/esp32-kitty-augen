@@ -8,30 +8,33 @@
 // A beat is judged this far after it: the kick has built up by then.
 static const float JUDGE_AT   = 0.35f;
 static const float FREE_RUN_S = 90;       // count on this long without a kick
+static const int   SILENT_BEATS = 8;     // then the music is off
+static const int   BEFORE = 4;           // beats to compare the volume with
 static const int   PATIENCE   = 8;        // beats before a new tempo or place is believed
 
 static float amplitude(float db) { return powf(10.0f, db / 20); }
 
 void SongStructure::reset() {
+  memset(power_, 0, sizeof(power_));
   memset(low_, 0, sizeof(low_));
   memset(rise_, 0, sizeof(rise_));
-  memset(power_, 0, sizeof(power_));
-  memset(kick_, 0, sizeof(kick_));
+  memset(shape_, 0, sizeof(shape_));
+  memset(levels_, 0, sizeof(levels_));
   memset(db_, 0, sizeof(db_));
   memset(places_, 0, sizeof(places_));
   memset(&out_, 0, sizeof(out_));
   hops_ = 0;
-  period_ = clock_ = usual_ = 0;
+  period_ = clock_ = usual_ = loud_db_ = 0;
   other_tempo_ = other_place_ = 0;
   judged_ = true;
   beat_ = gone_since_ = -1;
-  gone_ = back_ = played_ = one_ = 0;
+  gone_ = back_ = played_ = one_ = silent_ = 0;
   was_known_ = false;
   move_wait_ = 0;
 }
 
 const SongOutput &SongStructure::process(const BeatOutput &in) {
-  out_.beat = out_.break_start = out_.drop = false;
+  out_.beat = out_.gone_start = out_.back = false;
 
   memmove(&low_[1], &low_[0], 4 * sizeof(float));
   low_[0] = amplitude(in.level_db[BAND_LOW]);
@@ -51,7 +54,7 @@ const SongOutput &SongStructure::process(const BeatOutput &in) {
     beat_++;
     judged_ = false;
     out_.beat = true;
-    if (out_.in_break) out_.break_beats++;
+    if (out_.gone) out_.gone_beats++;
     // Silence, or something without a beat for a long time.
     if (gone_ * period_ > FREE_RUN_S * BEAT_HOPS_PER_S) reset();
   }
@@ -60,6 +63,8 @@ const SongOutput &SongStructure::process(const BeatOutput &in) {
     judge_beat();
     judge_change();
   }
+  if (!out_.gone && !out_.back) out_.gone_beats = 0;
+  out_.depth = fminf(1, out_.gone_beats / tuning.full_depth);
   out_.count = beat_ < 0 ? 0 : (int)(((beat_ - one_) % 32 + 32) % 32) + 1;
   return out_;
 }
@@ -89,72 +94,132 @@ void SongStructure::follow(const BeatOutput &in) {
   } else if (++other_place_ >= PATIENCE) {
     clock_ -= ahead;
     other_place_ = 0;
+    memset(shape_, 0, sizeof(shape_));     // learned at the wrong place
   }
 }
 
-// --- Kick there or not -> break and drop -------------------------------------
+// --- Kick there or not --------------------------------------------------------
 void SongStructure::judge_beat() {
-  const int now = beat_ % BEATS;
-  float kick = 0, bass = 0;
+  // The last whole beat as a row of loudness in the bass, without its mean: the shape of the
+  // hit. Then: how much of the usual shape is in it? A held or an off-beat bass has the
+  // energy but not the shape, a quiet kick has the shape.
   const int whole = (int)period_;
+  float shape[SHAPE], mean = 0;
+  for (int k = 0; k < SHAPE; k++) {
+    const int from = whole * k / SHAPE, to = whole * (k + 1) / SHAPE;
+    float power = 0;
+    for (int i = from; i < to; i++) power += power_[(hops_ - 1 - whole + 1 + i) % HOPS][BAND_LOW];
+    shape[k] = sqrtf(power / (to - from));
+    mean += shape[k] / SHAPE;
+  }
+  float norm = 0, level = 0;
+  for (float &s : shape) s -= mean;
+  for (float s : shape_) norm += s * s;
+  for (int shift = -1; shift <= 1 && norm > 0; shift++) {     // the clock may be a little off
+    float same = 0;
+    for (int k = 0; k < SHAPE; k++) same += shape[k] * shape_[(k + shift + SHAPE) % SHAPE];
+    level = fmaxf(level, same / norm);
+  }
+  if (norm <= 0) level = 1;
+  float kick = 0, bass = 0;
   for (int i = 0; i < whole; i++) {
     const int at = (hops_ - 1 - i) % HOPS;
     kick += rise_[at];
     bass += power_[at][BAND_LOW];
   }
-  // Both have to be there: something that hits, and the energy behind it. A held bass note
-  // has only the second, a tick in the bass only the first. The whole beat counts, so it
-  // does not matter if the grid is a little off.
   kick = sqrtf(kick * sqrtf(bass / whole));
-  kick_[now] = kick;
+  const float strength = usual_ > 0 ? kick / usual_ : 1;
+  level = powf(fminf(level, 2), tuning.shape_share) * powf(strength, 1 - tuning.shape_share);
 
-  // The usual strength follows kicks quickly upwards, slowly downwards, and is nearly
-  // kept through a break. A much quieter track is accepted after about two minutes.
+  // Both usual values follow stronger kicks quickly, weaker ones slowly, and are nearly kept
+  // through a break. A much quieter track is accepted after about two minutes.
+  float rate = 0;
+  if (norm <= 0) rate = 1;
+  else if (played_ < 8 || level > 1.2f) rate = 0.3f;
+  else if (level > tuning.kick_gone) rate = 0.05f;
+  const float fade = rate > 0 ? 1 : gone_ > 160 ? 0.98f : 0.999f;
+  for (int k = 0; k < SHAPE; k++) shape_[k] = fade * (shape_[k] + rate * (shape[k] - shape_[k]));
   if (kick > usual_) usual_ += 0.3f * (kick - usual_);
-  else if (kick > tuning.kick_gone * usual_) usual_ += 0.05f * (kick - usual_);
-  else usual_ *= gone_ > 160 ? 0.98f : 0.999f;
-  const float level = usual_ > 0 ? kick / usual_ : 0;
+  else usual_ = fade * (usual_ + fminf(rate, 0.05f) * (kick - usual_));
   out_.kick_level = level;
 
-  if (level < tuning.kick_gone) {
+  // Music off: far below the usual loudness in all bands. That is no missing kick.
+  float loud = 1e-12f;
+  for (int i = 0; i < whole; i++) {
+    for (int b = 0; b < BAND_COUNT; b++) loud += power_[(hops_ - 1 - i) % HOPS][b] / whole;
+  }
+  const float loud_db = 10 * log10f(loud);
+  if (level > tuning.kick_back) loud_db_ = played_ ? loud_db_ + 0.1f * (loud_db - loud_db_) : loud_db;
+  out_.silent = played_ && loud_db < loud_db_ - tuning.silent_below;
+  silent_ = out_.silent ? silent_ + 1 : 0;
+  if (silent_ >= SILENT_BEATS) {      // what comes next has another beat and another 1
+    reset();
+    out_.silent = true;
+    return;
+  }
+
+  // Some tracks have a weaker kick on every second or fourth beat. It is only missing if it is
+  // also weaker than at the same place of the last two bars.
+  const float same_place = fmaxf(levels_[(beat_ + 4) % 8], levels_[beat_ % 8]);
+  const bool  as_always = !out_.gone && level > tuning.as_always * same_place;
+  levels_[beat_ % 8] = level;
+
+  if (level < tuning.kick_gone && !as_always) {
     if (gone_ == 0) gone_since_ = beat_;
     gone_++;
     back_ = 0;
   } else if (level > tuning.kick_back) {
     back_++;
     played_++;
-    if (!out_.in_break) gone_ = 0;
-  } else if (!out_.in_break) {
+    if (!out_.gone) gone_ = 0;
+  } else if (!out_.gone) {
     gone_ = 0;
   }
 
-  if (!out_.in_break) {
-    // Breaks begin on the 1. A kick that stops in the second half of a phrase is mostly back
-    // on the next 1, so wait for that.
-    float wait = tuning.break_after;
-    if (out_.count_known) {
-      const int place = ((gone_since_ - one_) % 32 + 32) % 32;    // 0 = on the 1
-      if (place < 5) wait = tuning.break_after_1;
-      else if (place >= (int)tuning.fill_from) wait = 32 - place + tuning.break_after_1;
-    }
-    if (played_ >= 16 && gone_ >= wait) {
-      out_.in_break = out_.break_start = true;
-      out_.break_beats = (int)(beat_ - gone_since_) + 1;
+  if (!out_.gone) {
+    if (played_ >= 16 && gone_ >= tuning.gone_after && !silent_ && back_ == 0) {
+      if (turned_down()) return;
+      out_.gone = out_.gone_start = true;
+      out_.gone_beats = (int)(beat_ - gone_since_) + 1;
     }
     return;
   }
   if (back_ == 0) return;
-  const long first = beat_ - back_ + 1;               // the first kick after the break
+  const long first = beat_ - back_ + 1;               // the first kick after the gap
   const bool on_grid = out_.count_known && ((first - one_) % 8 + 8) % 8 == 0;
-  if (back_ < (on_grid || level > tuning.drop_strong ? 1 : tuning.drop_confirm)) return;
-  const long length = first - gone_since_;
-  out_.in_break = false;
-  out_.break_beats = 0;
+  if (back_ < (on_grid || level > tuning.back_strong ? 1 : tuning.back_confirm)) return;
+  const int length = (int)(first - gone_since_);
+  out_.gone = false;
   gone_ = 0;
-  if (length >= tuning.drop_min_break) {
-    out_.drop = true;
-    hint(first, tuning.drop_weight);
+  out_.back = true;
+  out_.gone_beats = length;
+  if (length >= tuning.hint_after) hint(first, tuning.back_weight);
+}
+
+// Somebody turned the volume down: all bands fell by the same amount. Without a kick it is
+// mostly the bass that falls. The usual values move along, so the kick is there again.
+bool SongStructure::turned_down() {
+  if (gone_since_ < BEFORE) return false;
+  float least = 100, most = -100, sum = 0;
+  for (int b = 0; b < BAND_COUNT; b++) {
+    float before = 0, after = 0;
+    int   beats = 0;
+    for (int i = 1; i <= BEFORE; i++) before += db_[(gone_since_ - i) % BEATS][b] / BEFORE;
+    for (long i = gone_since_; i <= beat_ - 2; i++, beats++) after += db_[i % BEATS][b];
+    if (!beats) return false;
+    const float fall = before - after / beats;
+    least = fminf(least, fall);
+    most = fmaxf(most, fall);
+    sum += fall / BAND_COUNT;
   }
+  if (least < tuning.volume_step || most - least > tuning.volume_spread) return false;
+  const float factor = amplitude(-sum);
+  for (float &s : shape_) s *= factor;
+  usual_ *= factor;
+  for (float &l : levels_) l = 1;
+  loud_db_ -= sum;
+  gone_ = 0;
+  return true;
 }
 
 // --- Where is the 1? ---------------------------------------------------------

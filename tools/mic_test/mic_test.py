@@ -8,8 +8,8 @@ Without a board:
     uv run tools/mic_test/mic_test.py selftest              synthetic techno, 100-140 BPM
     uv run tools/mic_test/mic_test.py file TRACK...         real tracks
         --speeds 0.8,1,1.1      also play them slower and faster, like a turntable
-    uv run tools/mic_test/mic_test.py labels                breaks, drops and the count 1-32
-        --conditions clean,club     on the labelled tracks of this disk
+    uv run tools/mic_test/mic_test.py labels                missing kick, drops, count 1-32
+        --conditions clean,cat      on the labelled tracks of this disk
 
 With a board running mic_test.ino on USB:
     uv run tools/mic_test/mic_test.py play [TRACK...]       play here, record there, compare
@@ -248,7 +248,9 @@ def cmd_file(args):
 def label_job(job):
     label, conditions = job
     x = load(label["path"])
-    return [labels.compare(label, labels.events(detect_lines(techno.spoil(x, c)), RATE))
+    beats = labels.beat_times(label, len(x) / RATE)
+    levels = labels.kick_levels(x, beats, 60 / label["bpm"], RATE)
+    return [labels.compare(label, labels.events(detect_lines(techno.spoil(x, c)), RATE), beats, levels)
             for c in conditions]
 
 
@@ -452,15 +454,18 @@ def cmd_record(args):
 
 
 def report_song(path, label, start, source):
-    """Breaks, drops and count of a recorded track that has labels."""
+    """Missing kicks, drops and count of a recorded track that has labels."""
     _, stereo = wavfile.read(path)
     head, *lines = Path(path).with_suffix(".txt").read_text().splitlines()
     first = int(head.split()[1]) / RATE
     heard = labels.events(lines, RATE)
-    heard["X"], heard["D"] = heard["X"] - first, heard["D"] - first
-    heard["C"][:, 0] -= first
-    r = labels.compare(label, heard, delay_of(stereo.mean(axis=1) / 32768, source) - start,
-                       len(stereo) / RATE)
+    for rows in heard.values():
+        rows[:, 0] -= first
+    whole = load(label["path"])
+    beats = labels.beat_times(label, len(whole) / RATE)
+    levels = labels.kick_levels(whole, beats, 60 / label["bpm"], RATE)
+    r = labels.compare(label, heard, beats, levels,
+                       delay_of(stereo.mean(axis=1) / 32768, source) - start, len(stereo) / RATE)
     print(labels.HEADER)
     print(f"{'on the board':44}{labels.line([r])}")
 
@@ -516,8 +521,8 @@ def main():
                    help=",".join(techno.CONDITIONS))
     c.add_argument("--no-fail", action="store_true")
     c = sub.add_parser("labels")
-    c.add_argument("--conditions", type=lambda s: s.split(","), default=["clean"],
-                   help=",".join(techno.CONDITIONS))
+    c.add_argument("--conditions", type=lambda s: s.split(","), default=["clean", "cat"],
+                   help=",".join((*techno.CONDITIONS, "cat")))
     c.add_argument("--tracks", action="store_true", help="also every single track")
     c = sub.add_parser("play")
     c.add_argument("tracks", nargs="*")

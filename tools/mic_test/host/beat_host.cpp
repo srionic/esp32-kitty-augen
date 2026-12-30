@@ -9,8 +9,8 @@
 //   B sample bpm                          beat of the grid
 //   K sample strength                     kick
 //   C sample count known                  beat of the phrase, 1 to 32
-//   X sample                              a break has begun
-//   D sample                              drop
+//   X sample beats                        the kick is missing, for so many beats
+//   D sample beats                        it is back, after so many; a drop if they are many
 //   S sample locked bpm confidence low lowmid mid high      four times per second
 
 #include "../beat_detector.h"
@@ -64,12 +64,12 @@ int main(int argc, char **argv) {
       snprintf(text, sizeof(text), "C %ld %d %d", t, s.count, s.count_known);
       line(text);
     }
-    if (s.break_start) {
-      snprintf(text, sizeof(text), "X %ld", t);
+    if (s.gone_start) {
+      snprintf(text, sizeof(text), "X %ld %d", t, s.gone_beats);
       line(text);
     }
-    if (s.drop) {
-      snprintf(text, sizeof(text), "D %ld", t);
+    if (s.back) {
+      snprintf(text, sizeof(text), "D %ld %d", t, s.gone_beats);
       line(text);
     }
     if (hop % 31 == 0) {

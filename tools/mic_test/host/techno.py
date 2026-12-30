@@ -120,6 +120,16 @@ def spoil(x, condition, rate=16000, seed=2):
                          rng.uniform(0.3, 1, len(np.arange(0, len(x) + rate, rate // 3))))
         mix = x + 0.7 * wet / np.std(wet) * np.std(x) + 0.5 * crowd * slow / np.std(crowd) * np.std(x)
         return 0.4 * mix / np.max(np.abs(mix))
+    if condition == "cat":          # speaker, cat head and microphone as measured 2026-12-30
+        path = signal.firwin2(2047, [0, 20, 47, 94, 187, 375, 750, 1500, 3000, 6000, rate / 2],
+                              10 ** (np.array([-20, -8, -2.2, 10.6, 9.8, 4.6, 0, -6, -9, -7.8, -9]) / 20),
+                              fs=rate)
+        t = np.arange(rate // 2) / rate
+        room = rng.standard_normal(len(t)) * np.exp(-t / 0.07)
+        room *= 0.35 / np.sqrt(np.sum(room ** 2))
+        room[0] = 1
+        y = signal.oaconvolve(signal.oaconvolve(x, path, "same"), room)[:len(x)]
+        return y * 0.008 / np.std(y) + 6e-5 * rng.standard_normal(len(x))
     if condition == "quiet":        # 50 dB below full scale, with microphone noise
         return 0.003 * x + 0.0001 * rng.standard_normal(len(x))
     raise ValueError(condition)

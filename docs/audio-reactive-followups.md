@@ -28,11 +28,14 @@ Tasks:
       level, peak and clipping over serial
 - [x] Works on a board with six real tracks: bands (bass, mids, highs) and a beat
       detector in the sketch, shown on the display
-- [x] Works on the desktop with 50 labelled tracks: breaks, drops and the beat within the phrase
-      (1-32), see [measurements](../tools/mic_test/README.md#breaks-drops-and-the-count-1-32)
-- [x] The same with the microphones in the cat, at moderate volume: 6 of 7 drops, see
+- [x] Works on the desktop with 50 labelled tracks: missing kick, drops and the beat within the
+      phrase (1-32), see [measurements](../tools/mic_test/README.md#missing-kick-drops-and-the-count-1-32).
+      There is no separate "break": the eyes should sink deeper with `depth`, the longer the kick is
+      missing, and wake up the stronger
+- [x] The same with the microphones in the cat, at moderate volume: 8 of 9 drops, see
       [measurements](../tools/mic_test/README.md#with-the-microphones-in-the-cat)
-- [ ] Fewer false breaks (listen to them first), find the 1 sooner
+- [ ] Try the reworked version live with music
+- [ ] Find the 1 sooner
 - [ ] Record or log at the DJ booth, the cat mounted directly above the subwoofer. Open
       questions: does the microphone clip, does the vibration disturb it, how much gain is right?
       Enough sound gets into the head (tested 2026-12-30)

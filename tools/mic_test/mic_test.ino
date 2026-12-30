@@ -7,7 +7,8 @@
  * The display shows
  *   count      1 to 32, the beat within the phrase; gray while the 1 is a guess
  *   ring       the same as 32 dots, filled up to the current beat
- *   top        BREAK with its length in beats, DROP
+ *   top        NO KICK with its length in beats and a bar that fills over 8 bars;
+ *              when it is back DROP, or KICK after a short gap
  *   dot left   beat of the grid (predicted)      dot right   kick (heard)
  *   bars       bass, low mids, mids, highs, relative to the last seconds
  *   bottom     level of both microphones, peak, gain, red CLIP
@@ -30,15 +31,16 @@
 static const char HELP[] =
     "keys: s/x stream sound on/off  +/- gain  a automatic gain  1/2/b microphone 1, 2, both\n"
     "      r restart detection  o turn display  d registers  wRRVV write register (hex)\n"
-    "lines: B sample bpm | K sample strength | C sample count known | X sample (break)\n"
-    "       D sample (drop) | S sample locked bpm confidence low lowmid mid\n"
+    "lines: B sample bpm | K sample strength | C sample count known\n"
+    "       X sample beats (kick missing) | D sample beats (kick back) | S sample locked bpm confidence low lowmid mid\n"
     "       high gain peak clipped lost rms1 rms2 cpu_us";
 
 // --- State shared between the tasks ----------------------------------------
 struct Shown {
   BeatOutput out;
   SongOutput song;
-  uint32_t   drop_ms;             // time of the last drop, 0 = none yet
+  uint32_t   back_ms;             // when the kick came back, 0 = not yet
+  int        back_after;          // after so many beats
   float      gain, peak_db, rms_db[2];
   uint32_t   beats, kicks;        // counters, so that the display misses none
   uint32_t   clip_ms;             // time of the last clipped sample, 0 = never
@@ -145,8 +147,8 @@ static void audio_task(void *) {
     if (out.beat) send_line("B %lu %.2f", (unsigned long)sample, out.bpm);
     if (out.kick) send_line("K %lu %.1f", (unsigned long)sample, out.kick_strength);
     if (part.beat) send_line("C %lu %d %d", (unsigned long)sample, part.count, part.count_known);
-    if (part.break_start) send_line("X %lu", (unsigned long)sample);
-    if (part.drop) send_line("D %lu", (unsigned long)sample);
+    if (part.gone_start) send_line("X %lu %d", (unsigned long)sample, part.gone_beats);
+    if (part.back) send_line("D %lu %d", (unsigned long)sample, part.gone_beats);
     if (hop % 31 == 0) {
       send_line("S %lu %d %.2f %.3f %.1f %.1f %.1f %.1f %.1f %.1f %lu %lu %.1f %.1f %lu",
                 (unsigned long)sample, out.locked, out.bpm, out.confidence, out.level_db[0],
@@ -160,7 +162,10 @@ static void audio_task(void *) {
     portENTER_CRITICAL(&s_shown_lock);
     s_shown.out = out;
     s_shown.song = part;
-    if (part.drop) s_shown.drop_ms = millis();
+    if (part.back) {
+      s_shown.back_ms = millis();
+      s_shown.back_after = part.gone_beats;
+    }
     s_shown.gain = gain;
     s_shown.peak_db = max(db_of(peak), s_shown.peak_db - 0.15f);
     for (int c = 0; c < 2; c++) s_shown.rms_db[c] = db_of(sqrtf(square[c]));
@@ -280,11 +285,17 @@ static void draw() {
     s_gfx->fillCircle(233 + (int)(222 * cosf(a)), 233 + (int)(222 * sinf(a)), i % 4 ? 3 : 6,
                       !reached ? gray(50) : now.song.count_known ? RGB565(60, 220, 120) : gray(130));
   }
-  if (now.song.in_break) {
-    snprintf(text, sizeof(text), "BREAK %d", now.song.break_beats);
-    centered(text, 38, 3, RGB565(90, 170, 250));
-  } else if (now.drop_ms && ms - now.drop_ms < 4000) {
+  const uint32_t back = ms - now.back_ms;
+  if (now.song.gone) {
+    const uint16_t blue = RGB565(90, 170, 250);
+    snprintf(text, sizeof(text), "NO KICK %d", now.song.gone_beats);
+    centered(text, 38, 3, blue);
+    s_gfx->fillRect(153, 70, 160, 6, gray(50));
+    s_gfx->fillRect(153, 70, (int)(160 * now.song.depth), 6, blue);
+  } else if (now.back_ms && now.back_after >= 20 && back < 4000) {
     centered("DROP", 32, 4, RGB565(250, 90, 60));
+  } else if (now.back_ms && back < 1000) {
+    centered("KICK", 38, 3, RGB565(250, 160, 40));
   }
 
   if (count) snprintf(text, sizeof(text), "%d", count);
