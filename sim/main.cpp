@@ -291,9 +291,9 @@ static void draw() {
 
 // The single list of controls, for the overlay and for the terminal.
 static const struct { const char *key, *text; } kControls[] = {
-    {"drag", "on a display: left/right = eye, up/down = push the record or cat, stir trippy/kitties"},
+    {"drag", "on a display: left/right = eye, other = turn the record or cat, stir trippy/kitties"},
     {"<- ->", "previous / next eye"},
-    {"up dn", "push at the right edge"},
+    {"up dn", "flick the right edge of the record or cat, or trippy"},
     {"v", "view (head, eyes, photo, panels, raw)"},
     {"a", "ambient light (room, dusk, night)"},
     {"n", "serial 'n' to the board under the mouse"},
@@ -426,7 +426,8 @@ static bool canvas_to_touch(int side, int cx, int cy, int* vx, int* vy) {
 static void touch_up(int side) { s_shm->board[side].touch_down = false; }
 
 // Simulated swipes, from the script or the arrow keys.
-static struct { bool active; int side, x, dx, dy; uint32_t start, ms; } s_swipe;
+// turn != 0: around the middle, in degrees, starting on the right.
+static struct { bool active; int side, x, dx, dy, turn; uint32_t start, ms; } s_swipe;
 static uint32_t        s_swipe_until = 0;  // swipe and firmware debounce, ticks
 static std::deque<int> s_key_swipes;       // waiting arrow keys: side * 4 + left, right, up, down
 
@@ -436,16 +437,27 @@ static const uint32_t kSwipeMs = 200;
 static void swipe_start(int side, int dir, uint32_t now, int x = PANEL_WIDTH / 2,
                         uint32_t ms = kSwipeMs) {
   const int d = dir % 2 ? 100 : -100;
-  s_swipe = {true, side, dir < 2 ? PANEL_WIDTH / 2 : x, dir < 2 ? d : 0, dir < 2 ? 0 : d, now, ms};
+  s_swipe = {true, side, dir < 2 ? PANEL_WIDTH / 2 : x, dir < 2 ? d : 0, dir < 2 ? 0 : d, 0, now, ms};
   touch_down(side, s_swipe.x, PANEL_HEIGHT / 2);
-  s_swipe_until = now + ms + 100;  // hold briefly at the end
+  s_swipe_until = now + ms + (dir < 2 ? 100 : 0);  // left, right: hold briefly at the end
+}
+
+static void turn_start(int side, int degrees, uint32_t ms, uint32_t now) {
+  s_swipe = {true, side, PANEL_WIDTH * 7 / 8, 0, 0, degrees, now, ms};
+  touch_down(side, s_swipe.x, PANEL_HEIGHT / 2);
+  s_swipe_until = now + ms;
 }
 
 // Returns true while a swipe is running or the firmware still debounces it.
 static bool swipe_tick(uint32_t now) {
   if (s_swipe.active) {
     const int t = (int)SDL_min(now - s_swipe.start, s_swipe.ms);
-    touch_move(s_swipe.side, s_swipe.x + s_swipe.dx * t / (int)s_swipe.ms,
+    const float a = s_swipe.turn * (float)M_PI / 180 * t / s_swipe.ms;
+    const int   r = s_swipe.x - PANEL_WIDTH / 2;
+    if (s_swipe.turn) {
+      touch_move(s_swipe.side, PANEL_WIDTH / 2 + (int)lroundf(r * cosf(a)),
+                 PANEL_HEIGHT / 2 + (int)lroundf(r * sinf(a)));
+    } else touch_move(s_swipe.side, s_swipe.x + s_swipe.dx * t / (int)s_swipe.ms,
                PANEL_HEIGHT / 2 + s_swipe.dy * t / (int)s_swipe.ms);
     if (now >= s_swipe_until) {
       touch_up(s_swipe.side);
@@ -520,6 +532,10 @@ static void script_tick(uint32_t now) {
     if (!in) x = PANEL_WIDTH / 2;
     else if (!(in >> ms) || ms < 1) ms = kSwipeMs;
     swipe_start(side, index_of(b, kDirNames, 4), now, x, (uint32_t)ms);
+  } else if (cmd == "turn" && has_side && atoi(b.c_str())) {
+    int ms = 1000;
+    in >> ms;
+    turn_start(side, atoi(b.c_str()), (uint32_t)SDL_max(ms, 1), now);
   } else if (cmd == "next" && has_side) {
     board_serial(side, 'n');
   } else if (cmd == "link" && (a == "on" || a == "off")) {
@@ -566,7 +582,8 @@ int main(int argc, char** argv) {
       for (std::string c; std::getline(in, c, ';');) s_script.push_back(c);
     } else {
       printf("usage: eyesim [--fps N] [--exec \"cmd; cmd; ...\"]\n"
-             "--exec commands: wait MS | swipe L|R left|right|up|down [X [MS]] | next L|R |\n"
+             "--exec commands: wait MS | swipe L|R left|right|up|down [X [MS]] |\n"
+             "  turn L|R DEGREES [MS] | next L|R |\n"
              "  link on|off | reset L|R | view head|eyes|photo|panels|raw |\n"
              "  light room|dusk|night | key X|left|right | shot FILE.bmp | quit\n\nControls:\n");
       print_controls();

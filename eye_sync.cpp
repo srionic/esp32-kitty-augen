@@ -253,13 +253,13 @@ static void drain_one_rx(const EyeSyncRxSlot* slot) {
   }
 #endif  // EYE_SYNC_ANIM_ENABLE
 
-  if (msg_type == EYE_SYNC_TYPE_PUSH) {
-    if (len != (int)sizeof(EyeSyncMsgPush)) {
+  if (msg_type == EYE_SYNC_TYPE_SPIN) {
+    if (len != (int)sizeof(EyeSyncMsgSpin)) {
       return;
     }
-    EyeSyncMsgPush m;
+    EyeSyncMsgSpin m;
     memcpy(&m, p, sizeof(m));
-    fx_push(m.start_ms, m.turns, /*remote=*/true);
+    fx_spin_follow({m.t, m.angle / 65536.0f, m.speed / 4096.0f, m.held != 0});
     return;
   }
 
@@ -385,18 +385,20 @@ void eye_sync_broadcast_index(uint8_t idx) {
 #endif
 }
 
-void eye_sync_broadcast_push(uint32_t start_ms, int8_t turns) {
-  if (!s_inited) {
+void eye_sync_broadcast_spin(void) {
+  FxSpin spin;
+  if (!s_inited || !fx_spin_state(&spin)) {
     return;
   }
-  EyeSyncMsgPush msg;
+  EyeSyncMsgSpin msg;
   fill_magic(msg.magic);
-  msg.msg_type = EYE_SYNC_TYPE_PUSH;
-  msg.turns    = turns;
-  memset(msg.reserved, 0, sizeof(msg.reserved));
-  msg.start_ms = start_ms;
-  // Broadcasts are not acknowledged; the receiver ignores the second one.
-  for (int i = 0; i < 2; i++) {
+  msg.msg_type = EYE_SYNC_TYPE_SPIN;
+  msg.held     = spin.held;
+  msg.speed    = (int16_t)lroundf(spin.speed * 4096);
+  msg.t        = spin.t;
+  msg.angle    = (int32_t)lroundf(remainderf(spin.angle, 1) * 65536);
+  // Broadcasts are not acknowledged. Letting go must arrive; the second one is ignored.
+  for (int i = spin.held ? 1 : 0; i < 2; i++) {
     (void)esp_now_send(s_broadcast_addr, (const uint8_t*)&msg, sizeof(msg));
   }
 }
@@ -408,7 +410,7 @@ uint32_t eye_sync_clock_ms(void) { return millis() + s_clock_offset_ms; }
 void eye_sync_init(void)                    {}
 void eye_sync_tick(void)                    {}
 void eye_sync_broadcast_index(uint8_t idx)  { (void)idx; }
-void eye_sync_broadcast_push(uint32_t start_ms, int8_t turns) { (void)start_ms; (void)turns; }
+void eye_sync_broadcast_spin(void)          {}
 uint32_t eye_sync_clock_ms(void)            { return millis(); }
 
 #endif

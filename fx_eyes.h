@@ -23,6 +23,7 @@ enum FxId : uint8_t {
   FX_STICKER_BLACK,
   FX_GLITCH_ALMOND,
   FX_TRIPPY,
+  FX_DISCO_GRIN,
   FX_KITTIES,
 };
 
@@ -40,16 +41,26 @@ struct FxFrame {
 /** Prepare one frame. Call before the lines of that frame. */
 void fx_begin_frame(uint8_t fx, const FxFrame& f);
 
-/** True for designs that react to a vertical swipe. */
+/** True for designs that can be turned by touch like a record, or stirred (FX_TRIPPY,
+ *  FX_KITTIES). */
 bool fx_can_spin(uint8_t fx);
 
-/** Spin the design on top of its own movement, slowing down over a few seconds;
- *  FX_TRIPPY and FX_KITTIES swirl and melt instead.
- *  turns: whole turns, > 0 = clockwise on the display that was touched, at most
- *  FX_MAX_TURNS either way. start_ms: shared clock. remote: the other display was
- *  touched. The same push twice counts once. */
-#define FX_MAX_TURNS 6
-void fx_push(uint32_t start_ms, int turns, bool remote);
+// Turning by touch. The finger holds the picture and moves it; letting go leaves it with
+// the speed it had, then it slows down and finds back to its own movement.
+// Angles in turns, clockwise on the display that is touched; times on the shared clock.
+struct FxSpin {
+  uint32_t t;      // time of `angle`
+  float    angle;
+  float    speed;  // turns per second
+  bool     held;
+};
+
+void fx_spin_grab(uint32_t t);                // stops the picture as it is now
+void fx_spin_move(uint32_t t, float turns);   // also call it when the finger rests
+void fx_spin_release(uint32_t t, bool stop);  // stop: without momentum
+/** What the other display needs to follow (false: nothing), and what it does with it. */
+bool fx_spin_state(FxSpin* out);
+void fx_spin_follow(const FxSpin& other);
 
 /** Render one column (top to bottom) or row (left to right) of FX_SIZE pixels. */
 void fx_render_line(bool column, uint16_t index, uint16_t* out);

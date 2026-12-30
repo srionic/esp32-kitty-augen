@@ -161,62 +161,259 @@ static float event(uint32_t t, uint32_t slot_ms, uint32_t length_ms, uint32_t sa
   return in >= start && in < start + length_ms ? (float)(in - start) / length_ms : -1;
 }
 
-// Pushes by swiping. They end after whole turns, so nothing is left over afterwards: the
-// design's own movement goes on without a jump, and the displays stay in step even if
-// one of them missed a push.
-static struct Push {
-  uint32_t start;
-  int8_t   turns;  // 0 = free
-  bool     remote;
-} s_push[4];
+// --- Turning by touch ------------------------------------------------------
+// The designs move by themselves as a function of the clock. While a finger holds the
+// picture, the angle comes from the finger. After that it is the own movement plus an
+// offset that starts with the momentum of the finger and always ends at whole turns: no
+// state remains, so the displays agree again even if radio messages were lost.
 
-static int32_t push_ms(const Push& p) { return 900 + 600 * abs(p.turns); }
+enum SpinMode : uint8_t { SPIN_OFF, SPIN_HELD, SPIN_FREE };
+static struct {
+  SpinMode mode;
+  bool     remote;    // the other display is touched
+  uint32_t t;         // of angle; SPIN_FREE: when it was let go
+  float    angle, speed;
+  float    shown;     // angle in the latest frame, on this display
+  uint32_t shown_t;
+  bool     news;      // following: a message came after the latest frame
+  bool     first;     // it is the first one of this touch
+  float    apart;     // this display started from another angle than the touched one
+  float    lag;       // error at lag_t that is left over from before the message
+  uint32_t lag_t;
+  struct { uint32_t t; float angle; } past[8];  // for the speed
+  uint8_t  past_n;
+} s_sp;
 
-void fx_push(uint32_t start_ms, int turns, bool remote) {
-  if (turns == 0 || turns > FX_MAX_TURNS || turns < -FX_MAX_TURNS) return;
-  Push* free = nullptr;
-  for (Push& p : s_push) {
-    const int32_t age = (int32_t)(start_ms - p.start);
-    // Over, or the clock was set back.
-    if (p.turns && (age >= push_ms(p) || age < -1000)) p.turns = 0;
-    if (!p.turns) free = &p;
-    else if (age == 0 && p.remote == remote) return;
-  }
-  if (free) *free = {start_ms, (int8_t)turns, remote};
+static constexpr float    kMaxSpeed = 6;         // turns/s; faster looks like flicker
+static constexpr uint32_t kCoastMs = 200;        // without news the picture moves on this long
+static constexpr uint32_t kLostMs = 1000;        // following: the other board is gone
+
+static float wrap(float turns) { return turns - roundf(turns); }
+
+static float spin_held_angle(uint32_t t) {
+  const int32_t age = clampi((int32_t)(t - s_sp.t), 0, kCoastMs);
+  return s_sp.angle + s_sp.speed * age / 1000;
 }
 
-// Clockwise turns at time t. mirrored: the displays turn against each other.
-static float pushed(uint32_t t, bool mirrored) {
-  float sum = 0;
-  for (const Push& p : s_push) {
-    const int32_t age = (int32_t)(t - p.start);
-    if (!p.turns || age <= 0 || age >= push_ms(p)) continue;
-    const float left = 1 - (float)age / push_ms(p);
-    sum += (mirrored && p.remote ? -p.turns : p.turns) * (1 - left * left * left);
+// Speed of the finger at its latest point: over at least 40 ms, or the fastest part of the
+// last 120 ms. A flick is often only two or three points, and the first ones are slow.
+static float spin_speed(bool fastest) {
+  const auto& last = s_sp.past[s_sp.past_n - 1];
+  float speed = 0;
+  for (int end = s_sp.past_n - 1; end > 0; end--) {
+    for (int i = end - 1; i >= 0; i--) {
+      const uint32_t ms = s_sp.past[end].t - s_sp.past[i].t;
+      if (ms < (fastest ? 15 : 40) && i > 0) continue;
+      const float v = (s_sp.past[end].angle - s_sp.past[i].angle) * 1000 / (ms < 15 ? 15 : ms);
+      if (fabsf(v) > fabsf(speed)) speed = v;
+      break;
+    }
+    if (!fastest || last.t - s_sp.past[end - 1].t > 120) break;
   }
-  return sum;
+  if (fabsf(speed) < 0.06f) return 0;  // a resting finger trembles
+  return min(kMaxSpeed, max(-kMaxSpeed, speed));
 }
 
-// The same pushes for designs that wobble instead of spinning, like jelly: swing goes
-// first in the direction of the swipe (> 0 = clockwise), then back and forth until it
-// rests; energy (0 .. 1) only fades. Both are 0 before and after a push.
+// Fast movements get more momentum than the finger had: up to 1.7 times as much.
+static float spin_boost(float speed) {
+  return min(kMaxSpeed, max(-kMaxSpeed, speed * (1 + 0.7f * smooth(0.6f, 2.0f, fabsf(speed)))));
+}
+
+void fx_spin_grab(uint32_t t) {
+  s_sp.mode   = SPIN_HELD;
+  s_sp.remote = false;
+  s_sp.t      = t;
+  s_sp.angle  = s_sp.shown;
+  s_sp.apart  = 0;
+  s_sp.speed  = 0;
+  s_sp.past_n = 0;
+  fx_spin_move(t, 0);
+}
+
+void fx_spin_move(uint32_t t, float turns) {
+  if (s_sp.mode != SPIN_HELD || s_sp.remote) return;
+  s_sp.angle += turns;
+  s_sp.t = t;
+  const int size = sizeof(s_sp.past) / sizeof(s_sp.past[0]);
+  if (s_sp.past_n > 1 && s_sp.past[s_sp.past_n - 1].t - s_sp.past[s_sp.past_n - 2].t < 10) {
+    s_sp.past_n--;  // close together: the new point replaces the latest one
+  } else if (s_sp.past_n == size) {
+    memmove(s_sp.past, s_sp.past + 1, sizeof(s_sp.past) - sizeof(s_sp.past[0]));
+    s_sp.past_n--;
+  }
+  s_sp.past[s_sp.past_n++] = {t, s_sp.angle};
+  s_sp.speed = spin_speed(false);
+}
+
+void fx_spin_release(uint32_t t, bool stop) {
+  if (s_sp.mode != SPIN_HELD || s_sp.remote) return;
+  s_sp.angle = spin_held_angle(t);
+  // Forwards and back again: the latest direction counts.
+  const float fast = spin_speed(true);
+  s_sp.speed = stop ? 0 : spin_boost(fast * s_sp.speed > 0 ? fast : s_sp.speed);
+  s_sp.t    = t;
+  s_sp.mode = SPIN_FREE;
+}
+
+bool fx_spin_state(FxSpin* out) {
+  *out = {s_sp.t, s_sp.angle, s_sp.speed, s_sp.mode == SPIN_HELD};
+  return s_sp.mode != SPIN_OFF && !s_sp.remote;
+}
+
+void fx_spin_follow(const FxSpin& other) {
+  if (s_sp.mode == SPIN_HELD && !s_sp.remote) return;  // our own finger wins
+  if (s_sp.mode == SPIN_FREE && s_sp.remote && (int32_t)(other.t - s_sp.t) <= 0) return;  // repeated
+  if (!s_sp.remote || s_sp.mode != SPIN_HELD) s_sp.first = true;
+  s_sp.mode   = other.held ? SPIN_HELD : SPIN_FREE;
+  s_sp.remote = true;
+  s_sp.t      = other.t;
+  s_sp.angle  = other.angle;
+  s_sp.speed  = other.speed;
+  s_sp.news   = true;
+}
+
+// The clock was set, or the other board is gone.
+static bool spin_lost(uint32_t t) {
+  const int32_t age = (int32_t)(t - s_sp.t);
+  return age < -1000 || age > 60000 || (s_sp.mode == SPIN_HELD && s_sp.remote && age > (int32_t)kLostMs);
+}
+
+// Angle at time t. own(t): the design's own movement on this display. mirrored: the
+// displays turn against each other. settle: seconds per turn to find back to it. pause: if
+// given, the own movement only goes on at the first pause(time) after the momentum is gone.
+static float spin_target(uint32_t t, float (*own)(uint32_t), bool mirrored, float settle,
+                         uint32_t (*pause)(uint32_t)) {
+  float angle = own(t);
+  if (s_sp.mode != SPIN_OFF) {
+    const float sign = mirrored && s_sp.remote ? -1 : 1;
+    if (spin_lost(t)) {
+      s_sp.mode = SPIN_OFF;
+    } else if (s_sp.mode == SPIN_HELD) {
+      angle = sign * spin_held_angle(t) + s_sp.apart;
+    } else {
+      const float sec  = max((int32_t)(t - s_sp.t), (int32_t)0) / 1000.0f;
+      const float held = sign * s_sp.angle + s_sp.apart;
+      // Relative to the own movement, so that the record does not stop first.
+      const float drive = pause ? 0 : wrap(own(s_sp.t + 10) - own(s_sp.t - 10)) * 50;
+      const float speed = sign * s_sp.speed - drive;
+      float run = 0.6f + 0.8f * fabsf(speed);  // seconds until the momentum is gone
+      float way = speed * run / 3;             // turns until then
+
+      uint32_t from  = s_sp.t;  // the own movement goes on
+      float    start = 0, rest = 0;
+      if (!pause) {
+        start = wrap(held - own(from));
+        rest  = -wrap(start + way);
+      } else if (fabsf(speed) < 0.6f) {
+        from  = pause(s_sp.t + (uint32_t)((run + 0.5f + settle / 2) * 1000));
+        start = wrap(held - own(from));
+        rest  = -wrap(start + way);
+      } else {
+        // Roll a little shorter or longer, so that it ends exactly at a pause.
+        const float dir = speed < 0 ? -1 : 1, shortest = 0.6f * way * dir;
+        for (int i = 0; i < 6; i++) {
+          from  = pause(from + 1);
+          start = wrap(held - own(from));
+          way   = -start * dir;
+          while (way < shortest) way += 1;
+          run = 3 * way / fabsf(speed);
+          way *= dir;
+          if (run * 1000 < from - s_sp.t + 300) break;
+        }
+      }
+      if ((int32_t)(t - from) < 0) angle = own(from);
+      const float end  = rest == 0 ? run : run + 0.5f + settle * fabsf(rest);
+      const float left = 1 - min(1.0f, sec / run);
+      if (sec >= end && (int32_t)(t - from) >= 0) s_sp.mode = SPIN_OFF;
+      else angle += start + way * (1 - left * left * left) + rest * smooth(0, end, sec);
+    }
+  }
+  return angle;
+}
+
+// Angle to show in the frame at time t, for a function like spin_target(). circle: whole
+// turns look the same.
+template <class Target>
+static float spin_show(uint32_t t, bool circle, Target target) {
+  if (s_sp.news) {
+    s_sp.news = false;
+    s_sp.lag   = s_sp.shown - target(s_sp.shown_t);
+    if (circle) s_sp.lag = wrap(s_sp.lag);
+    s_sp.lag_t = s_sp.shown_t;
+  }
+  float angle = target(t);
+  if (s_sp.mode != SPIN_OFF && s_sp.remote) {
+    // Glide over the small errors between two messages.
+    angle += s_sp.lag * expf(-(float)max((int32_t)(t - s_sp.lag_t), (int32_t)0) / 60);
+  }
+  s_sp.shown_t = t;
+  s_sp.shown = angle;
+  return angle;
+}
+
+static float spin_angle(uint32_t t, float (*own)(uint32_t), bool mirrored, float settle,
+                        uint32_t (*pause)(uint32_t) = nullptr) {
+  const auto target = [=](uint32_t at) { return spin_target(at, own, mirrored, settle, pause); };
+  if (s_sp.news && s_sp.first) {
+    s_sp.first = false;
+    s_sp.apart = 0;
+    if (mirrored) {
+      // The cats do not always mirror each other. They keep their distance then, because
+      // jumping to the mirrored angle looks wrong.
+      const float apart = wrap(s_sp.shown - target(s_sp.shown_t));
+      if (fabsf(apart) > 0.1f) s_sp.apart = apart;  // less is only the delay of the radio
+    }
+  }
+  return spin_show(t, true, target);
+}
+
+// The same touch for designs that wobble instead of spinning, like jelly; the displays
+// mirror each other. The angle is how far the finger pulls it away from rest. The further,
+// the less it follows. Let go, it swings back and forth until it rests.
+static constexpr float kSwing = 2 * kPi / 1.5f;  // one swing takes 1.5 s
+
+static float soft_limit(float x) { return x / sqrtf(1 + x * x); }  // to -1 .. 1
+
 struct Wobble {
-  float swing, energy;
+  float swing;   // -1 .. 1, > 0 = clockwise
+  float energy;  // 0 .. 1, how strongly it is stirred; only rises and fades
 };
-static Wobble pushed_wobble(uint32_t t, bool mirrored) {
-  Wobble w = {0, 0};
-  for (const Push& p : s_push) {
-    const int32_t age = (int32_t)(t - p.start);
-    if (!p.turns || age <= 0 || age >= push_ms(p)) continue;
-    const float left  = 1 - (float)age / push_ms(p);
-    const float force = (0.35f + 0.65f * abs(p.turns) / FX_MAX_TURNS) * smooth(0, 180, age) * left * left;
-    w.swing += ((p.turns < 0) != (mirrored && p.remote) ? -force : force) * fsin(age / 1500.0f);
-    w.energy += force;
+// Exact values at time t, while s_sp.mode is not SPIN_OFF.
+static Wobble wobble_at(uint32_t t) {
+  const float sign = s_sp.remote ? -1 : 1, push = soft_limit(s_sp.speed / kSwing);
+  if (s_sp.mode == SPIN_HELD) {
+    const float swing = soft_limit(spin_held_angle(t));
+    return {sign * swing, min(1.0f, sqrtf(swing * swing + push * push))};
   }
-  // Several pushes at once: no further than one strong one can go.
-  w.swing  = max(-1.0f, min(1.0f, w.swing));
-  w.energy = min(1.0f, w.energy);
-  return w;
+  const float start = soft_limit(s_sp.angle), rest = 1 - start * start;
+  const float speed = push * rest * sqrtf(rest);  // the same speed as in the hand
+  const float size  = sqrtf(start * start + speed * speed);
+  const float fade  = 1.2f + 3.3f * size;  // seconds
+  const float sec   = max((int32_t)(t - s_sp.t), (int32_t)0) / 1000.0f;
+  if (sec >= fade) {
+    s_sp.mode = SPIN_OFF;
+    return {0, 0};
+  }
+  const float left = (1 - sec / fade) * (1 - sec / fade), a = sec * kSwing;
+  return {sign * left * (start * cosf(a) + (speed + 2 * start / fade / kSwing) * sinf(a)), left * size};
+}
+
+static Wobble wobble(uint32_t t) {
+  static float    energy = 0;
+  static uint32_t energy_t = 0;
+  // Radio and grabbing need it as the way of the finger, like the other designs.
+  const float way = spin_show(t, false, [](uint32_t at) -> float {
+    if (s_sp.mode != SPIN_OFF && spin_lost(at)) s_sp.mode = SPIN_OFF;
+    if (s_sp.mode == SPIN_OFF) return 0;
+    const float swing = min(0.98f, max(-0.98f, wobble_at(at).swing));
+    return swing / sqrtf(1 - swing * swing);
+  });
+  const float goal = s_sp.mode == SPIN_OFF ? 0 : wobble_at(t).energy;
+  // The speed of a finger is uneven, so the energy follows a little later.
+  const int32_t ms = (int32_t)(t - energy_t);
+  energy   = ms < 0 || ms > 1000 ? 0 : goal + (energy - goal) * expf(-ms / 120.0f);
+  energy_t = t;
+  return {soft_limit(way), energy};
 }
 
 static void make_tables(void) {
@@ -647,7 +844,8 @@ static struct {
   int32_t  rot;
 } s_di;
 
-static void disco_begin(const FxFrame& f) {
+// rot: 4096 = one turn. fill: extra white light on every tile, 0 = as dark as the club.
+static void disco_light(uint32_t t, int32_t rot, float fill) {
   if (!s_di.ready) {
     s_di.ready = true;
     for (int i = 0; i <= 512; i++) s_di.asin_[i] = (int16_t)lroundf(asinf(i / 512.0f) * 2048 / kPi);
@@ -662,21 +860,21 @@ static void disco_begin(const FxFrame& f) {
       s_di.cols[i] = (uint8_t)max(5L, lroundf(kDiscoCols * cosf(((i + 0.5f) / kDiscoRows - 0.5f) * kPi)));
     }
   }
-  s_di.rot = turn(f.t, 15000) * -s_side;
+  s_di.rot = rot;
 
   static constexpr int kSpots = 9;
   Color spot[kSpots];
   float dir[kSpots][3];
   for (int i = 0; i < kSpots; i++) {
-    const float az = fsin(cycle(f.t, 7000 + 1700 * i) + i * 0.37f) * 0.36f;
-    const float el = fsin(cycle(f.t, 9100 + 1300 * i) + i * 0.61f) * 0.23f;
+    const float az = fsin(cycle(t, 7000 + 1700 * i) + i * 0.37f) * 0.36f;
+    const float el = fsin(cycle(t, 9100 + 1300 * i) + i * 0.61f) * 0.23f;
     dir[i][0]      = fsin(az) * fcos(el);
     dir[i][1]      = fsin(el);
     dir[i][2]      = fcos(az) * fcos(el);
     spot[i]        = i % 4 == 0 ? Color{1.6f, 1.6f, 1.6f}
-                            : hsv(i * 0.381f + cycle(f.t, 31000), 0.85f, 1.8f);
+                            : hsv(i * 0.381f + cycle(t, 31000), 0.85f, 1.8f);
   }
-  const Color room = hsv(cycle(f.t, 23000), 0.7f, 1);
+  const Color room = hsv(cycle(t, 23000), 0.7f, 1);
   for (int i = 0; i < kDiscoRows; i++) {
     const float lat = ((i + 0.5f) / kDiscoRows - 0.5f) / 2;  // turns
     for (int j = 0; j < s_di.cols[i]; j++) {
@@ -691,7 +889,9 @@ static void disco_begin(const FxFrame& f) {
       }
       const float rx = 2 * nz * nx, ry = 2 * nz * ny, rz = 2 * nz * nz - 1;
       const float amb = 0.09f + 0.24f * clamp01(ry * 0.7f + 0.4f) + 0.22f * (h >> 24) / 255.0f;
-      Color c = {amb * (0.45f + 0.55f * room.r), amb * (0.45f + 0.55f * room.g), amb * (0.45f + 0.55f * room.b)};
+      const float own = fill * (0.5f + 0.5f * ((h >> 16) & 255) / 255.0f);
+      Color c = {own + amb * (0.45f + 0.55f * room.r), own + amb * (0.45f + 0.55f * room.g),
+                 own + amb * (0.45f + 0.55f * room.b)};
       for (int s = 0; s < kSpots; s++) {
         float v = rx * dir[s][0] + ry * dir[s][1] + rz * dir[s][2];
         if (v < 0.86f) continue;
@@ -706,18 +906,21 @@ static void disco_begin(const FxFrame& f) {
   }
 }
 
-static inline uint16_t disco_px(const Px& p) {
-  const int row = s_di.row[p.sy];
+static void disco_begin(const FxFrame& f) { disco_light(f.t, turn(f.t, 15000) * -s_side, 0); }
+
+// x as in Px, sy: line of the ball.
+static inline uint16_t disco_tile(int32_t x, int sy) {
+  const int row = s_di.row[sy];
   if (row < 0) return 0x0841;
-  const int32_t ax  = p.x < 0 ? -p.x : p.x;
-  const int32_t s   = ax * s_di.inv[p.sy] >> 16;
+  const int32_t s   = (x < 0 ? -x : x) * s_di.inv[sy] >> 16;
   int32_t       lon = s_di.asin_[s > 512 ? 512 : s];
-  if (p.x < 0) lon = -lon;
+  if (x < 0) lon = -lon;
   const int32_t c  = ((lon + s_di.rot) & 4095) * s_di.cols[row];
   const int32_t in = c & 4095;
   if (in < 260 || in > 3836) return 0x0841;
   return s_di.color[row][c >> 12];
 }
+static inline uint16_t disco_px(const Px& p) { return disco_tile(p.x, p.sy); }
 
 // --- Laser -----------------------------------------------------------------
 // A fan of beams that opens, closes and turns. Where all meet it gets white.
@@ -1076,7 +1279,7 @@ static void glitter_begin(float angle, uint32_t t) {
 }
 
 // --- Vinyl record ----------------------------------------------------------
-// Turns at 33 rpm, a vertical swipe pushes it. The label is the Grinsekatze sticker: the logo (data/logo.h, made by
+// Turns at 33 rpm and can be scratched. The label is the Grinsekatze sticker: the logo (data/logo.h, made by
 // tools/make_logo.py) on glitter foil. Every few seconds someone scratches.
 
 static struct {
@@ -1085,6 +1288,7 @@ static struct {
   uint16_t sheen[1024];
   uint16_t rim;
   int32_t  sn, cs;
+  bool     quiet;        // no scratching by itself
   bool     label_ready;  // s_mem.label: a copy of the logo, flash is slower
 } s_vi;
 
@@ -1092,6 +1296,8 @@ enum LogoMaterial { LOGO_FOIL, LOGO_FUR, LOGO_EAR, LOGO_EYE, LOGO_GRIN };
 static constexpr uint16_t kLogoFur = 0xB29F, kLogoEar = 0xFA9E, kLogoEye = 0xF749;
 static constexpr int kLogoHalf = LOGO_SIZE / 2;
 static constexpr int kLabelR   = kLogoHalf * 1024 / FX_SIZE;  // as Px::r
+
+static float vinyl_own(uint32_t t) { return cycle(t, 1800); }
 
 static void vinyl_begin(const FxFrame& f) {
   if (!s_vi.ready) {
@@ -1108,11 +1314,17 @@ static void vinyl_begin(const FxFrame& f) {
     s_vi.label_ready = true;
     memcpy(s_mem.label, logo_label, sizeof(s_mem.label));
   }
-  float angle = cycle(f.t, 1800) + pushed(f.t, false);
+  // 20 s per turn: finding back to the clock is only a slightly wrong speed.
+  float angle = spin_angle(f.t, vinyl_own, false, 20);
+
   const float scratch = event(f.t, 9000, 2600, 23);
-  if (scratch >= 0) {
+  // Not while the record is turned by hand, and not from the middle of a scratch.
+  if (s_sp.mode != SPIN_OFF) s_vi.quiet = true;
+  else if (scratch < 0) s_vi.quiet = false;
+  if (scratch >= 0 && !s_vi.quiet) {
     const float env = smooth(0, 0.15f, scratch) * (1 - smooth(0.8f, 1, scratch));
     angle += env * 0.17f * fsin(scratch * 6);
+    s_sp.shown = angle;
   }
   glitter_begin(angle, f.t);
   s_vi.sn = (int32_t)(fsin(angle) * 16384);  // clockwise
@@ -1212,7 +1424,7 @@ static inline uint16_t acid_px(const Px& p) {
 // to about three times to either side, stops upright, sideways, upside down or anywhere,
 // winks once and goes on. Every turn is random anew: both displays the same way, or
 // mirrored. The pupils follow the shared gaze, the lids blink, and stars flare up on the
-// glitter. A vertical swipe pushes it on top of that.
+// glitter. It can be turned by touch, then the displays always mirror each other.
 
 static struct {
   bool    ready;          // s_mem.sticker, top and bottom
@@ -1287,7 +1499,15 @@ static StickerPose sticker_pose(uint32_t t) {
   return p;
 }
 
-static void sticker_begin(const FxFrame& f, bool black) {
+static float sticker_own(uint32_t t) { return sticker_pose(t).turns; }
+
+static uint32_t sticker_next_stop(uint32_t t) {
+  uint32_t n = t / 5400;
+  while (sticker_stop_time(n) < t) n++;
+  return sticker_stop_time(n);
+}
+
+static void sticker_prepare(void) {
   if (!s_st.ready) {
     s_st.ready = true;
     static_assert(LOGO_STICKER_SIZE == FX_SIZE, "tools/make_logo.py: STICKER_SIZE");
@@ -1303,24 +1523,19 @@ static void sticker_begin(const FxFrame& f, bool black) {
     }
     for (int i = 0; i < 64; i++) s_st.root[i] = (uint8_t)lroundf(sqrtf(i) * 16);
   }
-  const StickerPose pose  = sticker_pose(f.t);
-  const float       turns = -pose.turns - pushed(f.t, true);  // pushes are always mirrored
-  s_st.sn = (int32_t)lroundf(sinf(turns * 2 * kPi) * 16384);  // the table would jerk
-  s_st.cs = (int32_t)lroundf(cosf(turns * 2 * kPi) * 16384);
-  glitter_begin(turns + cycle(f.t, 5200), f.t);
-  if (black) memset(s_gt.foil, 0, sizeof(s_gt.foil));
+}
 
-  // Both eyes blink together, but wink one at a time.
-  const int winks = (s_side < 0) != pose.other ? 0 : 1;
+// Lids and pupils. open: left and right eye of the cat, 0 .. 1; pupil: size, 1 = as in the logo.
+static void sticker_eyes(const FxFrame& f, float open_left, float open_right, float pupil) {
   for (int sx = 0; sx < FX_SIZE; sx++) {
     if (s_st.top[sx] == 255) continue;
-    const float open = f.open / 256.0f * ((sx < HALF ? 0 : 1) == winks ? 1 - pose.shut : 1);
+    const float open = f.open / 256.0f * (sx < HALF ? open_left : open_right);
     const float top = s_st.top[sx] - 2, bottom = s_st.bottom[sx] + 1;
     s_st.lid[sx] = (int16_t)((bottom + (top - bottom) * open) * 16);
   }
 
   const float gx = -(f.gazeX - 512) * 4.5f / 512, gy = -(f.gazeY - 512) * 2.0f / 512;
-  const float w  = LOGO_PUPIL_W * (0.75f + 0.55f * f.pupil / 1024);
+  const float w  = LOGO_PUPIL_W * pupil;
   s_st.kx = (int32_t)(65536 / (w * w));
   s_st.ky = (int32_t)(65536 / (LOGO_PUPIL_H * LOGO_PUPIL_H));
   s_st.py = (int32_t)((LOGO_PUPIL_Y + gy) * 16);
@@ -1329,6 +1544,21 @@ static void sticker_begin(const FxFrame& f, bool black) {
     s_st.px[i] = (int32_t)(((i ? LOGO_MIRROR - LOGO_PUPIL_X : LOGO_PUPIL_X) + gx) * 16);
     s_st.gx[i] = (int32_t)(((i ? LOGO_MIRROR - LOGO_GLINT_X : LOGO_GLINT_X) + gx * 0.3f) * 16);
   }
+}
+
+static void sticker_begin(const FxFrame& f, bool black) {
+  sticker_prepare();
+  const StickerPose pose  = sticker_pose(f.t);
+  const float       turns = -spin_angle(f.t, sticker_own, true, 2, sticker_next_stop);
+  s_st.sn = (int32_t)lroundf(sinf(turns * 2 * kPi) * 16384);  // the table would jerk
+  s_st.cs = (int32_t)lroundf(cosf(turns * 2 * kPi) * 16384);
+  glitter_begin(turns + cycle(f.t, 5200), f.t);
+  if (black) memset(s_gt.foil, 0, sizeof(s_gt.foil));
+
+  // Both eyes blink together, but wink one at a time.
+  const int winks = (s_side < 0) != pose.other ? 0 : 1;
+  const float wink = 1 - pose.shut;
+  sticker_eyes(f, winks == 0 ? wink : 1, winks == 1 ? wink : 1, 0.75f + 0.55f * f.pupil / 1024);
 
   s_st.star = 0;
   const float flare = event(f.t, 2600, 700, 57);
@@ -1348,6 +1578,27 @@ static void sticker_begin(const FxFrame& f, bool black) {
   }
 }
 
+// A pixel of the eyes. x, y: position on the logo, 1/16 pixels from the top left.
+static inline uint16_t sticker_eye(int32_t x, int32_t y, int sx) {
+  const int32_t below = y - s_st.lid[sx];
+  if (below < -20) return kLogoFur;
+  const int i = sx < HALF ? 0 : 1;
+  const int32_t gx = x - s_st.gx[i], gy = y - s_st.gy;
+  const int32_t g  = gx * gx + gy * gy;  // 1/256 square pixels
+  static constexpr int32_t r1 = (int32_t)(LOGO_GLINT_R * LOGO_GLINT_R * 256);
+  static constexpr int32_t r2 = (int32_t)(LOGO_RING_R * LOGO_RING_R * 256);
+  uint16_t c;
+  if (g < r1) c = 0xFFFF;
+  else if (g < r2) c = 0;
+  else {
+    const int32_t dx = x - s_st.px[i], dy = y - s_st.py;
+    const int32_t d  = (dx * dx * s_st.kx + dy * dy * s_st.ky) >> 8;  // 65536 = edge
+    c = dim(kLogoEye, clampi((d - 56000) >> 9, 0, 32));
+  }
+  if (below < 20) c = dim(c, clampi(below - 4, 0, 16) * 2);  // edge of the lid
+  return c;
+}
+
 static inline uint16_t sticker_px(const Px& p) {
   // Position on the logo, 1/16 pixels from the top left.
   const int32_t  x  = FX_SIZE * 8 + ((p.x * s_st.cs + p.y * s_st.sn) >> 11);
@@ -1358,27 +1609,7 @@ static inline uint16_t sticker_px(const Px& p) {
   switch (t >> 5) {
     case LOGO_FUR: c = kLogoFur; break;
     case LOGO_EAR: c = kLogoEar; break;
-    case LOGO_EYE: {
-      const int32_t below = y - s_st.lid[sx];
-      if (below < -20) {
-        c = kLogoFur;
-        break;
-      }
-      const int i = sx < HALF ? 0 : 1;
-      const int32_t gx = x - s_st.gx[i], gy = y - s_st.gy;
-      const int32_t g  = gx * gx + gy * gy;  // 1/256 square pixels
-      static constexpr int32_t r1 = (int32_t)(LOGO_GLINT_R * LOGO_GLINT_R * 256);
-      static constexpr int32_t r2 = (int32_t)(LOGO_RING_R * LOGO_RING_R * 256);
-      if (g < r1) c = 0xFFFF;
-      else if (g < r2) c = 0;
-      else {
-        const int32_t dx = x - s_st.px[i], dy = y - s_st.py;
-        const int32_t d  = (dx * dx * s_st.kx + dy * dy * s_st.ky) >> 8;  // 65536 = edge
-        c = dim(kLogoEye, clampi((d - 56000) >> 9, 0, 32));
-      }
-      if (below < 20) c = dim(c, clampi(below - 4, 0, 16) * 2);  // edge of the lid
-      break;
-    }
+    case LOGO_EYE: c = sticker_eye(x, y, sx); break;
     default: {
       const int     row   = s_st.cell[sy];
       const uint8_t flake = s_gt.flake[row & 63][(s_st.cell[sx] + s_gt.shift[row & 63]) & 63];
@@ -1402,8 +1633,8 @@ static inline uint16_t sticker_px(const Px& p) {
 // The logo as a neon sign that melts, ripples and twists. logo_neon says for every
 // pixel how far the next line is, so colors can run along the shape of the cat, and a
 // table with one entry per material and distance is all that has to be computed per
-// frame. Now and then the cat fades until only eyes and grin are left. A vertical swipe
-// stirs it: the faster, the more it swirls and melts.
+// frame. Now and then the cat fades until only eyes and grin are left. A finger
+// stirs it: it swirls and melts, and swings like jelly when it is let go.
 
 enum NeonMaterial { NEON_BODY_LINE = LOGO_GRIN + 1, NEON_FACE_LINE, NEON_NOSE };
 
@@ -1487,7 +1718,7 @@ static void trippy_begin(const FxFrame& f) {
   // Winds up to one turn in the middle and back; the edge hardly moves.
   const float wind  = twist < 0 ? 0 : smooth(0, 0.5f, twist) * (1 - smooth(0.5f, 1, twist));
   const float curl  = 0.05f * fsin(cycle(t, 9700));
-  const Wobble push = pushed_wobble(t, true);
+  const Wobble push = wobble(t);
   const float melt  = 0.25f + 0.75f * wander(t, 4700, 301) + 1.5f * push.energy;
   const float breath = 1 + 0.035f * fsin(cycle(t, 4300));
   const float wave  = cycle(t, 2900);
@@ -1624,7 +1855,7 @@ static inline uint16_t trippy_px(const Px& p) {
 // after ring, without end. The rings are ellipses around the slit (elliptic coordinates:
 // a conformal map, so the cats only change their size, not their shape). That map, bent
 // by a few waves, is computed for a coarse grid once per frame; the pixels in between are
-// interpolated. A vertical swipe stirs the swarm.
+// interpolated. A finger stirs the swarm.
 
 static constexpr int KIT_RINGS = 10;  // more than ever fit on the glass
 
@@ -1745,7 +1976,7 @@ static void kitties_prepare(void) {
 static void kitties_begin(const FxFrame& f) {
   if (!s_ki.ready) kitties_prepare();
   const uint32_t t    = f.t;
-  const Wobble   push = pushed_wobble(t, true);
+  const Wobble   push = wobble(t);
 
   // Every 14 s something bigger, in turn: a swirl, or the cats fade ring by ring until
   // only their eyes and grins are left.
@@ -1873,13 +2104,242 @@ static void kitties_row(int sy, int from, int to, uint16_t* out) {
   kitties_line(&s_mem.kit.node[0][sy / KIT_GRID], 1, KIT_NODES, sy % KIT_GRID, from, to, out);
 }
 
+// --- Disco grin ------------------------------------------------------------
+// The cat of the sticker with a mirror ball in its mouth: only a part of it shows between
+// the lips, like teeth. It tears the mouth open, further with every jerk, until forehead
+// and chin are pushed out of the glass and only the ball is left. Later the mouth snaps
+// shut again and the cat winks.
+//
+// The picture is bent column by column. Two curves along the lips cut the logo in three:
+// what is above and below moves away, and the ball appears between them.
+
+static constexpr int   kMawMs   = 24000;  // one round
+static constexpr float kMawHalf = 95;     // half width of the mouth on the logo, pixels
+static constexpr int   kMawStars = 3;
+static struct {
+  float    upper[FX_SIZE], lower[FX_SIZE];  // the curves, by column of the logo, pixels from the top
+  // Per column of the display, 1/16 pixels: column of the logo, the opening, its center
+  // line, and where its edges are on the logo.
+  int16_t  u[FX_SIZE], up[FX_SIZE], lo[FX_SIZE], mid[FX_SIZE], from_up[FX_SIZE], from_lo[FX_SIZE];
+  int32_t  shrink;                          // logo pixels per pixel, * 1024
+  int32_t  lips;                            // depth of the shadow in the mouth, 0 = none
+  int32_t  sn, cs;
+  // Colored stars around the cat: small ones, one in each field of 32 x 32 pixels, and
+  // big ones in fields of 64 x 64.
+  struct Spark { uint8_t x, y, size; uint16_t color; } spark[2][8][8];
+  uint8_t  drift[2][8];
+  int32_t  star_x[kMawStars], star_y[kMawStars], star[kMawStars];
+} s_mw;
+
+// How far the mouth is open at time t of a round: 0 = grin, 1 = only the ball.
+static float maw_open(int32_t t) {
+  static const struct { uint16_t ms; float open; } keys[] = {
+      {0, 0},        {5000, 0},     {5350, 0.17f}, {6100, 0.11f}, {6450, 0.36f}, {7250, 0.29f},
+      {7600, 0.57f}, {8500, 0.49f}, {9300, 1},     {17500, 1},    {18900, -0.05f}, {19300, 0.03f},
+      {19700, 0},    {kMawMs, 0}};
+  t = (t + kMawMs) % kMawMs;
+  int i = 1;
+  while (t >= keys[i].ms) i++;
+  return keys[i - 1].open + (keys[i].open - keys[i - 1].open) * smooth(keys[i - 1].ms, keys[i].ms, t);
+}
+
+// How hard it pulls at the moment, 0 .. 1.
+static float maw_jerk(int32_t t) { return clamp01((maw_open(t + 60) - maw_open(t - 60)) * 9); }
+
+// Turns of the head, > 0: clockwise. Rocks as if to music and trembles while it pulls.
+static float maw_own(uint32_t t) {
+  const int32_t in = t % kMawMs;
+  return s_side * (0.016f * fsin(cycle(t, 2000)) * (1 - smooth(0.6f, 1, maw_open(in))) +
+                   0.005f * maw_jerk(in) * fsin(cycle(t, 90)));
+}
+
+// Finds the curves along the lips in the picture of the logo.
+static void maw_prepare(void) {
+  // The lowest white area of every column, without the curls at the corners. There are
+  // also thin white leftovers along the outline of the head.
+  for (int dir : {-1, 1}) {
+    float top = 0, bottom = 0;
+    for (int i = 0; i < HALF; i++) {
+      const int at = max(i, 17);  // the nose touches the mouth in the middle
+      const int sx = dir < 0 ? HALF - 1 - at : HALF + at;
+      int lo, up = FX_SIZE;
+      do {
+        lo = up - 1;
+        while (lo > HALF && s_mem.sticker[lo][sx] >> 5 != LOGO_GRIN) lo--;
+        up = lo;
+        while (up > HALF && s_mem.sticker[up - 1][sx] >> 5 == LOGO_GRIN) up--;
+      } while (up > HALF && lo - up < 8);
+      if (i == 0) {
+        top    = up + 3;
+        bottom = lo - 3;
+      } else if (i < kMawHalf && lo - up >= 8) {
+        top    = max(top - 1.2f, min(top + 1.2f, up + 3.0f));  // steps over the curls
+        bottom = max(bottom - 2.5f, min(bottom + 2.5f, lo - 3.0f));
+      }
+      // They meet in the corners of the mouth.
+      const float gap = max(0.0f, min(bottom - top, (kMawHalf - i) * 2)) / 2, center = (top + bottom) / 2;
+      const int   col = dir < 0 ? HALF - 1 - i : HALF + i;
+      s_mw.upper[col] = center - gap;
+      s_mw.lower[col] = center + gap;
+    }
+  }
+  for (int i = 0; i < 128; i++) {
+    const uint32_t h   = hash32(i + 700);
+    const int      big = i >> 6;
+    // Far enough from the edge of the field for the points of the star.
+    s_mw.spark[big][i >> 3 & 7][i & 7].x = (uint8_t)(big ? 22 + h % 21 : 12 + h % 9);
+    s_mw.spark[big][i >> 3 & 7][i & 7].y = (uint8_t)(big ? 22 + (h >> 8) % 21 : 12 + (h >> 8) % 9);
+  }
+}
+
+static void maw_begin(const FxFrame& f) {
+  if (!s_st.ready) {
+    sticker_prepare();
+    maw_prepare();
+  }
+  const int32_t in    = f.t % kMawMs;
+  const float   open  = maw_open(in), wide = clamp01(open);
+  const float   jerk  = maw_jerk(in);
+  const float   ball  = smooth(0.6f, 1, open);
+
+  const float angle = -spin_angle(f.t, maw_own, true, 2) * 2 * kPi;
+  s_mw.sn = (int32_t)lroundf(sinf(angle) * 16384);
+  s_mw.cs = (int32_t)lroundf(cosf(angle) * 16384);
+
+  // The ball sways behind the grin and turns twice while it is free.
+  const float spin = 2 * smooth(5000, 20000, in) + 0.02f * fsin(cycle(f.t, 6000));
+  disco_light(f.t, (int32_t)(spin * 4096) * -s_side, 0.05f + 0.55f * (1 - ball));
+
+  const float half = kMawHalf + 37 * open;  // the mouth gets wider than the glass
+  const float zoom = half / kMawHalf, axis = LOGO_MIRROR / 2;
+  s_mw.shrink = (int32_t)(1024 / zoom);
+  s_mw.lips   = open < 0.95f ? 1 : 0;
+  for (int sx = 0; sx < FX_SIZE; sx++) {
+    const float n = (sx + 0.5f - axis) / half, u = axis + n * kMawHalf;
+    const float at = max(0.0f, min(FX_SIZE - 1.001f, u - 0.5f));
+    const int   i  = (int)at;
+    const float a  = s_mw.upper[i] + (s_mw.upper[i + 1] - s_mw.upper[i]) * (at - i);
+    const float b  = s_mw.lower[i] + (s_mw.lower[i + 1] - s_mw.lower[i]) * (at - i);
+    const float round = half * sqrtf(max(0.0f, 1 - n * n));
+    const float up = a + (HALF - round - a) * open, lo = b + (HALF + round - b) * open;
+    s_mw.u[sx]       = (int16_t)(u * 16);
+    s_mw.up[sx]      = (int16_t)(up * 16);
+    s_mw.lo[sx]      = (int16_t)(max(up, lo) * 16);
+    s_mw.mid[sx]     = (int16_t)((up + lo) * 8);
+    s_mw.from_up[sx] = (int16_t)(a * 16);
+    s_mw.from_lo[sx] = (int16_t)(b * 16);
+  }
+
+  // Squeezes its eyes at every jerk; winks when all is over, one eye on each display.
+  const float squint = 1 - 0.6f * jerk;
+  const float wink   = 1 - smooth(20600, 20750, in) * (1 - smooth(21250, 21450, in));
+  sticker_eyes(f, squint * (s_side < 0 ? wink : 1), squint * (s_side < 0 ? 1 : wink),
+               0.75f + 0.55f * f.pupil / 1024 + 0.6f * wide);
+
+  // The stars twinkle, each in its own time, and drift past slowly. They are dim, so that
+  // they stay behind the cat.
+  const float hue = cycle(f.t, 17000);
+  for (int i = 0; i < 128; i++) {
+    const int   big  = i >> 6, row = i >> 3 & 7;
+    const float glow = 0.5f + 0.5f * fsin(cycle(f.t, 1700 + (uint32_t)(rnd(i + 500) * 2300)) + rnd(i + 600));
+    const float size = big ? 9 + 6 * rnd(i + 800) : 4 + 5 * rnd(i + 800);  // pixels
+    s_mw.drift[big][row] = (uint8_t)(int)((cycle(f.t, row & 1 ? 31000 : 43000) * s_side + rnd(big * 8 + row + 40)) * 256);
+    s_mw.spark[big][row][i & 7].size  = (uint8_t)(16 * sqrtf(size * (0.1f + 0.9f * glow)));
+    s_mw.spark[big][row][i & 7].color = rgb(hsv(hue + rnd(i + 300), 0.80f, 0.70f));
+  }
+
+  // Glints on the free ball.
+  for (int i = 0; i < kMawStars; i++) {
+    const uint32_t slot  = 1300 + 370 * i;
+    const float    flare = event(f.t, slot, 650, 90 + i);
+    const uint32_t h     = hash32(f.t / slot * 8 + i + 1000);
+    const float    a = (h & 1023) / 1024.0f, r = 25 + ((h >> 10) & 63);
+    s_mw.star_x[i] = (int32_t)(HALF + r * fcos(a));
+    s_mw.star_y[i] = (int32_t)(HALF + r * fsin(a));
+    s_mw.star[i]   = flare < 0 ? 0 : (int32_t)(16 * sqrtf(30 * ball * fsin(flare / 2)));
+  }
+}
+
+static inline uint16_t maw_sparks(const Px& p) {
+  for (int big = 1; big >= 0; big--) {
+    const int   shift = 5 + big, mask = (1 << shift) - 1;
+    const int   row = p.sy >> shift, u = (p.sx + s_mw.drift[big][row]) & 255;
+    const auto& s   = s_mw.spark[big][row][u >> shift];
+    const int32_t in = s.size - s_st.root[abs((u & mask) - s.x)] - s_st.root[abs((p.sy & mask) - s.y)];  // four points
+    if (in <= 0) continue;
+    return dim(s.color, min((int32_t)32, 9 + in * 3 / 2));
+  }
+  return 0;
+}
+
+static inline uint16_t maw_px(const Px& p) {
+  // Position in the upright picture, 1/16 pixels from the top left.
+  const int32_t x  = FX_SIZE * 8 + ((p.x * s_mw.cs + p.y * s_mw.sn) >> 11);
+  const int32_t y  = FX_SIZE * 8 - ((p.y * s_mw.cs - p.x * s_mw.sn) >> 11);
+  const int     sx = clampi(x >> 4, 0, FX_SIZE - 1);
+  const int32_t above = s_mw.up[sx] - y, below = y - s_mw.lo[sx];
+  uint32_t      black = 0;
+  if (above > 0 || below > 0) {
+    const int32_t u = s_mw.u[sx] + (((x & 15) * s_mw.shrink) >> 10) - 8;
+    const int32_t v = above > 0 ? s_mw.from_up[sx] - (above * s_mw.shrink >> 10)
+                                : s_mw.from_lo[sx] + (below * s_mw.shrink >> 10);
+    const int col = u >> 4, row = v >> 4;
+    // The logo ends before the display does.
+    const uint32_t t = (unsigned)col < FX_SIZE && (unsigned)row < FX_SIZE ? s_mem.sticker[row][col]
+                                                                          : LOGO_FOIL * 32;
+    black = t & 31;
+    uint16_t c;
+    switch (t >> 5) {
+      case LOGO_FUR: c = kLogoFur; break;
+      case LOGO_EAR: c = kLogoEar; break;
+      case LOGO_EYE: return dim(sticker_eye(u, v, col), 32 - black);
+      case LOGO_FOIL: return dim(maw_sparks(p), 32 - black);
+      default: goto ball;
+    }
+    return dim(c, 32 - black);
+  }
+ball:
+  // Its rows follow the grin.
+  uint16_t c = disco_tile((x >> 3) - (FX_SIZE - 1), clampi(HALF + ((y - s_mw.mid[sx]) >> 4), 0, FX_SIZE - 1));
+  if (s_mw.lips) {
+    const int32_t depth = min(-above, -below);
+    if (depth < 96) black = max(black, (uint32_t)(depth < 0 ? 16 : 16 - depth / 6));
+  }
+  return black ? dim(c, 32 - black) : c;
+}
+
+// Puts the glints over a finished line. across: their distance from the line is measured
+// in this coordinate, along: their position on it.
+static void maw_stars(const int32_t* across, const int32_t* along, int index, int from, int to, uint16_t* out) {
+  for (int i = 0; i < kMawStars; i++) {
+    const int32_t d = abs(index - across[i]);
+    if (d >= 32 || s_mw.star[i] <= s_st.root[d]) continue;
+    for (int k = max(from, (int)along[i] - 31); k < min(to, (int)along[i] + 32); k++) {
+      const int32_t in = s_mw.star[i] - s_st.root[d] - s_st.root[abs(k - along[i])];  // four long points
+      if (in > 0) out[k] = mix(out[k], 0xFFFF, in * 3 > 32 ? 32 : in * 3);
+    }
+  }
+}
+
+template <uint16_t (*pixel)(const Px&)>
+static void render_row(int sy, int from, int to, uint16_t* out);
+
+static void maw_column(int sx, int from, int to, uint16_t* out) {
+  render_column<maw_px>(sx, from, to, out);
+  maw_stars(s_mw.star_x, s_mw.star_y, sx, from, to, out);
+}
+static void maw_row(int sy, int from, int to, uint16_t* out) {
+  render_row<maw_px>(sy, from, to, out);
+  maw_stars(s_mw.star_y, s_mw.star_x, sy, from, to, out);
+}
+
 // --- Lines -----------------------------------------------------------------
 
 static uint8_t s_fx = FX_NONE;
 
 bool fx_can_spin(uint8_t fx) {
   return fx == FX_VINYL || fx == FX_STICKER || fx == FX_STICKER_BLACK || fx == FX_TRIPPY ||
-         fx == FX_KITTIES;
+         fx == FX_DISCO_GRIN || fx == FX_KITTIES;
 }
 
 void fx_begin_frame(uint8_t fx, const FxFrame& f) {
@@ -1890,6 +2350,7 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
     // s_mem belongs to someone else now.
     s_sy.loaded = s_sy.next = -1;
     s_vi.label_ready = s_st.ready = s_tr.ready = s_ki.ready = false;
+    s_sp.mode = SPIN_OFF;
   }
   switch (fx) {
     case FX_GLITCH:  glitch_begin(f);  break;
@@ -1906,6 +2367,7 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
     case FX_STICKER: sticker_begin(f, false); break;
     case FX_STICKER_BLACK: sticker_begin(f, true); break;
     case FX_TRIPPY:  trippy_begin(f);  break;
+    case FX_DISCO_GRIN: maw_begin(f);  break;
     case FX_KITTIES: kitties_begin(f); break;
   }
 }
@@ -1963,6 +2425,7 @@ static const Design k_designs[] = {
     FX_PIXEL(sticker_px),  // FX_STICKER_BLACK
     {almond_column, render_row<almond_px>},
     FX_PIXEL(trippy_px),
+    {maw_column, maw_row},
     {kitties_column, kitties_row},
 };
 static_assert(sizeof(k_designs) / sizeof(k_designs[0]) == FX_KITTIES + 1, "one entry per FxId");

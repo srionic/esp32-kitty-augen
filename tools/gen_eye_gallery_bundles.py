@@ -56,6 +56,7 @@ FX: list[tuple[str, str]] = [
     ("sticker", "FX_STICKER"),
     # ("sticker_black", "FX_STICKER_BLACK"),  # not in the firmware
     ("trippy", "FX_TRIPPY"),
+    ("disco_grin", "FX_DISCO_GRIN"),
     ("kitties", "FX_KITTIES"),
 ]
 
