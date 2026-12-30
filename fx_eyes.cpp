@@ -2263,8 +2263,8 @@ static void dive_begin(const FxFrame& f) {
   dive_iris();
   const uint32_t n = f.t / kDiveMs;
   const float    in = cycle(f.t, kDiveMs);
-  // Slow while a whole cat is in view, but it never stops.
-  const float scale = expf(logf(kDiveStep) * (0.35f * in + 0.65f * smooth(0, 1, in)));
+  // Always equally fast: everything grows by the same factor in the same time.
+  const float scale = expf(logf(kDiveStep) * in);
   const float turns = -spin_angle(f.t, dive_own, true, 2);
   const float sn = sinf(turns * 2 * kPi), cs = cosf(turns * 2 * kPi);
   glitter_begin(turns + cycle(f.t, 5200), f.t);  // the grins, like the sticker
