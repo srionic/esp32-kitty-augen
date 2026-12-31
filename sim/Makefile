@@ -34,9 +34,12 @@ $(BUILD)/%.o: %.cpp Makefile
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-.PHONY: run aurora show check-show clean
+.PHONY: run demo aurora show check-show check-dance clean
 run: $(BIN)
 	$(BIN) $(ARGS)
+
+demo: $(BIN)
+	$(BIN) $(ARGS) --exec "wait 2500; key o"
 
 show: $(BIN)
 	$(BIN) --exec "view panels; wait 1300; swipe L left; swipe L left; wait 6800; swipe L left; wait 7000; swipe L left; wait 7200; swipe L left; wait 6500; swipe L left"
@@ -48,7 +51,11 @@ check-show: $(BUILD)/show_check.o $(addprefix $(BUILD)/fw/,fx_eyes.o fx_aurora.o
 	$(CXX) $(LDFLAGS) $^ -o $(BUILD)/show_check
 	$(BUILD)/show_check
 
+check-dance: $(BUILD)/dance_check.o $(addprefix $(BUILD)/fw/,dance.o stage.o eye_anim.o fx_eyes.o fx_aurora.o fx_show.o fx_touch.o fx_music.o line_canvas.o music.o render_cores.o render_perf.o eye_gallery_bundles.o)
+	$(CXX) $(LDFLAGS) $^ -o $(BUILD)/dance_check
+	$(BUILD)/dance_check $(ARGS)
+
 clean:
 	rm -rf build build-san
 
--include $(OBJS:.o=.d) $(BUILD)/show_check.d
+-include $(OBJS:.o=.d) $(BUILD)/show_check.d $(BUILD)/dance_check.d

@@ -8,6 +8,7 @@
 #include "display_async.h"
 #include "display_sketch.h"
 #include "eye_functions.cpp"
+#include "settings.h"
 
 uint16_t  line_src[EYE_GALLERY_MAX_SCREEN_W];  // used by older commits
 uint16_t  line_dst[RENDER_WIDTH];  // used by older commits
@@ -45,6 +46,14 @@ void settings_tick(void) {}  // used by older commits
 bool menu_visible(void) { return false; }
 void menu_begin_frame(void) {}
 void menu_render_line(bool, uint16_t, uint16_t*) {}
+const Settings& settings(void) {  // unused by older commits
+  static Settings s = {};
+#ifdef EYE_MUSIC_DANCE
+  s.dance = true;
+#endif
+  return s;
+}
+uint32_t eye_gallery_touch_ms(void) { return 0; }  // unused by older commits
 uint32_t eye_sync_clock_ms(void) { return millis(); }  // unused by older commits
 
 // --- Display: hash of the pixel stream ---------------------------------------

@@ -13,6 +13,8 @@ struct MusicState {
   SongOutput  song;        // is the kick there, count 1..32
   uint32_t    beats;       // counters, so that a slow picture misses none
   uint32_t    kicks;
+  uint32_t    count_ms;    // millis() when song.count got its value
+  uint32_t    phrases;     // so many times the count was at 1
   uint32_t    back_ms;     // millis() when the kick came back, 0 = not yet
   int         back_after;  // and after how many beats
   uint32_t    clip_ms;     // millis() when it was last too loud, 0 = never

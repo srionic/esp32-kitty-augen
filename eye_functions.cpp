@@ -25,6 +25,7 @@
 #include "music.h"
 #include "render_cores.h"
 #include "render_perf.h"
+#include "stage.h"
 #include "wifi_ota.h"
 
 // Active asset (runtime gallery index); set before first render.
@@ -58,10 +59,12 @@ static_assert(EYE_GALLERY_MAX_SCREEN_H <= EYE_GALLERY_MAX_SCREEN_W,
               "DISPLAY_ROTATE_CCW90 reuses the line buffers (sized to "
               "EYE_GALLERY_MAX_SCREEN_W) to hold one source column; "
               "MAX_SCREEN_H must not exceed MAX_SCREEN_W");
+template <bool burst>
 static void drawEyeColumn(uint32_t sx, uint32_t scleraYsave, uint32_t scleraX,
                           int32_t irisX, uint32_t iScale,
                           uint32_t uT, uint32_t lT, uint16_t* out);
 #else
+template <bool burst>
 static void drawEyeRow(uint32_t sy, uint32_t scleraXsave, uint32_t scleraY,
                        int32_t irisY, uint32_t iScale,
                        uint32_t uT, uint32_t lT, uint16_t* out);
@@ -153,6 +156,26 @@ static void scaleLine(const uint16_t* src, uint16_t n, uint16_t* dst) {
   for (uint32_t i = 0; i < RENDER_WIDTH; i++) dst[i] = __builtin_bswap16(src[source_of[i]]);
 }
 
+// The same, but the picture is enlarged further around its middle (DancePose::zoom).
+static struct {
+  int32_t  step;  // source pixels per panel pixel, 16.16; 0 = no zoom
+  uint32_t row;   // next panel row
+  uint16_t source_of[RENDER_WIDTH];
+} s_zoom;
+
+static inline int32_t zoomed(int32_t i, uint16_t n) {
+  // From the middle, in half pixels. The middle lies between two pixels.
+  const int32_t at = ((int32_t)n << 15) + (2 * i - (RENDER_WIDTH - 1)) * (s_zoom.step / 2);
+  return constrain(at >> 16, 0, n - 1);
+}
+
+static void startZoom(float zoom, uint16_t n) {
+  s_zoom.row  = 0;
+  s_zoom.step = zoom < 1.002f ? 0 : (int32_t)(65536.0f * n / RENDER_WIDTH / zoom);
+  if (!s_zoom.step) return;
+  for (int32_t i = 0; i < RENDER_WIDTH; i++) s_zoom.source_of[i] = (uint16_t)zoomed(i, n);
+}
+
 static uint16_t* s_chunk      = nullptr;
 static uint32_t  s_chunk_rows = 0;
 
@@ -176,6 +199,16 @@ static void emitLine(const uint16_t* src, uint32_t i, uint32_t lines, uint16_t n
   static uint32_t accum;
   if (i == 0) accum = 0;
   const uint16_t* row = nullptr;
+  if (s_zoom.step) {
+    for (; s_zoom.row < RENDER_HEIGHT && s_zoom.source_of[s_zoom.row] == i; s_zoom.row++) {
+      uint16_t* next = nextPanelRow();
+      if (row) memcpy(next, row, RENDER_WIDTH * sizeof(uint16_t));
+      else for (uint32_t x = 0; x < RENDER_WIDTH; x++) next[x] = __builtin_bswap16(src[s_zoom.source_of[x]]);
+      row = next;
+    }
+    PERF_LAP(PERF_SCALE);
+    return;
+  }
   for (accum += RENDER_HEIGHT; accum >= lines; accum -= lines) {
     uint16_t* next = nextPanelRow();
     if (row) memcpy(next, row, RENDER_WIDTH * sizeof(uint16_t));
@@ -210,6 +243,104 @@ static struct {
 } s_frame;
 static const Spread::Node* s_spread;  // the iris is arranged around a finger; else nullptr
 
+// --- Drop ----------------------------------------------------------------------
+// The iris of the baked cat eyes: a white-hot front runs out of the pupil, behind it waves in
+// neon versions of the eye's own color, and the fibers whirl around.
+static struct {
+  bool     on;
+  uint32_t turn;            // of the fibers, 512 = once around
+  uint8_t  keep[128];       // how much of the picture stays, of 32; by depth like the rows of iris
+  uint32_t rb[128], g[128]; // the light
+} s_burst;
+
+static constexpr float kTurn = 6.2831853f;
+static inline float smoothTo(float from, float to, float v) {
+  v = constrain((v - from) / (to - from), 0.0f, 1.0f);
+  return v * v * (3 - 2 * v);
+}
+
+// The own color of the eye with its hue turned, always equally bright: waves of different
+// brightness would flicker.
+static void burstColor(const float own[3], float turn, float out[3]) {
+  const float c = cosf(turn * kTurn), s = sinf(turn * kTurn) * 0.57735f, m = (1 - c) / 3;
+  for (int i = 0; i < 3; i++) {
+    const float a = own[i], b = own[(i + 1) % 3], d = own[(i + 2) % 3];
+    out[i] = a * (c + m) + b * (m - s) + d * (m + s);
+  }
+  const float low = min(out[0], min(out[1], out[2])), high = max(out[0], max(out[1], out[2]));
+  for (int i = 0; i < 3; i++) out[i] = (out[i] - low) / max(0.01f, high - low);
+  const auto light = [&]() {
+    return 0.21f * out[0] * out[0] + 0.72f * out[1] * out[1] + 0.07f * out[2] * out[2];
+  };
+  static constexpr float kLight = 0.5f;
+  const float is = light();
+  if (is > kLight) {
+    for (int i = 0; i < 3; i++) out[i] *= sqrtf(kLight / is);
+  } else {
+    for (int n = 0; n < 12 && light() < kLight; n++) for (int i = 0; i < 3; i++) out[i] += (1 - out[i]) * 0.06f;
+  }
+}
+
+// Returns the size of the pupil for this frame.
+static float startBurst(float age, float pupil) {
+  static constexpr float kBurstS = 3;
+  s_burst.on = age < kBurstS && g_eye->iris && g_eye->full_disc && g_eye->iris_map_height <= 128;
+  if (!s_burst.on) return pupil;
+  static const EyeRuntime* known = nullptr;
+  static float             own[3];
+  const int rows = g_eye->iris_map_height;
+  if (known != g_eye) {
+    known = g_eye;
+    own[0] = own[1] = own[2] = 0;
+    for (int i = 0; i < 256; i++) {
+      const uint32_t p = pgm_read_word(g_eye->iris + (rows / 4 + i % 16 * rows / 32) * g_eye->iris_map_width +
+                                       i / 16 * g_eye->iris_map_width / 16);
+      own[0] += (p >> 11) / 31.0f;
+      own[1] += (p >> 5 & 63) / 63.0f;
+      own[2] += (p & 31) / 31.0f;
+    }
+  }
+  const float fade  = smoothTo(0.03f, 0.12f, age) * (1 - smoothTo(1.4f, kBurstS, age));
+  const float left  = 1 - age / kBurstS;
+  const float way   = 1 - left * left * left;           // fast, then slower and slower
+  const float front = rows * (1 - (age - 0.05f) / 0.35f);  // the rim is 0
+  s_burst.turn      = (uint32_t)(int32_t)(512 * 2 * way * (g_eye_side == EYE_SIDE_LEFT ? 1 : -1)) & 511;
+  float a[3], b[3];
+  burstColor(own, 0, a);
+  // Green goes with turquoise and blue, yellow and red with pink.
+  burstColor(own, own[1] > own[0] ? 0.27f : -0.2f, b);
+  for (int d = 0; d < rows; d++) {
+    const float wave = smoothTo(0.25f, 0.75f, 0.5f + 0.5f * sinf((d / 36.0f + 4 * way) * kTurn));
+    const float hot  = age < 0.6f ? 1 - smoothTo(0, 22, fabsf(d - front)) : 0;
+    const float part = d < front ? hot * fade : max(0.8f, hot) * fade;  // nothing before the front
+    const uint32_t k = (uint32_t)lroundf(32 * part);
+    const auto     c = [&](int i, int most) {
+      const float v = a[i] + (b[i] - a[i]) * wave;
+      return (uint32_t)lroundf((v + (1 - v) * hot) * most);
+    };
+    s_burst.keep[d] = (uint8_t)(32 - k);
+    s_burst.rb[d]   = c(0, 31) << 11 | c(2, 31);
+    s_burst.g[d]    = c(1, 63) << 5;
+  }
+  // The pupil snaps shut, then it bursts wide open.
+  const float shut = smoothTo(0, 0.05f, age) * (1 - smoothTo(0.07f, 0.2f, age));
+  const float wide = smoothTo(0.07f, 0.2f, age) * (1 - smoothTo(0.9f, kBurstS, age));
+  pupil += (g_eye->iris_min - 4 - pupil) * shut;
+  return pupil + (g_eye->iris_max + 2 - pupil) * wide;
+}
+
+// The iris at depth d and angle a (0 .. 511).
+static inline uint32_t burstTexel(uint32_t d, uint32_t a) {
+  a = (a + s_burst.turn) & 511;
+  const uint32_t p = pgm_read_word(g_eye->iris + d * g_eye->iris_map_width + g_eye->iris_map_width * a / 512);
+  const uint32_t k = s_burst.keep[d];
+  if (k == 32) return p;
+  // The fibers stay visible: the light is weaker on dark ones.
+  const uint32_t red = p >> 11, green = p >> 6 & 31, fiber = 12 + (red > green ? red : green) * 20 / 31;
+  const uint32_t rb = (s_burst.rb[d] * fiber >> 5) & 0xF81F, g = (s_burst.g[d] * fiber >> 5) & 0x07E0;
+  return (((p & 0xF81F) * k + rb * (32 - k)) >> 5 & 0xF81F) | (((p & 0x07E0) * k + g * (32 - k)) >> 5 & 0x07E0);
+}
+
 // The same as drawEyeColumn() and drawEyeRow() for an eye that looks at the finger.
 static void drawSpread(bool column, uint32_t index, uint16_t* out) {
   Spread::Line line(s_spread, g_eye->screen_w, column, (int)index);
@@ -228,7 +359,8 @@ static void drawSpread(bool column, uint32_t index, uint16_t* out) {
     const uint32_t p = pgm_read_word(g_eye->polar + v * g_eye->iris_width + u);
     const uint32_t d = s_frame.iScale * (p & 0x7F) / 128;
     if (d >= g_eye->iris_map_height) continue;  // the pupil
-    const uint32_t c = pgm_read_word(g_eye->iris + d * g_eye->iris_map_width + g_eye->iris_map_width * (p >> 7) / 512);
+    const uint32_t c = s_burst.on ? burstTexel(d, p >> 7)
+                                  : pgm_read_word(g_eye->iris + d * g_eye->iris_map_width + g_eye->iris_map_width * (p >> 7) / 512);
     out[i] = (uint16_t)(light < 32 ? dim(c, light) : c);
   }
 }
@@ -239,7 +371,7 @@ static void drawSpread(bool column, uint32_t index, uint16_t* out) {
 // columns read right-to-left. Panel row 0 = image column W-1 (rightmost);
 // panel row W-1 = image column 0 (leftmost). Within each panel row, panel
 // pixel px = image row iy = px (top-to-bottom of the source column).
-static void renderLine(uint32_t i, uint16_t* out, int core) {
+static void renderEyeLine(uint32_t i, uint16_t* out, int core) {
   const uint32_t sx = g_eye->screen_w - 1 - i;
   if (g_eye->fx) {
     fx_render_line(true, (uint16_t)sx, out, core);
@@ -250,11 +382,11 @@ static void renderLine(uint32_t i, uint16_t* out, int core) {
     return;
   }
   const int32_t irisX = (int32_t)s_frame.scleraX - (g_eye->sclera_width - g_eye->iris_width) / 2;
-  drawEyeColumn(sx, s_frame.scleraY, s_frame.scleraX + sx, irisX + (int32_t)sx,
-                s_frame.iScale, s_frame.uT, s_frame.lT, out);
+  (s_burst.on ? drawEyeColumn<true> : drawEyeColumn<false>)(
+      sx, s_frame.scleraY, s_frame.scleraX + sx, irisX + (int32_t)sx, s_frame.iScale, s_frame.uT, s_frame.lT, out);
 }
 #else
-static void renderLine(uint32_t sy, uint16_t* out, int core) {
+static void renderEyeLine(uint32_t sy, uint16_t* out, int core) {
   if (g_eye->fx) {
     fx_render_line(false, (uint16_t)sy, out, core);
     return;
@@ -264,10 +396,19 @@ static void renderLine(uint32_t sy, uint16_t* out, int core) {
     return;
   }
   const int32_t irisY = (int32_t)s_frame.scleraY - (g_eye->sclera_height - g_eye->iris_height) / 2;
-  drawEyeRow(sy, s_frame.scleraX, s_frame.scleraY + sy, irisY + (int32_t)sy,
-             s_frame.iScale, s_frame.uT, s_frame.lT, out);
+  (s_burst.on ? drawEyeRow<true> : drawEyeRow<false>)(
+      sy, s_frame.scleraX, s_frame.scleraY + sy, irisY + (int32_t)sy, s_frame.iScale, s_frame.uT, s_frame.lT, out);
 }
 #endif
+
+static void renderLine(uint32_t i, uint16_t* out, int core) {
+  renderEyeLine(i, out, core);
+#if DISPLAY_ROTATE_CCW90
+  stage_line(true, g_eye->screen_w - 1 - i, out, g_eye->screen_h);
+#else
+  stage_line(false, i, out, g_eye->screen_w);
+#endif
+}
 
 static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
                     uint32_t uT, uint32_t lT) {
@@ -280,6 +421,7 @@ static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
   const uint32_t lines  = DISPLAY_ROTATE_CCW90 ? g_eye->screen_w : g_eye->screen_h;
   const uint16_t length = DISPLAY_ROTATE_CCW90 ? g_eye->screen_h : g_eye->screen_w;
   s_frame = {iScale, scleraX, scleraY, uT, lT};
+  startZoom(stage_pose().zoom, length);
   render_lines_begin(renderLine, lines, fx_block_lines(g_eye->fx));
   for (uint32_t i = 0; i < lines; i++) {
     eye_gallery_check_fast_touch();
@@ -300,6 +442,7 @@ static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
 // transposed iteration order. Strided PROGMEM access into row-major eye
 // assets — measurably slower than the row-major path (cache misses), but
 // the only way to rotate without a full framebuffer.
+template <bool burst>
 static void drawEyeColumn(uint32_t sx, uint32_t scleraYsave, uint32_t scleraX,
                           int32_t irisX, uint32_t iScale,
                           uint32_t uT, uint32_t lT, uint16_t* out) {
@@ -326,8 +469,12 @@ static void drawEyeColumn(uint32_t sx, uint32_t scleraYsave, uint32_t scleraX,
       p = pgm_read_word(g_eye->polar + irisY * g_eye->iris_width + irisX);
       d = (iScale * (p & 0x7F)) / 128;
       if (d < g_eye->iris_map_height) {
-        a = (g_eye->iris_map_width * (p >> 7)) / 512;
-        p = pgm_read_word(g_eye->iris + d * g_eye->iris_map_width + a);
+        if (burst) {
+          p = burstTexel(d, p >> 7);
+        } else {
+          a = (g_eye->iris_map_width * (p >> 7)) / 512;
+          p = pgm_read_word(g_eye->iris + d * g_eye->iris_map_width + a);
+        }
       } else {
         p = g_eye->sclera ? pgm_read_word(g_eye->sclera + scleraY * g_eye->sclera_width + scleraX) : 0;
       }
@@ -337,6 +484,7 @@ static void drawEyeColumn(uint32_t sx, uint32_t scleraYsave, uint32_t scleraX,
   }
 }
 #else
+template <bool burst>
 static void drawEyeRow(uint32_t sy, uint32_t scleraXsave, uint32_t scleraY,
                        int32_t irisY, uint32_t iScale,
                        uint32_t uT, uint32_t lT, uint16_t* out) {
@@ -370,8 +518,12 @@ static void drawEyeRow(uint32_t sy, uint32_t scleraXsave, uint32_t scleraY,
       p = pgm_read_word(polar_row + irisX);
       d = (iScale * (p & 0x7F)) / 128;
       if (d < g_eye->iris_map_height) {
-        a = (g_eye->iris_map_width * (p >> 7)) / 512;
-        p = pgm_read_word(g_eye->iris + d * g_eye->iris_map_width + a);
+        if (burst) {
+          p = burstTexel(d, p >> 7);
+        } else {
+          a = (g_eye->iris_map_width * (p >> 7)) / 512;
+          p = pgm_read_word(g_eye->iris + d * g_eye->iris_map_width + a);
+        }
       } else {
         p = g_eye->sclera ? pgm_read_word(sclera_row + scleraX) : 0;
       }
@@ -420,7 +572,7 @@ static uint16_t syncedPupil(uint16_t local, bool synced, uint32_t t) {
 
 // How far the lids are open while blinking: 256 = open, 1 = closed.
 static int32_t blinkOpen(uint32_t t) {
-  if (!eye.blink.state) return 256;
+  if (!eye.blink.state || !stage_pose().may_blink) return 256;
   uint32_t s = t - eye.blink.startTime;
   s = s >= eye.blink.duration ? 255 : 255 * s / eye.blink.duration;
   return eye.blink.state == DEBLINK ? 1 + s : 256 - s;
@@ -439,6 +591,7 @@ static void frame(uint16_t iScale) {
   eye_sync_tick();
   wifi_ota_poll();
   music_tick();
+  stage_tick(g_eye);
 
   if (menu_visible()) {
     render_perf_frame(RENDER_PERF_MENU);
@@ -462,6 +615,13 @@ static void frame(uint16_t iScale) {
 #endif
 
   if (g_eye->full_disc) iScale = syncedPupil(iScale, use_sync_motion, t);
+
+  // Music: gaze, pupil and lids go over to the choreography.
+  const DancePose& dance = stage_pose();
+  const auto danced = [&](float own, float to) { return own + (to - own) * dance.follow; };
+  if (dance.follow > 0) {
+    iScale = (uint16_t)lroundf(danced(iScale, g_eye->iris_min + (g_eye->iris_max - g_eye->iris_min) * dance.pupil));
+  }
 
   int32_t dt = t - eyeMoveStartTime;
   if (use_sync_motion) {
@@ -522,13 +682,26 @@ static void frame(uint16_t iScale) {
     }
   }
 
+  if (dance.follow > 0) {
+    eyeX = (int16_t)constrain(danced(eyeX, 512 - 511 * dance.x), 0.0f, 1023.0f);
+    eyeY = (int16_t)constrain(danced(eyeY, 512 + 511 * (dance.y - (stage_real_eye(g_eye->fx) ? dance.droop : 0))), 0.0f, 1023.0f);
+  }
+
   if (g_eye->fx) {
     FxFrame f;
-    f.t     = eye_sync_clock_ms();
+    f.t     = stage_clock_ms();
     f.gazeX = eyeX;
     f.gazeY = eyeY;
     f.pupil = use_sync_motion ? eye_anim_frame_pupil(t) : 512;
     f.open  = blinkOpen(t);
+    if (dance.follow > 0) {
+      f.pupil = (int32_t)danced(f.pupil, 1024 * dance.pupil);
+      f.open  = (int32_t)(f.open * dance.blink);
+    }
+    f.real   = eye_sync_clock_ms();
+    f.calm   = dance.calm;
+    f.hit    = dance.flash;
+    f.drop_s = dance.drop_s;
     f.eye   = g_eye;
     f.column = DISPLAY_ROTATE_CCW90;
     fx_begin_frame(g_eye->fx, f);
@@ -545,7 +718,7 @@ static void frame(uint16_t iScale) {
   }
   if (eyeX < 0) eyeX = 0;
 
-  const FxGaze gaze = fx_gaze(eye_sync_clock_ms());
+  const FxGaze gaze = fx_gaze(stage_clock_ms(), eye_sync_clock_ms());
   s_spread = nullptr;
   if (gaze.active) {
     const int32_t midX = (g_eye->sclera_width - g_eye->screen_w) / 2;
@@ -563,6 +736,8 @@ static void frame(uint16_t iScale) {
     const int32_t narrow = g_eye->iris_min - 3, wide = g_eye->iris_max + 14;
     iScale = iScale + (int32_t)(((gaze.pupil < 0 ? narrow : wide) - (int32_t)iScale) * min(1.0f, fabsf(gaze.pupil)));
   }
+
+  iScale = (uint16_t)lroundf(startBurst(dance.drop_s, iScale));
 
   static uint8_t uThreshold = 128;
   uint8_t        lThreshold, n;
@@ -586,8 +761,9 @@ static void frame(uint16_t iScale) {
   if (g_eye->full_disc) uThreshold = lThreshold = 0;
 
   int32_t lidOpen = 256;
-  if (eye.blink.state || gaze.open < 256) {
-    const uint32_t s = min(blinkOpen(t), (int32_t)max(1, gaze.open));
+  if (eye.blink.state || gaze.open < 256 || dance.blink * dance.lids < 0.995f) {
+    const int32_t  danceOpen = (int32_t)(blinkOpen(t) * dance.blink * dance.lids);
+    const uint32_t s         = max((int32_t)1, min(danceOpen, (int32_t)gaze.open));
     lidOpen    = s;
     n          = (uThreshold * s + 254 * (257 - s)) / 256;
     lThreshold = (lThreshold * s + 254 * (257 - s)) / 256;

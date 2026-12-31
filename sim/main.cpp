@@ -307,6 +307,11 @@ static const struct { const char *key, *text; } kControls[] = {
     {"a", "ambient light (room, dusk, night)"},
     {"n", "serial 'n' to the board under the mouse"},
     {"1 2", "reset left / right board"},
+    {"o", "demo on / off: beat, break and drop in a loop"},
+    {"b", "music: full break at once, kick off"},
+    {"d", "music: drop at once, kick on"},
+    {"k", "music: kick off / on"},
+    {"m", "music: next kick pause / drop by itself"},
     {"l", "radio link on / off"},
     {"w", "home network: channel 11, channel 6, none"},
     {"f", "board speed / uncapped"},
@@ -515,8 +520,27 @@ static void on_key(SDL_Keycode key, int hover_side) {
     case SDLK_UP: s_key_swipes.push_back(hover_side * 4 + 2); break;
     case SDLK_DOWN: s_key_swipes.push_back(hover_side * 4 + 3); break;
     case SDLK_n: board_serial(hover_side, 'n'); break;
+    case SDLK_o: board_serial(0, 'd'); break;  // goes on to the other board by radio
     case SDLK_l: link_set(s_shm->link_down); break;
     case SDLK_w: router_set(s_shm->router == 11 ? 6 : (s_shm->router ? 0 : 11)); break;
+    case SDLK_k:
+      s_shm->music_kick = s_shm->music_kick == 2 ? 1 : 2;
+      printf("sim: kick %s\n", s_shm->music_kick == 2 ? "OFF" : "on");
+      break;
+    case SDLK_b:
+      s_shm->music_kick = 2;
+      s_shm->music_breaks++;
+      printf("sim: full break\n");
+      break;
+    case SDLK_d:
+      s_shm->music_kick = 1;
+      s_shm->music_drops++;
+      printf("sim: drop\n");
+      break;
+    case SDLK_m:
+      s_shm->music_kick = 0;
+      s_shm->music_skips++;
+      break;
     case SDLK_1: board_reset(EYE_SIDE_LEFT); break;
     case SDLK_2: board_reset(EYE_SIDE_RIGHT); break;
     case SDLK_f: s_shm->frame_us = s_shm->frame_us ? 0 : s_capped_us; break;
@@ -740,11 +764,12 @@ int main(int argc, char** argv) {
       for (int side = 0; side < 2; side++) {
         if (f[side] < title_frames[side]) title_frames[side] = 0;  // was reset
       }
-      char title[128];
-      snprintf(title, sizeof(title), "eyesim  |  %s, %s light  |  L %u fps  R %u fps  |  link %s  |  h = help",
+      char title[160];
+      snprintf(title, sizeof(title), "eyesim  |  %s, %s light  |  L %u fps  R %u fps  |  link %s  |  kick %s  |  h = help",
                kViewNames[s_view], kLightNames[s_light], (f[0] - title_frames[0]) * 1000 / (now - title_at),
                (f[1] - title_frames[1]) * 1000 / (now - title_at),
-               s_shm->link_down ? "DOWN" : "up");
+               s_shm->link_down ? "DOWN" : "up",
+               s_shm->music_kick == 2 ? "OFF" : s_shm->music_kick ? "on" : "auto");
       SDL_SetWindowTitle(win, title);
       title_frames[0] = f[0];
       title_frames[1] = f[1];

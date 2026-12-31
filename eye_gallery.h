@@ -19,6 +19,9 @@ void eye_gallery_poll(void);
  *  this one does the same. */
 void eye_gallery_touched(void);
 
+/** millis() of the latest touch on either display, 0 = none yet. */
+uint32_t eye_gallery_touch_ms(void);
+
 /** Shows another eye, picked at random, when the time set in the menu is over. Call once per frame. */
 void eye_gallery_auto_change(void);
 

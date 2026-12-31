@@ -31,7 +31,7 @@ struct Show {
       float pull;
     } stream[2];
     uint32_t last;
-    void plasma(uint32_t t, const FxContacts& fingers);
+    void plasma(const FxFrame& f, const FxContacts& fingers);
     // Lightning made by touch.
     struct Strike {
       float age, power;  // seconds, < 0 = still to come; 0 = none
@@ -42,7 +42,7 @@ struct Show {
     float calm;          // 0 .. 1, keeps the storm's own lightning away
     Pt wind;             // where the clouds are pushed to, pixels
     void bolt(Pt from, Pt to, uint32_t seed, float grown, float power, float spread, bool branches);
-    void storm(uint32_t t, int side, const Hand& hand);
+    void storm(const FxFrame& f, int side, const Hand& hand);
     void diffuse();
     void paint(Strip& strip, bool column) const;
     void render(bool column, int index, uint16_t* out, int core);
@@ -53,20 +53,23 @@ struct Show {
     int16_t twist[Radii], depth[Radii], warp[1024];
     uint8_t blur[Radii], shade[Rim];
     uint16_t gold[Rim][64];
-    bool lens;
+    bool lens, blaze;
+    uint16_t light[Radii];  // of a drop, by the distance from the middle
     struct Motion { float pull, speed, travel; };
     Motion start;
     bool held;
     uint32_t since, last;
     float aimX, aimY;
     Motion at(uint32_t t) const;
-    void begin(uint32_t t, const FxContacts& fingers);
+    void begin(const FxFrame& f, const FxContacts& fingers);
     void render(bool column, int index, uint16_t* out);
   };
   struct Dragon {
     static constexpr int Size = FX_DRAGON_SIZE;
     int16_t pupil[Size], tex[Size], heat[Size], lid[Size];
-    uint16_t colors[512];
+    static constexpr int Hottest = 512 + 376;  // with the fire of a drop
+    uint16_t colors[Hottest];
+    int last;  // of the colors in use
     int cx, cy, dx, dy;
     // While it is touched, the whole iris spreads out from the finger, and the tables have
     // room for the parts that this brings into view: index = distance to the slit + Size.
@@ -87,7 +90,7 @@ struct Show {
     Normal field[Grid * Grid];
     Fluid fluid;
     Pt off[12], speed[12];  // how far the drops are from where they would be
-    void begin(uint32_t t, const Hand& hand, const FxContacts& fingers);
+    void begin(const FxFrame& f, const Hand& hand, const FxContacts& fingers);
     void render(bool column, int index, uint16_t* out);
   };
   union {

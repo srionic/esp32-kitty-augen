@@ -20,14 +20,15 @@ from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = ["sim/touch_shots.cpp", "eye_anim.cpp", "eye_gallery_bundles.cpp", "render_perf.cpp",
-           "render_cores.cpp", "fx_eyes.cpp", "fx_aurora.cpp", "fx_show.cpp", "fx_touch.cpp"]
+           "render_cores.cpp", "fx_eyes.cpp", "fx_aurora.cpp", "fx_show.cpp", "fx_touch.cpp",
+           "fx_music.cpp", "music.cpp", "line_canvas.cpp", "stage.cpp", "dance.cpp"]
 
 if len(sys.argv) < 2:
     sys.exit(__doc__)
 out = Path(sys.argv[1]).resolve()
 out.mkdir(parents=True, exist_ok=True)
 with tempfile.TemporaryDirectory() as tmp:
-    subprocess.run(["c++", "-std=gnu++17", "-O2", "-funsigned-char", "-Wno-unused-function", "-Isim/shim",
+    subprocess.run(["c++", "-std=gnu++17", "-O2", "-funsigned-char", "-DMUSIC_DANCE=0", "-Wno-unused-function", "-Isim/shim",
                     "-I.", "-Isim", *SOURCES, "-o", f"{tmp}/touch_shots"], cwd=ROOT, check=True)
     Path(tmp, "raw").mkdir()
     subprocess.run([f"{tmp}/touch_shots", f"{tmp}/raw"], check=True)

@@ -9,6 +9,7 @@
 #include "fx_eyes.h"
 #include "menu.h"
 #include "settings.h"
+#include "stage.h"
 
 // Lewis He SensorLib — CST9217 touch driver.
 // https://github.com/lewisxhe/SensorLib  (`arduino-cli lib install SensorLib`)
@@ -34,6 +35,7 @@
 static size_t   s_gallery_idx = 0;
 // Latest change or touch, on either display; the automatic change waits from here.
 static uint32_t s_active_ms   = 0;
+static uint32_t s_touched_ms  = 0;  // latest touch, on either display
 
 #if EYE_GALLERY_HAS_TOUCH
 enum class GestureState {
@@ -148,8 +150,8 @@ static bool drag_active(void) {
 static void drag_end(bool stop) {
   if (s_fingers.count) {
     s_fingers = {};
-    s_fingers.changed = eye_sync_clock_ms();
-  } else fx_spin_release(eye_sync_clock_ms(), stop);
+    s_fingers.changed = stage_clock_ms();
+  } else fx_spin_release(stage_clock_ms(), stop);
   s_pending_drag_end = true;
 }
 
@@ -176,7 +178,7 @@ static void touch_poll_once(void) {
         auto scale = [](int v) -> uint8_t {
           return constrain(v, 0, PANEL_WIDTH - 1) * 255 / (PANEL_WIDTH - 1);
         };
-        if (!s_fingers.count) s_fingers.changed = eye_sync_clock_ms();
+        if (!s_fingers.count) s_fingers.changed = stage_clock_ms();
         s_fingers.count = min(2, (int)n);
         for (int i = 0; i < s_fingers.count; i++) {
           const auto& point = tp.getPoint(i);
@@ -189,6 +191,7 @@ static void touch_poll_once(void) {
     }
     s_last_report_ms = now;
     s_active_ms      = now;
+    s_touched_ms     = now;
 #if EYE_GALLERY_TOUCH_LOG
     Serial.printf("T %u %u %d %d\n", (unsigned)now, (unsigned)n, (int)px, (int)py);
 #endif
@@ -265,7 +268,7 @@ static void touch_poll_once(void) {
       s_gesture_state = GestureState::DRAG;
       s_still = false;
     } else if (fx_can_spin(fx)) {
-      fx_spin_grab(eye_sync_clock_ms());
+      fx_spin_grab(stage_clock_ms());
     }
     return;
   }
@@ -300,7 +303,7 @@ static void touch_poll_once(void) {
       s_follow = true;
     }
     const float turns = spin_turns(px, py);
-    fx_spin_move(eye_sync_clock_ms(), s_follow ? turns : 0);
+    fx_spin_move(stage_clock_ms(), s_follow ? turns : 0);
     s_touch_x = px;
     s_touch_y = py;
   }
@@ -346,7 +349,7 @@ void eye_gallery_apply_pending(void) {
   // First, because changing the style ends the turning.
   const uint32_t now = millis();
   const uint8_t fx = eye_gallery[s_gallery_idx].fx;
-  if (fx_tracks_fingers(fx)) fx_set_contacts(fx, s_fingers, false, eye_sync_clock_ms());
+  if (fx_tracks_fingers(fx)) fx_set_contacts(fx, s_fingers, false, stage_clock_ms());
   if (s_pending_drag_end || (drag_active() && now - s_drag_tx_ms >= 30)) {
     s_pending_drag_end = false;
     s_drag_tx_ms       = now;
@@ -409,7 +412,9 @@ void eye_gallery_apply_remote_index(uint8_t idx) {
   Serial.println(eye_gallery[s_gallery_idx].name);
 }
 
-void eye_gallery_touched(void) { s_active_ms = millis(); }
+void eye_gallery_touched(void) { s_active_ms = s_touched_ms = millis(); }
+
+uint32_t eye_gallery_touch_ms(void) { return s_touched_ms; }
 
 // Any eye but the current one, and no FX_MUSIC: that one only comes by hand. From the hardware generator: random() is seeded for the
 // animation, which both boards have to run alike.
@@ -496,6 +501,9 @@ void eye_gallery_poll(void) {
     int c = Serial.read();
     if (c == 'n' || c == 'N') {
       eye_gallery_next();
+    }
+    if (c == 'd') {
+      settings_toggle_demo();
     }
   }
 

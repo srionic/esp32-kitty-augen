@@ -42,12 +42,17 @@ enum FxId : uint8_t {
 #define FX_MUSIC_SIZE 466
 
 struct FxFrame {
-  uint32_t t;             // shared clock, ms
+  uint32_t t;             // stage_clock_ms()
   int16_t  gazeX, gazeY;  // 0 .. 1023, as in eye_anim_frame_gaze()
   int32_t  pupil;         // 0 (narrow) .. 1024 (wide)
   int32_t  open;          // eyelids: 256 = open, 0 = closed
   const EyeRuntime* eye;  // for designs that use the tables of a baked eye
   bool     column = false;  // the lines will be columns, see fx_render_line()
+  // From the music, see dance.h.
+  uint32_t real = 0;       // shared clock, ms: goes on while t is slow
+  float    calm = 0;       // 0 .. 1: no kick for long
+  float    hit = 0;        // 0 .. 1: light of a drop
+  float    drop_s = 1e9f;  // seconds since the drop
 };
 
 /** Prepare one frame. Call before the lines of that frame. */
@@ -67,7 +72,8 @@ inline bool fx_tracks_fingers(uint8_t fx) {
 }
 void fx_set_contacts(uint8_t fx, const FxContacts& fingers, bool remote, uint32_t t);
 
-/** How a baked eye reacts to the fingers. Call once per frame. */
+/** How a baked eye reacts to the fingers. Call once per frame. t: stage_clock_ms(), real: the
+ *  shared clock. */
 struct FxGaze {
   bool  active;  // false: nothing to do
   float weight;  // 0 = its own gaze .. 1 = looks where the finger is
@@ -75,7 +81,7 @@ struct FxGaze {
   float pupil;   // -1 = slit .. 1 = wide open, 0 = as it is
   int   open;    // eyelids: 256 = open, 0 = closed
 };
-FxGaze fx_gaze(uint32_t t);
+FxGaze fx_gaze(uint32_t t, uint32_t real);
 
 /** True for designs that can be turned by touch like a record, or stirred (FX_TRIPPY). */
 bool fx_can_spin(uint8_t fx);

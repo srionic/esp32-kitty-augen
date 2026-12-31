@@ -24,8 +24,9 @@
 #define EYE_SYNC_TYPE_SPIN       7u
 #define EYE_SYNC_TYPE_SETTINGS   8u
 #define EYE_SYNC_TYPE_CONTACTS   9u
+#define EYE_SYNC_TYPE_MUSIC      10u
 
-#define EYE_SYNC_WIRE_MAX        16u
+#define EYE_SYNC_WIRE_MAX        24u
 
 #define EYE_SYNC_FLAG_TAP      0x01u  // bit 0: tap-triggered (else heartbeat)
 #define EYE_SYNC_FLAG_TOUCHED  0x02u  // bit 1: somebody touches this display
@@ -71,10 +72,10 @@ struct __attribute__((packed)) EyeSyncMsgSpin {
   uint8_t  msg_type;   // EYE_SYNC_TYPE_SPIN
   uint8_t  held;       // these are the fields of FxSpin
   int16_t  speed;      // LE, 1/4096 turns per second
-  uint32_t t;          // LE
+  uint32_t t;          // LE, stage_clock_ms()
   int32_t  angle;      // LE, 1/65536 turns
 };
-static_assert(sizeof(EyeSyncMsgSpin) == EYE_SYNC_WIRE_MAX, "EyeSyncMsgSpin");
+static_assert(sizeof(EyeSyncMsgSpin) == 16, "EyeSyncMsgSpin");
 
 struct __attribute__((packed)) EyeSyncMsgSettings {
   uint8_t  magic[4];
@@ -83,8 +84,9 @@ struct __attribute__((packed)) EyeSyncMsgSettings {
   uint8_t  channel;
   uint8_t  auto_change;
   uint32_t revision;   // LE
+  uint8_t  dance;
 };
-static_assert(sizeof(EyeSyncMsgSettings) == 12, "EyeSyncMsgSettings");
+static_assert(sizeof(EyeSyncMsgSettings) == 13, "EyeSyncMsgSettings");
 
 struct EyeSyncMsgContacts {
   uint8_t magic[4];
@@ -92,9 +94,24 @@ struct EyeSyncMsgContacts {
   uint8_t gallery_idx;
   uint8_t count;
   uint8_t xy[4];  // unmirrored x0, y0, x1, y1
-  uint32_t changed;  // shared press/release time
+  uint32_t changed;  // press/release, stage_clock_ms()
 };
 static_assert(sizeof(EyeSyncMsgContacts) <= EYE_SYNC_WIRE_MAX, "EyeSyncMsgContacts");
+
+struct __attribute__((packed)) EyeSyncMsgMusic {
+  uint8_t  magic[4];
+  uint8_t  msg_type;   // EYE_SYNC_TYPE_MUSIC
+  uint8_t  flags;      // 1 playing, 2 known, 4 gone; these are the fields of DanceCue
+  uint8_t  count;
+  uint8_t  phrase;
+  uint8_t  gone_beats;
+  uint8_t  drop;
+  uint16_t period;     // LE, 1/32 ms
+  uint32_t beat_ms;    // LE, shared clock
+  uint32_t drop_ms;    // LE, shared clock
+  uint32_t ahead;      // LE, clock of the designs minus shared clock
+};
+static_assert(sizeof(EyeSyncMsgMusic) == EYE_SYNC_WIRE_MAX, "EyeSyncMsgMusic");
 
 // --- Public API ------------------------------------------------------------
 // All functions are no-ops when EYE_SYNC_ENABLE == 0.

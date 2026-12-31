@@ -3,8 +3,9 @@
 Status 2026-12-30: microphones and beat detector work in the cat, measurements in
 [`tools/mic_test/`](../tools/mic_test/README.md#measured-on-a-board). Open: real volume at the
 DJ booth, where the cat sits directly above the subwoofer. Since 2026-12-31 the eye firmware listens
-too and shows the result in the style [`bpm`](../README.md#music-view). No eye reacts to the music so
-far. Background on the designs:
+too and shows the result in the style [`bpm`](../README.md#music-view). On `feat/music-choreography` all
+eyes follow beat, missing kick and drop, see [Moving to the music](../README.md#moving-to-the-music);
+that is only tried in the simulator so far. Background on the designs:
 [eye-designs](eye-designs/README.md).
 
 Principles:
@@ -57,13 +58,13 @@ Done when: at real volume the kick is detected reliably, and the frame rate hard
 
 - [x] The tempo update took 16 ms in one piece and made pictures stutter; it is spread over 24
       blocks now
-- [ ] Let the designs follow the beat grid; single kicks are reported wrongly too often
+- [x] Let the designs follow the beat grid; single kicks are reported wrongly too often
 - [ ] One small set of values for the designs, for example in `FxFrame`: bass, mids, highs, beat
       (time since the last kick), a few spectrum bands, "is there music"
-- [ ] Only one board listens and sends the values to the other over ESP-NOW. Two microphones would
-      hear slightly different things and the eyes would drift apart. New message type in
-      `eye_sync.h`; messages are limited to 12 bytes (`EYE_SYNC_WIRE_MAX`)
-- [ ] Decide what the other eye does when the radio link is down: idle animation, no frozen values
+- [x] The left board sends the values to the other over ESP-NOW. Two microphones would
+      hear slightly different things and the eyes would drift apart. It is
+      `EYE_SYNC_TYPE_MUSIC`
+- [x] When the radio link is down, the right eye listens for itself
 - [x] Simulator: a fake beat, so that designs can be judged without a board
 
 Note: designs are currently a pure function of the shared clock and the gaze. Sound is the first
@@ -104,5 +105,6 @@ Leave the photorealistic cat eyes alone, at most the pupil could follow the bass
 
 Across all designs:
 
-- [ ] **Drop:** after a quiet break the eyes close and tear open with a new design at the drop
+- [x] **Drop:** after a quiet break the eyes close and tear open at the drop
+- [ ] **Drop:** with a new design
 - [ ] **Silence:** without music the cat gets sleepy and blinks slowly

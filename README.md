@@ -124,6 +124,11 @@ Shows both displays at true scale in the cat head they are built into. It compil
 | `n` | Serial `n` to the board under the mouse |
 | `1` / `2` | Reset left / right board |
 | Mouse held still for 3 s | [Settings menu](#settings-menu) |
+| `o` | Demo on / off, see `BEAT-MODUS` in the [settings menu](#settings-menu) |
+| `b` | Made-up music: a full break at once, as after 32 beats without a kick. It lasts until `d` or `k` |
+| `d` | Made-up music: a drop at once, as after 32 beats without a kick. It lights up only if the last one was 5 s ago, within 2 s nothing happens. The kick goes on after it |
+| `k` | Made-up music: kick off / on, from the next beat. After 14 beats or more without it, switching it on is a drop. The pauses that come by themselves stop |
+| `m` | Made-up music: to two beats before the next kick pause or drop that comes by itself |
 | `l` | Radio link off/on (sync fallback, re-sync) |
 | `w` | Home network on channel 11, on channel 6, none; only for the status in the menu |
 | `f` | Board speed / uncapped |
@@ -176,10 +181,11 @@ Hidden: keep a finger still on one eye for **3 seconds**. The menu covers this e
 | `HELLIGKEIT` | Brightness, 2 to 100 % (default 100 %) |
 | `WLAN-KANAL` | 1 to 13, for the pair sync and the updates over WiFi. Both eyes change together about 1.5 seconds after the last tap |
 | `WECHSEL` | Shows another eye, picked at random, automatically: off, or after 15 s to 30 min (default 2 min). Every touch on either eye starts the time over, also turning a picture |
+| `BEAT-MODUS` | Whether the eyes [move to the music](#moving-to-the-music): `AN` (default), `AUS`, or `DEMO`: without any music, every style loops through beat (10 s), break (6 s) and drop. `bpm` works in any case |
 
 Below that is the status: the home network (signal, or on which channel it is instead), the signal of the other eye, and the frame rate of the eye before the menu was opened. While the menu is open, the board searches for the network on all channels every few seconds.
 
-Changes apply to both eyes. The channel is saved (NVS) and survives switching off and updates; brightness and `WECHSEL` begin every start with the defaults. Each change gets a higher revision number and the higher one wins, so an eye that restarts alone takes over the values of the other one. **If one eye missed a channel change** (`2. AUGE FEHLT`), open the menu there and set the same channel. A new channel also needs to match the router, otherwise updates over WiFi stop working. Do not change it in the first two minutes after an update, before the board has reached the network: it would go back to the old firmware.
+Changes apply to both eyes. The channel is saved (NVS) and survives switching off and updates; brightness, `WECHSEL` and `BEAT-MODUS` begin every start with the defaults. Each change gets a higher revision number and the higher one wins, so an eye that restarts alone takes over the values of the other one. **If one eye missed a channel change** (`2. AUGE FEHLT`), open the menu there and set the same channel. A new channel also needs to match the router, otherwise updates over WiFi stop working. Do not change it in the first two minutes after an update, before the board has reached the network: it would go back to the old firmware.
 
 The defaults are in `config.h` (`DISPLAY_BRIGHTNESS`, `EYE_AUTO_CHANGE_S`, `EYE_SYNC_CHANNEL`). `EYE_SYNC_CHANNEL` only counts until a channel is chosen in the menu. The values to choose from are in `settings.cpp`, the layout in `menu.cpp`.
 
@@ -247,6 +253,55 @@ Run `make -C sim show` to preview Plasma to Liquid Chrome in sequence, or `make 
 
 Every board listens for itself, all the time and also with other styles, so the two numbers can differ. The detection is `beat_detector.cpp` and `song_structure.cpp`, `music.cpp` runs it in the background; how good it is and how to test it: [tools/mic_test](tools/mic_test/README.md). `MUSIC_ENABLE 0` in `config.h` leaves the microphones off. The simulator invents music at 126 BPM.
 
+### Moving to the music
+
+All eyes except `bpm` follow what the microphones hear (`dance.cpp`). Without music they look and move as if there were no microphones.
+
+| In the music | What the eyes do |
+|---|---|
+| Every beat | A small pulse of size and pupil, never of brightness |
+| The 1 of every bar | A stronger pulse, computed designs move on faster for a moment, and the gaze goes to its next place, where it stays for the bar |
+| Bars 4 and 8 of the phrase | A step on each of the four beats: once around; left, right, middle, eyes shut. They open on the 1. Every second phrase is mirrored |
+| No kick | The pulse stops after three beats. Then everything gets slower and darker, a little at first, a lot from 16 beats on. A touch ends that for six seconds |
+| Kick back after 6 to 13 beats | Back to normal, with a small push |
+| **Drop:** kick back after 14 beats or more | Lights up once, zooms in and moves strongly, each style in its own way; strong pulses for eight beats |
+
+**Real eyes** (photorealistic, `glitch_almond`, `dragon_awakening`) also look sleepy without a kick: the lids sink to about two thirds, they never close, not even to blink. The other styles have no lids.
+
+At the drop, the pupil of the baked cat eyes (`cheshire_almond`, `amber_almond`, `emerald_almond`, `ember_almond`) snaps shut and bursts open. A white-hot front runs out of it, followed by neon waves in the eye's own colors, while the fibers whirl around (`startBurst()` in `eye_functions.cpp`). `glitch_almond` is torn to pieces in neon colors.
+
+What a style does by itself, made from its own shapes (`FxFrame::calm`, `hit`, `drop_s`):
+
+| Style | No kick | Drop |
+|---|---|---|
+| `disco` | The ball stops, the club gets dark, single tiles twinkle | All tiles light up once, then the ball whirls around, white with neon dots, and rolls out |
+| `laser` | Slower, darker | Pushed hard: four and a half turns in three seconds. At full speed the beams melt into a wheel of neon light, then they come back one by one |
+| `tunnel` | Slower, darker | Hyperspeed: frames and gaps glow in neon and race past for three seconds |
+| `hypno` | Slower, darker | The spiral blazes in white and yellow and spins fast, pink and blue, until it has rolled out |
+| `vinyl` | The record almost stops | Two extra turns |
+| `sticker` | Slower, darker | A hard push of four turns, under a white strobe over the whole display |
+| `disco_grin` | Slower, darker | The cat tears its mouth open at once, the ball in it lights up, and all of it spins like a scratched record |
+| `cat_tunnel` | Slower, darker | Hyperspeed through three neon cats |
+| `acid` | Slower, darker | Stirred hard: everything winds up to a neon spiral, then calms down |
+| `symbols` | Slower, darker | The symbol jumps at you, white, and a shock wave of neon rings races out of it |
+| `trippy`, `kitties` | Slower, darker | A swirl; `trippy` melts too |
+| `storm` | Only clouds, no lightning | Three big bolts in both eyes at once, all clouds light up |
+| `plasma` | Slower, darker | The core swells to a big white ball and sends out its shock front |
+| `dragon_awakening` | Sleepy | The slit snaps shut to a line and a wave of fire runs out of it |
+| `kaleido` | Slower, darker | All of it in neon colors, a push whirls it and the pieces tumble through all patterns |
+| `dmt` | Slower, darker | A jump to full speed, with a white light from the depth |
+| `liquid_chrome` | Slower, darker | The metal bursts, flies apart and flows together again |
+
+All others, and most of these too, get their own colors as neon at the drop: brighter, and white where there is no more room (`stage_line()`).
+
+Until the 1 of the phrase is known (about a minute), the gaze only goes from side to side, bar by bar.
+
+**The left eye leads.** It sends the beat, the missing kick, the drop and the clock of the designs (`EYE_SYNC_TYPE_MUSIC`), so both eyes do the same. If the right eye hears nothing from it for 1.5 s, it uses its own microphones.
+
+**Flash limit:** a drop lights up once, and not again within five seconds. Some designs would flash too often if they sped up at a drop, so `speed_of()` in `stage.cpp` holds them back. `make -C sim check-dance` renders every eye through eight drops, counts the changes of light and fails above three flashes per second. Run it after every change to a design or to the choreography; it takes about two minutes.
+
+`BEAT-MODUS` in the [settings menu](#settings-menu) switches all this off and on, `EYE_MUSIC_DANCE` in `config.h` sets how it starts. **Demo without music:** set `BEAT-MODUS` to `DEMO`, send `d` over serial, or run `make -C sim demo`. `MUSIC_DANCE 0` leaves the code out. In the simulator, `b` starts a full break and `d` makes a drop, both at once, `k` switches the kick off and on, `m` skips to the next pause or drop. Not yet tried on a board.
+
 ### Computed eyes
 
 The computed designs follow the baked eyes in the gallery. They use the shared clock in `fx_eyes.cpp`.
@@ -311,6 +366,8 @@ There is no pressure sensor, so "resting" means time: effects are at their full 
 
 **Flashing light:** no design changes the brightness of the whole eye more than three times per second, because faster flashing can trigger seizures in people with photosensitive epilepsy. Keep it that way for new designs.
 
+**One exception, on purpose:** at a drop, the whole display of `sticker` flashes white ten times per second, for about a second and at most every five seconds. `has_strobe()` in `stage.cpp` lists the styles that do this. In `DEMO` it comes every 15 seconds. **Do not show `sticker` with `BEAT-MODUS` on `AN` or `DEMO` to people with photosensitive epilepsy.**
+
 **Cycle styles:** short **tap** on the glass (release to advance) or serial **`n`**, **`N`**, **CR/LF**. Debounce ~400 ms between touch advances.
 
 **Legacy compile-time gallery:** `data/eye_asset.h` is still useful for one-header experiments, but `config.h` in this branch uses the generated gallery limits + bundles, not `eye_asset.h`. To compare a single raw header build, switch `config.h` back to `#include "data/eye_asset.h"` and drop the gallery `line_src` sizing (see git history / phase 1 plan).
@@ -346,6 +403,8 @@ music.cpp / music.h                      Listens in the background: microphones,
 beat_detector.*, song_structure.*        Tempo, beat, kick; count 1-32, missing kick (no Arduino)
 es7210.cpp / es7210.h                    Microphone converter
 fx_music.cpp / fx_music.h                The style `bpm`
+dance.cpp / dance.h                      How the eyes move to beat, missing kick and drop (no Arduino)
+stage.cpp / stage.h                      Puts that on the display: lids, light, clock of the designs
 line_canvas.cpp / line_canvas.h          Text and shapes line by line, for the menu and `bpm`
 menu.cpp / menu.h                        Hidden settings menu
 settings.cpp / settings.h                Values of the menu, the same on both boards; saves the channel

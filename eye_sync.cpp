@@ -16,6 +16,7 @@
 #include "eye_side.h"
 #include "fx_eyes.h"
 #include "settings.h"
+#include "stage.h"
 #include "wifi_ota.h"
 
 #ifndef EYE_SYNC_LOG
@@ -179,8 +180,37 @@ static void send_settings(void) {
   msg.channel     = s.channel;
   msg.auto_change = s.auto_change;
   msg.revision    = s.revision;
+  msg.dance       = s.dance;
   (void)esp_now_send(s_broadcast_addr, (const uint8_t*)&msg, sizeof(msg));
 }
+
+#if MUSIC_DANCE
+// At every beat and whenever something happens, so the right eye never has to guess for long.
+static void music_sync_tick(uint32_t now) {
+  static uint32_t sent_ms = 0;
+  static DanceCue sent    = {};
+  uint32_t        ahead;
+  const DanceCue  cue  = stage_cue(&ahead);
+  const bool      news = cue.playing != sent.playing || cue.gone != sent.gone ||
+                    cue.beat_ms != sent.beat_ms || cue.drop_ms != sent.drop_ms;
+  if (now - sent_ms < (news ? 20u : 250u)) return;
+  sent_ms = now;
+  sent    = cue;
+  EyeSyncMsgMusic msg;
+  fill_magic(msg.magic);
+  msg.msg_type   = EYE_SYNC_TYPE_MUSIC;
+  msg.flags      = (uint8_t)(cue.playing | cue.known << 1 | cue.gone << 2);
+  msg.count      = cue.count;
+  msg.phrase     = cue.phrase;
+  msg.gone_beats = cue.gone_beats;
+  msg.drop       = cue.drop;
+  msg.period     = (uint16_t)lroundf(cue.period_ms * 32);
+  msg.beat_ms    = cue.beat_ms;
+  msg.drop_ms    = cue.drop_ms;
+  msg.ahead      = ahead;
+  (void)esp_now_send(s_broadcast_addr, (const uint8_t*)&msg, sizeof(msg));
+}
+#endif
 
 static void settings_sync_tick(uint32_t now) {
   if (settings().revision != s_settings_revision) {
@@ -325,7 +355,7 @@ static void drain_one_rx(const EyeSyncRxSlot* slot) {
     const uint8_t fx = eye_gallery[m.gallery_idx].fx;
     if (!fx_tracks_fingers(fx)) return;
     const FxContacts fingers{m.count, {{m.xy[0], m.xy[1]}, {m.xy[2], m.xy[3]}}, m.changed};
-    fx_set_contacts(fx, fingers, true, eye_sync_clock_ms());
+    fx_set_contacts(fx, fingers, true, stage_clock_ms());
     return;
   }
 
@@ -339,13 +369,34 @@ static void drain_one_rx(const EyeSyncRxSlot* slot) {
     return;
   }
 
+  if (msg_type == EYE_SYNC_TYPE_MUSIC) {
+    if (len != (int)sizeof(EyeSyncMsgMusic) || g_eye_side == EYE_SIDE_LEFT) {
+      return;
+    }
+    EyeSyncMsgMusic m;
+    memcpy(&m, p, sizeof(m));
+    DanceCue cue;
+    cue.playing    = m.flags & 1;
+    cue.known      = m.flags & 2;
+    cue.gone       = m.flags & 4;
+    cue.count      = m.count;
+    cue.phrase     = m.phrase;
+    cue.gone_beats = m.gone_beats;
+    cue.period_ms  = m.period / 32.0f;
+    cue.beat_ms    = m.beat_ms;
+    cue.drop_ms    = m.drop_ms;
+    cue.drop       = m.drop;
+    stage_receive(cue, m.ahead);
+    return;
+  }
+
   if (msg_type == EYE_SYNC_TYPE_SETTINGS) {
     if (len != (int)sizeof(EyeSyncMsgSettings)) {
       return;
     }
     EyeSyncMsgSettings m;
     memcpy(&m, p, sizeof(m));
-    settings_receive({m.brightness, m.channel, m.auto_change, m.revision});
+    settings_receive({m.brightness, m.channel, m.auto_change, m.dance, m.revision});
     return;
   }
 
@@ -452,6 +503,10 @@ void eye_sync_tick(void) {
     msg.clock_ms = eye_sync_clock_ms();
     (void)esp_now_send(s_broadcast_addr, (const uint8_t*)&msg, sizeof(msg));
   }
+
+#if MUSIC_DANCE
+  if (g_eye_side == EYE_SIDE_LEFT) music_sync_tick(now);
+#endif
 
 #if EYE_SYNC_ANIM_ENABLE
   if (g_eye_side == EYE_SIDE_LEFT) {
