@@ -539,8 +539,10 @@ float Show::Dragon::lidOpening(const FxFrame& f) {
 // A slit contracts against the fibres of the iris. The fibres slide apart
 // as it dilates, while reflections stay on the curved surface above them.
 //
-// Touch: the eye looks at the finger, and going around turns the slit. Resting closes it
-// to a string of pearls like a gecko's while the fire builds up. Lifted, it bursts open.
+// Touch: the eye looks at the finger, and going around turns the slit. The finger
+// presses a dent: the slit gets narrow there and bends to it, and the fibres gather around.
+// It gets deeper while the finger rests and the fire builds up. Lifted, it springs back and
+// the pupil bursts open.
 void Show::Dragon::begin(const FxFrame& f, int side, const Hand& hand) {
   const float fire = cycle(f.t, 6300);
   const float flare = max(smooth((fire - .54f) * 7) * smooth((1 - fire) * 4), min(1.6f, .75f * hand.charge + 1.6f * hand.burst));
@@ -570,13 +572,26 @@ void Show::Dragon::begin(const FxFrame& f, int side, const Hand& hand) {
     const float a = hand.wind;
     cs = (int)(65536 * wave(a + .25f));
     sn = (int)(65536 * wave(a));
-    const float pearls = smooth(hand.charge * 1.3f);
-    const float full = width * (1 - .25f * look) + 75 * hand.burst + 16 * (hand.jelly - look);
+    fingerX = (int)(233 * hand.x) + Size / 2 - cx;
+    fingerY = (int)(233 * hand.y) + Size / 2 - cy;
+    const float press = hand.jelly * (.6f + .4f * hand.charge);
+    // More than 1.2 would fold the picture over.
+    const float deep = max(-.6f, min(1.15f, 1.15f * press));
+    for (int i = 0; i < Dents; i++) {
+      const float q = 1 - i / (float)(Dents - 1);
+      dent[i] = (int16_t)(1024 * deep * q * q);
+    }
+    // The slit narrows most when the finger is right on it.
+    const float across = (fingerX * wave(a + .25f) + fingerY * wave(a)) / 110;
+    const float along = fingerY * wave(a + .25f) - fingerX * wave(a);
+    const float narrow = .8f * max(-.4f, press) / (1 + across*across);
+    // Wide enough to see where it gets narrow.
+    const float full = max(9.f, mix(width, 58 + .15f * width, look) + 75 * hand.burst + 16 * (hand.jelly - look));
     for (int i = 0; i < 2 * Size; i++) {
       const float x = i - Size, h = x / 198.f;
       const float slit = full * (1 - h*h);
-      const float bead = 2 + 17 * fabsf(wave(h * 2 + .25f)) * (1 - .5f * h*h);
-      wide[i] = (int16_t)(max(-1000.f, fabsf(h) < 1 ? mix(slit, min(bead, 60 * (1 - h*h)), pearls) : slit) * 16);
+      const float off = (x - along) / 62;
+      wide[i] = (int16_t)(max(-1000.f, slit > 0 ? slit * (1 - narrow / (1 + off*off)) : slit) * 16);
       const float stretch = (full - 39) * wave(x / 500) * .52f;
       column[i] = max(0, min(511, (int)(256 + x - stretch)));
       glow[i] = (int)(19 * wave(fabsf(x) / 155 - fire * 3) + 10 * wave(x / 72 + 2 * fire));
@@ -590,6 +605,11 @@ void Show::Dragon::begin(const FxFrame& f, int side, const Hand& hand) {
 
 // Color at a place around the touched pupil; the slit runs along v.
 inline uint32_t Show::Dragon::iris(int x, int y) const {
+  const int fx = x - fingerX, fy = y - fingerY, d = (fx*fx + fy*fy) >> 6;
+  if (d < Dents) {
+    x += fx * dent[d] >> 10;
+    y += fy * dent[d] >> 10;
+  }
   const int u = ((x * cs + y * sn) >> 16) + Size, v = ((y * cs - x * sn) >> 16) + Size;
   const int edge = abs(u - Size) * 16 - wide[v];
   if (edge <= 0) return 0;

@@ -72,6 +72,10 @@ struct Show {
     bool touched;
     int cs, sn;  // * 65536
     int16_t wide[2 * Size], column[2 * Size], glow[2 * Size];
+    // The finger presses a dent that draws everything around it together.
+    static constexpr int Reach = 170, Dents = Reach * Reach / 64 + 1;  // pixels; steps of the squared distance
+    int fingerX, fingerY;  // from the pupil
+    int16_t dent[Dents];   // how much farther to look than the pixel is, 1024 = twice as far
     uint32_t blinkStart;
     bool blinking;
     float lidOpening(const FxFrame& f);

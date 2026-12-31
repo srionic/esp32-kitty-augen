@@ -273,7 +273,7 @@ There is no pressure sensor, so "resting" means time: effects are at their full 
 | `liquid_chrome` | Drags the metal along like a liquid, with vortices. Two fingers pull it apart | Draws all drops together, then they splash away | |
 | `acid` | Wipes through the colors like through a liquid | Sinks in and makes rings | |
 | `storm` | Pushes the clouds | Sparks creep towards the finger and charge it, then lightning strikes from all sides and jumps to the other eye | A bolt strikes the finger |
-| `dragon_awakening` | Looks at the finger. Going around turns the slit | The slit closes to a string of pearls like a gecko's while the fire builds up, then it bursts open | |
+| `dragon_awakening` | Looks at the finger. The slit gets narrow there and bends to it, the fibres of the iris gather around. Going around turns the slit | The dent gets deeper while the fire builds up, then it springs back and the pupil bursts open | |
 | `hypno` | Going around winds the spiral up, or opens it until it runs the other way; it springs back | Presses a dent that the arms bend around | A ring runs outwards |
 | `kaleido` | Going around changes the pattern itself. Two fingers zoom | Zooms in slowly | A ring of light |
 | `disco` | Spins the ball, with momentum | The finger is a white spotlight | A ring of colors runs around the ball |

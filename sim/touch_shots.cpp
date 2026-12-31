@@ -23,6 +23,7 @@ static const Gesture k_gestures[] = {
     {"wipe", 1.2f, 3.2f, [](float t, float* p) { p[0] = -0.8f + 1.4f * t, p[1] = 0.35f * sinf(5 * t); return 1; }},
     {"turn", 1.6f, 4.0f, [](float t, float* p) { p[0] = 0.7f * cosf(4 * t), p[1] = 0.7f * sinf(4 * t); return 1; }},
     {"rub", 3.0f, 5.0f, [](float t, float* p) { p[0] = 0.5f * sinf(7 * t), p[1] = -0.4f; return 1; }},
+    {"press", 2.0f, 3.2f, [](float, float* p) { p[0] = 0.12f, p[1] = 0.15f; return 1; }},
     {"tap", 0.12f, 0.9f, [](float, float* p) { p[0] = 0.25f, p[1] = 0.1f; return 1; }},
     {"pinch", 1.4f, 2.8f, [](float t, float* p) {
        const float r = 0.2f + 0.45f * t;
