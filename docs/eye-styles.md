@@ -32,11 +32,11 @@ In the order of the gallery; a swipe to the right shows the next one.
 | <img src="eye-styles/disco_grin.webp" width="120" alt="disco_grin"> | `disco_grin` | **34.5** | **< 10 KB**<br>+ 56 KB shared | 240² | The cat with a mirror ball in its mouth; can be turned |
 | <img src="eye-styles/cat_tunnel.webp" width="120" alt="cat_tunnel"> | `cat_tunnel` | **29.2** | **< 10 KB**<br>+ 56 KB shared | 240² | Endless dive from cat to cat; can be turned |
 | <img src="eye-styles/kitties.webp" width="120" alt="kitties"> | `kitties` | **25.4** | **< 10 KB** | 240² | A hundred neon cats stream out of the pupil; can be turned |
-| <img src="eye-styles/equalizer.webp" width="120" alt="equalizer"> | `equalizer` | – | **< 10 KB** | 240² | The sound as bars of LEDs around the pupil. Made for music, like the next four |
-| <img src="eye-styles/alice_vortex.webp" width="120" alt="alice_vortex"> | `alice_vortex` | – | **< 10 KB** | 240² | Twisted chessboard that falls into the pupil |
-| <img src="eye-styles/event_horizon.webp" width="120" alt="event_horizon"> | `event_horizon` | – | **< 10 KB** | 240² | Black hole in a glowing disk |
-| <img src="eye-styles/ping_pong.webp" width="120" alt="ping_pong"> | `ping_pong` | – | **< 10 KB** | 240² | Flashes from eye to eye on the beat; without music a ball goes to and fro |
-| <img src="eye-styles/scope.webp" width="120" alt="scope"> | `scope` | – | **< 10 KB** | 240² | Line of an oscilloscope that kicks out on the beat |
+| <img src="eye-styles/equalizer.webp" width="120" alt="equalizer"> | `equalizer` | **40.2** | **< 10 KB** | 240² | The sound as bars of LEDs around the pupil. Made for music, like the next four |
+| <img src="eye-styles/alice_vortex.webp" width="120" alt="alice_vortex"> | `alice_vortex` | **36.9** | **< 10 KB** | 240² | Twisted chessboard that falls into the pupil |
+| <img src="eye-styles/event_horizon.webp" width="120" alt="event_horizon"> | `event_horizon` | **33.7** | **< 10 KB** | 240² | Black hole in a glowing disk |
+| <img src="eye-styles/ping_pong.webp" width="120" alt="ping_pong"> | `ping_pong` | **40.0** | **< 10 KB** | 240² | Flashes from eye to eye on the beat; without music a ball goes to and fro |
+| <img src="eye-styles/scope.webp" width="120" alt="scope"> | `scope` | **26.9** | **< 10 KB** | 240² | Line of an oscilloscope that kicks out on the beat |
 | <img src="eye-styles/aurora.webp" width="120" alt="aurora"> | `aurora` | **18.8** | **< 10 KB** | 466² | Ribbons of light unfold into a rosette; can be turned |
 | <img src="eye-styles/liquid_chrome.webp" width="120" alt="liquid_chrome"> | `liquid_chrome` | **20.6** | **128 KB** | 320² | Chrome drops that split and merge; can be wiped like a liquid |
 | <img src="eye-styles/dragon_awakening.webp" width="120" alt="dragon_awakening"> | `dragon_awakening` | **25.5** | **256 KB** | 466² | Molten fibers around a slit pupil; looks at the finger, the slit can be turned |

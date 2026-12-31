@@ -563,6 +563,11 @@ Measured on the left board (2026-12-30) with `RENDER_PROFILE` 1, 5 seconds per e
 | `disco_grin` | 25.1 FPS | **34.5 FPS** | 31.1 ms | 3.1 ms | 28.1 ms |
 | `cat_tunnel` | 20.7 FPS | **29.2 FPS** | 45.9 ms | 2.2 ms | 37.5 ms |
 | `kitties` | 19.2 FPS | **25.4 FPS** | 42.3 ms | 11.4 ms | 32.1 ms |
+| `equalizer` | – | **40.2 FPS** | 26.6 ms | 1.1 ms | – |
+| `alice_vortex` | – | **36.9 FPS** | 29.9 ms | 3.3 ms | – |
+| `event_horizon` | – | **33.7 FPS** | 35.4 ms | 5 to 8 ms | – |
+| `ping_pong` | – | **40.0 FPS** | 32.5 ms | 1.2 ms | – |
+| `scope` | – | **26.9 FPS** | 48.2 ms | 8 to 10 ms | – |
 | `aurora` | 14.0 FPS | **18.8 FPS** | 55.7 ms | 8.8 ms | 52.2 ms |
 | `liquid_chrome` | 16.8 FPS | **20.6 FPS** | 53.2 ms | 23.7 ms | 25.9 ms |
 | `dragon_awakening` | 16.4 FPS | **25.5 FPS** | 42.3 ms | 2.8 ms | 48.1 ms |
@@ -570,6 +575,8 @@ Measured on the left board (2026-12-30) with `RENDER_PROFILE` 1, 5 seconds per e
 | `dmt` | 16.3 FPS | **23.9 FPS** | 45.7 ms | 3.4 ms | 48.0 ms |
 | `plasma` | 20.8 FPS | **23.8 FPS** | 43.5 ms | 17.7 ms | 16.2 ms |
 | `bpm` | – | **40.6 FPS** | 26.2 ms | – | – |
+
+`equalizer` to `scope` were measured on 2026-12-31 over WiFi on the right board, while it listened and played the demo; `cheshire_almond` had 35.7 FPS then. 9.3 KB of internal RAM were free, 7.7 KB at the lowest.
 
 `aurora`, `plasma` and `storm` draw 12 lines ahead into a strip. Each core has its own strip and gets the lines in blocks of that size (`fx_block_lines()`). Their times for one core are from before, with strips of 24 lines. `disco_grin` and `cat_tunnel` vary by about 5 FPS with the picture.
 
