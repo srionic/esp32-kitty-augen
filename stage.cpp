@@ -96,6 +96,7 @@ static struct {
   bool    on;
   float   lids;
   int32_t gain;  // * 256
+  bool    white; // the whole picture, for the strobe
 } s_draw;
 
 // These show an eye. Only they get lids and look sleepy.
@@ -108,6 +109,12 @@ static bool own_light(uint8_t fx) {
          fx == FX_PLASMA || fx == FX_STORM;
 }
 
+// These get a strobe at a drop: the whole display flashes white. It is the only thing that flashes
+// more than three times per second, on purpose, see the warning in README.md. So it lasts only as
+// long as the light of a drop, about a second, and like that comes at most every 5 s.
+static constexpr float kStrobeS = 0.1f;  // ten flashes per second
+static bool has_strobe(uint8_t fx) { return fx == FX_STICKER || fx == FX_STICKER_BLACK; }
+
 [[maybe_unused]] static void prepare_lines(const EyeRuntime* eye) {
   const bool  real  = real_eye(eye->fx);
   const float dark  = eye->fx == FX_DISCO ? 0 : real ? 0.22f : 0.5f;  // the ball goes dark by itself
@@ -117,6 +124,7 @@ static bool own_light(uint8_t fx) {
   s_draw.lids = eye->fx && real ? s_pose.lids : 1;  // the photorealistic ones have lids of their own
   s_draw.gain = (int32_t)lroundf(256 * (1 - dark * calm + 2.0f * flash));
   s_draw.on   = abs(s_draw.gain - 256) > 3 || s_draw.lids < 0.995f;
+  s_draw.white = has_strobe(eye->fx) && s_pose.flash > 0 && fmodf(s_pose.drop_s, kStrobeS) < kStrobeS / 2;
 }
 
 #if MUSIC_DANCE
@@ -188,6 +196,10 @@ const DancePose& stage_pose(void) { return s_pose; }
 bool stage_real_eye(uint8_t fx) { return real_eye(fx); }
 
 void stage_line(bool, uint32_t index, uint16_t* line, uint32_t n) {
+  if (s_draw.white) {
+    memset(line, 0xFF, n * sizeof(*line));
+    return;
+  }
   if (!s_draw.on) return;
   int32_t from = 0, to = n;
   if (s_draw.lids < 0.995f) {

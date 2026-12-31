@@ -276,7 +276,7 @@ What a style does by itself, made from its own shapes (`FxFrame::calm`, `hit`, `
 | `tunnel` | Slower, darker | Hyperspeed: frames and gaps glow in neon and race past for three seconds |
 | `hypno` | Slower, darker | The spiral blazes in white and yellow and spins fast, pink and blue, until it has rolled out |
 | `vinyl` | The record almost stops | Two extra turns |
-| `sticker` | Slower, darker | A hard push of four turns, in front of a fast white strobe |
+| `sticker` | Slower, darker | A hard push of four turns, under a white strobe over the whole display |
 | `disco_grin` | Slower, darker | The cat tears its mouth open at once, and the ball in it lights up |
 | `cat_tunnel` | Slower, darker | Hyperspeed through three neon cats |
 | `acid` | Slower, darker | Stirred hard: everything winds up to a neon spiral, then calms down |
@@ -363,7 +363,7 @@ There is no pressure sensor, so "resting" means time: effects are at their full 
 
 **Flashing light:** no design changes the brightness of the whole eye more than three times per second, because faster flashing can trigger seizures in people with photosensitive epilepsy. Keep it that way for new designs.
 
-**One exception, on purpose:** at a drop, the background of `sticker` flashes about eight times per second, for a little less than a second and at most every five seconds. **Do not show `sticker` with `BEAT-MODUS` on to people with photosensitive epilepsy.**
+**One exception, on purpose:** at a drop, the whole display of `sticker` flashes white ten times per second, for about a second and at most every five seconds. `has_strobe()` in `stage.cpp` lists the styles that do this. **Do not show `sticker` with `BEAT-MODUS` on to people with photosensitive epilepsy.**
 
 **Cycle styles:** short **tap** on the glass (release to advance) or serial **`n`**, **`N`**, **CR/LF**. Debounce ~400 ms between touch advances.
 

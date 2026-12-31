@@ -2041,24 +2041,16 @@ static void sticker_eyes(const FxFrame& f, float open_left, float open_right, fl
   }
 }
 
-static constexpr float kStrobeS = 0.125f;  // eight flashes per second
-
 static void sticker_begin(const FxFrame& f, bool black) {
   sticker_prepare();
   const StickerPose pose  = sticker_pose(f.t);
+  // At a drop it gets a hard push, under the strobe of stage.cpp.
   const float       turns = -spin_angle(f.t, sticker_own, true, 2, sticker_next_stop) -
                             s_side * drop_turn(f, 4, 4);
   s_st.sn = (int32_t)lroundf(sinf(turns * 2 * kPi) * 16384);  // the table would jerk
   s_st.cs = (int32_t)lroundf(cosf(turns * 2 * kPi) * 16384);
   glitter_begin(turns + cycle(f.t, 5200), f.t);
   if (black) memset(s_gt.foil, 0, sizeof(s_gt.foil));
-  // At a drop the cat gets a hard push, and the foil behind it is a strobe. The only design that
-  // flashes more than three times per second, on purpose: for less than a second, not more often
-  // than every 5 s (like all of f.hit), and only in the background.
-  if (f.hit > 0 && fmodf(f.drop_s, kStrobeS) < 0.5f * kStrobeS) {
-    const int32_t white = (int32_t)(32 * min(1.0f, 5 * f.hit));
-    for (auto& foil : s_gt.foil) foil = mix(foil, 0xFFFF, white);
-  }
 
   // Both eyes blink together, but wink one at a time.
   const int winks = (s_side < 0) != pose.other ? 0 : 1;
