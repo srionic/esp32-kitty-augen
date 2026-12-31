@@ -1,15 +1,25 @@
 #!/usr/bin/env bash
 # Compile once and update the boards over WiFi.
-#   ./flash_ota.sh [left|right]     (default: both at the same time)
+#   ./flash_ota.sh [left|right] [--profile]     (default: both at the same time)
+# --profile: tools/measure_fps.py then also tells where the time goes. Costs a little speed.
 # The boards must be switched on and in the home network, see README.md.
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./flash_common.sh
 
-case "${1:-both}" in
+OPTIONS=()
+TARGET=both
+for arg in "$@"; do
+  case "$arg" in
+    --profile) OPTIONS=(--build-property compiler.cpp.extra_flags=-DRENDER_PROFILE=1) ;;
+    *)         TARGET="$arg" ;;
+  esac
+done
+
+case "$TARGET" in
   both)       SIDES=(left right) ;;
-  left|right) SIDES=("$1") ;;
-  *) echo "Usage: $0 [left|right]" >&2; exit 2 ;;
+  left|right) SIDES=("$TARGET") ;;
+  *) echo "Usage: $0 [left|right] [--profile]" >&2; exit 2 ;;
 esac
 
 # Firmware without the WiFi password would lock us out until the next USB flash.
@@ -22,7 +32,7 @@ OTA_PASSWORD=$(sed -n 's/^#define WIFI_OTA_PASSWORD *"\(.*\)".*/\1/p' wifi_secre
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 stage_sketch
-compile_sketch --output-dir "$OUT"
+compile_sketch ${OPTIONS[@]+"${OPTIONS[@]}"} --output-dir "$OUT"
 CORE=$(arduino-cli compile --fqbn "$FQBN" --show-properties=expanded "$SKETCH" |
        sed -n 's/^runtime\.platform\.path=//p')
 

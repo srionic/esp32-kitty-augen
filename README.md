@@ -10,7 +10,7 @@ This repository previously targeted two 1.28" GC9A01 TFTs driven by an ESP32-WRO
 
 - Renders **one eye** per 466×466 AMOLED. The MAC address selects the side at boot. The renderer enlarges 240×240 and 320×320 designs by nearest neighbour. The `aurora` and `dragon_awakening` designs draw directly at 466×466.
 - Autonomous eye motion, autoblink, eyelid tracking, autonomous iris scaling — all preserved from the original.
-- **Runtime eye gallery:** six photorealistic 240² cat eyes baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`) and twenty computed designs. **Swipe** horizontally across the panel (CST9217) or send **`n`** on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
+- **Runtime eye gallery:** six photorealistic 240² cat eyes baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`) and twenty-five computed designs. **Swipe** horizontally across the panel (CST9217) or send **`n`** on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
 - **v2b:** Pixels leave the MCU through a **second `spi_device_handle_t`** on `SPI2_HOST` (DMA queue + ping-pong buffers in `display_async.cpp`), while `Arduino_CO5300` / `Arduino_ESP32QSPI` keep the cold path (`setAddrWindow`, init, `fillScreen`, brightness). The library bus is opened for sharing (`is_shared_interface=true`). See `docs/superpowers/specs/2026-04-19-v2b-async-qspi-design.md`.
 - **Frame rate** on the almond eyes is about 41 FPS. See [Performance](#performance) for the other measurements.
 
@@ -82,7 +82,7 @@ After that `./flash_ota.sh` updates both boards while they are switched on at ho
 - **Away from home** nothing changes. The boards listen for the network for a quarter of a second once a minute, only on their own channel, so the pair sync goes on. Back at home they connect by themselves within about a minute.
 - **An interrupted update** leaves the old firmware running.
 - **Broken firmware** is undone: if the new one crashes, is switched off or does not reach the network within two minutes after its first start, the board returns to the previous one.
-- **USB is still needed** for the serial log, and after flashing a branch without these updates. Flashing such a branch over USB also brings back the old partitions.
+- **USB is still needed** for the full serial log (the frame rate also comes over WiFi, see [Performance](#performance)), and after flashing a branch without these updates. Flashing such a branch over USB also brings back the old partitions.
 
 Expected serial output at 115200:
 
@@ -271,12 +271,12 @@ All eyes except `bpm` follow what the microphones hear (`dance.cpp`). Without mu
 
 | In the music | What the eyes do |
 |---|---|
-| Every beat | A small pulse of size and pupil, never of brightness |
+| Every beat | A small pulse of size and pupil, never of brightness (except `ping_pong`) |
 | The 1 of every bar | A stronger pulse, computed designs move on faster for a moment, and the gaze goes to its next place, where it stays for the bar |
 | Bars 4 and 8 of the phrase | A step on each of the four beats: once around; left, right, middle, eyes shut. They open on the 1. Every second phrase is mirrored |
 | No kick | The pulse stops after three beats. Then everything gets slower and darker, a little at first, a lot from 16 beats on. A touch ends that for six seconds |
-| Kick back after 6 to 13 beats | Back to normal, with a small push |
-| **Drop:** kick back after 14 beats or more | Lights up once, zooms in and moves strongly, each style in its own way; strong pulses for eight beats |
+| Kick back after 3 to 13 beats | A small drop: the same as below, but less of it, the more the longer the kick was missing (20 % after 3 beats, 50 % after 8, 80 % after 13) |
+| **Drop:** kick back after 14 beats or more | Lights up once, zooms in and moves strongly, each style in its own way; strong pulses for eight beats. This is the most there is |
 
 **Real eyes** (photorealistic, `glitch_almond`, `dragon_awakening`) also look sleepy without a kick: the lids sink to about two thirds, they never close, not even to blink. The other styles have no lids.
 
@@ -304,15 +304,65 @@ What a style does by itself, made from its own shapes (`FxFrame::calm`, `hit`, `
 | `dmt` | Slower, darker | A jump to full speed, with a white light from the depth |
 | `liquid_chrome` | Slower, darker | The metal bursts, flies apart and flows together again |
 
+#### Eyes made for the count
+
+Five styles know where they are in the phrase of 32 beats (`FxFrame::count`), so their figures arrive on the beat and both eyes agree. Without music the count goes on quietly by itself.
+
+| Style | Beat | 4 beats | 8 beats | 16 beats | Drop |
+|---|---|---|---|---|---|
+| `equalizer` | The bass shoots up, the push runs on to the highs | A quarter turn | Next colors | Turns the other way | All LEDs white, then neon rings race outwards |
+| `alice_vortex` | A jolt forwards | The hole opens on the 1 | The twist swings over and back | Turns the other way | The tiles smear into a neon spiral |
+| `event_horizon` | The hole swells | A wave of light runs out on the 1 | The disk tilts around | Gold, then violet | The hole collapses and explodes with a shock front, then grows again. Before that, in the break, it eats most of the disk |
+| `ping_pong` | One flash | Both eyes on the 1, then left, right, left; in the next bar right, left, right | Next shape | | Both stay lit, neon rings race out of them |
+| `scope` | A wave kicks out from the middle | Strongest on the 1 | Level, tilted, doubled and mirrored, tilted the other way | Green, then cyan | Bursts into five neon lines that find together again |
+
+After a small drop they do less of the same; in `alice_vortex` the tiles then stay and only glow in neon.
+
+In the last bar of a phrase all of them build up tension and let go on the 1. `make -C sim beats` starts the simulator in the demo, on `scope`; `←` shows the others.
+
+`ping_pong` is the one style that gets brighter on the beat. That is one flash per beat for both eyes together, at most 2.5 per second at 152 BPM, the fastest tempo that is recognized, and never two within 350 ms.
+
+The level of the bands (`stage_levels()`) comes from each eye's own microphones: it only sets sizes, so small differences do not matter. Everything else follows the left eye.
+
 All others, and most of these too, get their own colors as neon at the drop: brighter, and white where there is no more room (`stage_line()`).
+
+**Small drops** (`Dance::force_of()`, `FxFrame::force`) turn less far, light up less and swell less. `disco` and `tunnel` show all of their neon, but not for as long, because half the neon would flicker. `acid`, `disco_grin` and `sticker` do not whirl around several times: the first two swing out and back, the sticker turns once and has no strobe. A small one within five seconds after another drop only gives the zoom and the stronger pulses. A gap below three beats is not noticed.
+
+**In step with the bars.** What a style does by itself now and then lands on the 1 of a bar, so it fits the phrases of the music:
+
+| Style | Every beat or bar (4 beats) | Every 8 beats | Every 16 beats | Every 32 beats |
+|---|---|---|---|---|
+| `glitch_almond` | | Short burst of errors | | Longer burst through beats 31 and 32 |
+| `disco` | Spots change their color on the 1 | | The spots sweep once, some in 32 | |
+| `laser` | The fan opens on the 1, closes until the next one, and its colors move on | | | |
+| `tunnel` | One frame per beat | New shape | | Twists one way and back |
+| `hypno` | The center swells every 2 beats | Runs backwards for so long, once in 32 | | |
+| `symbols` | | Flips, the next symbol lands on the 1 | | |
+| `kaleido` | | | The pieces tumble into another pattern | |
+| `vinyl` | One turn per bar | | Scratched for a bar, back and forth on each beat | |
+| `sticker` | A star on the 1; turns start on beat 4 and end on a 1 | | | |
+| `trippy` | | New pupils | A twist or only the grin, in turn | |
+| `disco_grin` | Rocks once per bar | | | Pulls on beats 9, 11 and 13, the ball is free from 17 to 27, then it bites shut |
+| `cat_tunnel` | | | The next cat | |
+| `kitties` | One ring per beat, heads lean on 2 and 4 | | | A swirl or only the grins, in turn |
+| `aurora` | | | New shape | |
+| `liquid_chrome` | | Leaps apart a little | | |
+| `dragon_awakening` | | The slit opens and closes | The fire flares up | |
+| `storm` | Lightning on the 1, in turns left and right, the other eye half a beat later | | | |
+| `dmt` | | | The tunnel bends to one side and back | |
+| `plasma` | | | The core sends out its shock front | |
+
+The baked cat eyes only have the gaze, pupil and lids from the table at the top, and `acid` just flows with the tempo: more would look restless.
+
+There are two clocks for this, both the same on both eyes. `FxFrame::song` is the musical time: 500 ms per beat whatever the tempo, and a phrase begins at every multiple of 16 s, so `song % 4000 == 0` is the 1 of every second bar (`landing()`, `stepped()` and `planned()` in `fx_eyes.cpp`). After a break, or when the 1 turns out to be somewhere else, it hurries or waits until it fits again; after a drop that takes up to 11 beats, hidden in the rush. `FxFrame::t` is for everything that flows. It also goes with the tempo, but only keeps in step with the single bar, so use periods of 500, 1000 or 2000 ms there. Without music both simply run on, as at 120 BPM.
 
 Until the 1 of the phrase is known (about a minute), the gaze only goes from side to side, bar by bar.
 
 **The left eye leads.** It sends the beat, the missing kick, the drop and the clock of the designs (`EYE_SYNC_TYPE_MUSIC`), so both eyes do the same. If the right eye hears nothing from it for 1.5 s, it uses its own microphones.
 
-**Flash limit:** a drop lights up once, and not again within five seconds. Some designs would flash too often if they sped up at a drop, so `speed_of()` in `stage.cpp` holds them back. `make -C sim check-dance` renders every eye through eight drops, counts the changes of light and fails above three flashes per second. Run it after every change to a design or to the choreography; it takes about two minutes.
+**Flash limit:** a drop, small or not, lights up once, and not again within five seconds. Some designs would flash too often if they sped up at a drop, so `speed_of()` in `stage.cpp` holds them back. `make -C sim check-dance` renders every eye through eight drops and seven small ones each after 4 and 8 beats, counts the changes of light and fails above three flashes per second. It also checks that both clocks are in step with the beat. `SIM_BPM=150` plays faster music, for the simulator too. Run it after every change to a design or to the choreography; it takes about three minutes.
 
-`BEAT-MODUS` in the [settings menu](#settings-menu) switches all this off and on, `EYE_MUSIC_DANCE` in `config.h` sets how it starts. **Demo without music:** set `BEAT-MODUS` to `DEMO`, send `d` over serial, or run `make -C sim demo`. `MUSIC_DANCE 0` leaves the code out. In the simulator, `b` starts a full break and `d` makes a drop, both at once, `k` switches the kick off and on, `m` skips to the next pause or drop. Not yet tried on a board.
+`BEAT-MODUS` in the [settings menu](#settings-menu) switches all this off and on, `EYE_MUSIC_DANCE` in `config.h` sets how it starts. **Demo without music:** set `BEAT-MODUS` to `DEMO`, send `d` over serial, or run `make -C sim demo`. `MUSIC_DANCE 0` leaves the code out. In the simulator, `b` starts a full break and `d` makes a drop, both at once, `k` switches the kick off and on, `m` skips to the next pause (4, 8 or 32 beats) or its end. Not yet tried on a board.
 
 ### Computed eyes
 
@@ -336,6 +386,11 @@ The computed designs follow the baked eyes in the gallery. They use the shared c
 | `disco_grin` | The cat of the sticker with a mirror ball in its mouth, its tiles look like teeth. Every 24 seconds it tears the mouth open, further with every jerk, until only the ball is left and turns for about 8 seconds; then the mouth snaps shut and the cat winks. Colored stars twinkle around it; can be turned by touch |
 | `cat_tunnel` | Endless dive into the eye of the Grinsekatze: in the pupil sits the next cat in another color, and so on. The grins glitter like that of `sticker`; the eyes have the iris of `amber_almond` in dark anthracite (`kIrisLight` sets how dark). Seven seconds from cat to cat, straight ahead at a steady speed. The left display dives into the left eye, the right one into the right eye; turns only by touch |
 | `kitties` | About a hundred small cats, filled with neon colors and with the faces cut out, stream out of a pointed slit pupil in rings of the same shape and grow on the way, without end, in two rainbow arms. Neighboring rings turn against each other, the heads sway, single cats wink, some have hearts or crosses for eyes, and all close their eyes when the big eye blinks: a black lid comes down from above, a bit slower than for the other eyes. Every 14 seconds something bigger, in turn: a swirl, or the cats fade ring by ring while their eyes and grins light up. A finger turns them around the pupil |
+| `equalizer` | The sound as 48 bars of LEDs around the pupil, bass on one side, highs on the other. Peaks stay a moment. Made for music, see [Eyes made for the count](#eyes-made-for-the-count) |
+| `alice_vortex` | Endless twisted chessboard that falls into the pupil; the two eyes twist against each other |
+| `event_horizon` | A black hole in a tilted glowing disk; the streaks move faster the closer they are |
+| `ping_pong` | Flashes that jump from eye to eye. Without music a glowing ball goes to and fro between them |
+| `scope` | Green line of an oscilloscope with an echo, bent by the four frequency bands |
 | `aurora` | Mirrored cyan and pink ribbons unfold into a five-petal rosette and a green and violet cat eye over a 24-second loop. Turn either display by touch. |
 
 `fx_aurora.cpp` rasterizes antialiased filaments and stars at native resolution in strips of 12 lines, one strip per core. Only the diffuse glow uses a coarser grid, sampled every eight pixels. The two layers share an RGB565 mixing table. Everything fits in the existing FX scratch buffer.
@@ -388,7 +443,7 @@ There is no pressure sensor, so "resting" means time: effects are at their full 
 |----------------------------|------|
 | cheshire_almond, amber_almond, emerald_almond, ember_almond | `data/*AlmondEye.h` (generated, 240²) |
 | cheshire, amber | `data/cheshireEye.h`, `data/amberEye.h` (generated, 240²) |
-| glitch_almond, disco, laser, tunnel, hypno, symbols, kaleido, vinyl, acid, sticker, trippy, disco_grin, cat_tunnel, kitties | `fx_eyes.cpp` (computed, see above) |
+| glitch_almond, disco, laser, tunnel, hypno, symbols, kaleido, vinyl, acid, sticker, trippy, disco_grin, cat_tunnel, kitties, equalizer, alice_vortex, event_horizon, ping_pong, scope | `fx_eyes.cpp` (computed, see above) |
 | aurora | `fx_aurora.cpp` (computed, 466²) |
 | liquid_chrome, dragon_awakening, storm, dmt, plasma | `fx_show.cpp` and the tables from `tools/make_show.py` |
 | bpm | `fx_music.cpp`, no eye, see [Music view](#music-view) |
@@ -508,6 +563,11 @@ Measured on the left board (2026-12-30) with `RENDER_PROFILE` 1, 5 seconds per e
 | `disco_grin` | 25.1 FPS | **34.5 FPS** | 31.1 ms | 3.1 ms | 28.1 ms |
 | `cat_tunnel` | 20.7 FPS | **29.2 FPS** | 45.9 ms | 2.2 ms | 37.5 ms |
 | `kitties` | 19.2 FPS | **25.4 FPS** | 42.3 ms | 11.4 ms | 32.1 ms |
+| `equalizer` | – | **40.2 FPS** | 26.6 ms | 1.1 ms | – |
+| `alice_vortex` | – | **36.9 FPS** | 29.9 ms | 3.3 ms | – |
+| `event_horizon` | – | **33.7 FPS** | 35.4 ms | 5 to 8 ms | – |
+| `ping_pong` | – | **40.0 FPS** | 32.5 ms | 1.2 ms | – |
+| `scope` | – | **26.9 FPS** | 48.2 ms | 8 to 10 ms | – |
 | `aurora` | 14.0 FPS | **18.8 FPS** | 55.7 ms | 8.8 ms | 52.2 ms |
 | `liquid_chrome` | 16.8 FPS | **20.6 FPS** | 53.2 ms | 23.7 ms | 25.9 ms |
 | `dragon_awakening` | 16.4 FPS | **25.5 FPS** | 42.3 ms | 2.8 ms | 48.1 ms |
@@ -516,11 +576,15 @@ Measured on the left board (2026-12-30) with `RENDER_PROFILE` 1, 5 seconds per e
 | `plasma` | 20.8 FPS | **23.8 FPS** | 43.5 ms | 17.7 ms | 16.2 ms |
 | `bpm` | – | **40.6 FPS** | 26.2 ms | – | – |
 
+`equalizer` to `scope` were measured on 2026-12-31 over WiFi on the right board, while it listened and played the demo; `cheshire_almond` had 35.7 FPS then.
+
 `aurora`, `plasma` and `storm` draw 12 lines ahead into a strip. Each core has its own strip and gets the lines in blocks of that size (`fx_block_lines()`). Their times for one core are from before, with strips of 24 lines. `disco_grin` and `cat_tunnel` vary by about 5 FPS with the picture.
 
 **Listening** ([music view](#music-view)) is not in this table, except for `bpm`. While music plays it takes 11 to 15 % of the core that shares the rendering, whatever style is shown: 1 to 3 FPS less, for example 41.4 → 39.9 with `cheshire_almond` and 35.0 → 32.0 with `trippy`. Single pictures hardly get slower. In silence it takes 7 %. Measured on 2026-12-31 with a beat made up inside the firmware. `dmt` has been reworked since the table: 19.4 FPS, 17.9 while listening.
 
-The buffer for finished lines holds three blocks. With it, 20 KB of internal RAM are free while WiFi and the pair sync run (19 KB at the lowest; 39 KB before these blocks). Listening leaves 13 KB of them (12 KB at the lowest, in five minutes through all styles). If that gets too tight, `RENDER_STRIP_LINES` 8 saves 11 KB and costs some speed.
+The buffer for finished lines holds three blocks. With it, 20 KB of internal RAM are free while WiFi and the pair sync run (19 KB at the lowest; 39 KB before these blocks). Listening takes 7 KB of them. If RAM gets too tight, `RENDER_STRIP_LINES` 8 saves 11 KB and costs some speed.
+
+**Free internal RAM:** 39 KB at the lowest, in six minutes through all styles with WiFi, pair sync and listening (2026-12-31). Until then it was 8 KB, and less after a while: with 2 to 3 KB a board stayed in the network but answered neither pings nor updates for minutes. So the tables that only one or two designs need share their memory (`s_own` in `fx_eyes.cpp`), as the large ones already did (`s_mem`). New designs should put theirs there, too. `tools/measure_fps.py` shows the lowest value since the start.
 
 `kaleido`, `acid` and `liquid_chrome` are limited by their prepare step. Selecting `symbols` or `vinyl` takes one slow frame (about 130 and 75 ms), because their tables are computed then. `glitch_almond` keeps its iris in PSRAM (161 KB).
 
@@ -532,7 +596,8 @@ Where the time goes with `cheshire_almond`, in ms per frame ("before" is commit 
 | One core | 20.8 | 5.1 | 2.2 | 0.6 | 0.9 | 29.7 |
 | Both cores | 0.9 | 5.1 | 1.1 | 16.1 | 1.0 | 24.1 |
 
-- **To measure:** add `--build-property compiler.cpp.extra_flags=-DRENDER_PROFILE=1` to `arduino-cli compile`. Each `FPS=` line then lists the phases (`render`: until the next line was ready), and serial `n` switches the eye at once.
+- **To measure:** `python3 tools/measure_fps.py ping_pong scope` over WiFi, without a cable. It shows each eye on both displays for 20 seconds, with the demo of the music, and prints frame rate, slowest frame, free internal RAM and the signal of the router and of the other board. The board answers on UDP port 4210 (`perf_remote.cpp`), always and without a password: in the home network anybody could change the eye that way, but nothing more.
+- **Where the time goes:** `./flash_ota.sh --profile` builds with `RENDER_PROFILE 1`. Each `FPS=` line then lists the phases (`render`: until the next line was ready), and serial `n` switches the eye at once. Flash without it afterwards.
 - **To check that a change keeps the picture:** `sim/compare_pixels.sh [REF]` renders a sequence of frames with the working tree and with an older commit, for all eyes, both sides and both settings of `DISPLAY_ROTATE_CCW90`, and compares every pixel. A second thread helps with the lines, like the second core.
 - **To replace the enlarging:** `scaleLine()` in `eye_functions.cpp` turns one rendered line into one panel row; `emitLine()` repeats rows.
 - **Lower limit:** the transfer alone takes about 22 ms, so more than about 40 FPS needs a faster bus.

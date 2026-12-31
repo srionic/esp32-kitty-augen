@@ -58,6 +58,12 @@ FX: list[tuple[str, str]] = [
     ("disco_grin", "FX_DISCO_GRIN"),
     ("cat_tunnel", "FX_CAT_TUNNEL"),
     ("kitties", "FX_KITTIES"),
+    # These need music, see "Moving to the music" in README.md.
+    ("equalizer", "FX_EQUALIZER"),
+    ("alice_vortex", "FX_VORTEX"),
+    ("event_horizon", "FX_HORIZON"),
+    ("ping_pong", "FX_PING_PONG"),
+    ("scope", "FX_SCOPE"),
     ("aurora", "FX_AURORA"),
     # A left swipe from the boot eye visits these in reverse order.
     ("liquid_chrome", "FX_CHROME"),

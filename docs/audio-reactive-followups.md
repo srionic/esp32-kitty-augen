@@ -59,8 +59,8 @@ Done when: at real volume the kick is detected reliably, and the frame rate hard
 - [x] The tempo update took 16 ms in one piece and made pictures stutter; it is spread over 24
       blocks now
 - [x] Let the designs follow the beat grid; single kicks are reported wrongly too often
-- [ ] One small set of values for the designs, for example in `FxFrame`: bass, mids, highs, beat
-      (time since the last kick), a few spectrum bands, "is there music"
+- [x] One small set of values for the designs in `FxFrame`: place in the phrase (`count`), is there a
+      kick (`groove`), the four bands (`level`)
 - [x] The left board sends the values to the other over ESP-NOW. Two microphones would
       hear slightly different things and the eyes would drift apart. It is
       `EYE_SYNC_TYPE_MUSIC`
@@ -70,9 +70,9 @@ Done when: at real volume the kick is detected reliably, and the frame rate hard
 Note: designs are currently a pure function of the shared clock and the gaze. Sound is the first
 input that is not, so both eyes must get it from the same source.
 
-## 3. Build the two missing designs
+## 3. Build the missing designs
 
-- [ ] **Equalizer-Iris**: spectrum as bars around the pupil. Without music a calm wave runs
+- [x] **Equalizer-Iris**: spectrum as bars around the pupil. Without music a calm wave runs
       through the bars, so that it looks intended and not like a wrong beat
 - [ ] **Bass-Pupille**: neon cat eye whose pupil jumps open on the kick, with a ring running
       outwards. Without music the pupil slowly widens and narrows and twitches now and then
@@ -81,8 +81,10 @@ Drafts of both: [`ideas-preview.html`](eye-designs/ideas-preview.html).
 
 ## 4. Make existing designs react, where it helps
 
-General mapping: kick = size and movement, mids = color, hi-hats = sparkle. Suggestions, best
-effect first:
+General mapping: kick = size and movement, mids = color, hi-hats = sparkle. Since 2026-12-31
+the movements of all designs are in step with beats, bars and phrases, see
+[Moving to the music](../README.md#moving-to-the-music). What is left of these suggestions is what
+needs the single bands (bass, hi-hats). Best effect first:
 
 | Design | Reaction |
 |--------|----------|
@@ -106,5 +108,5 @@ Leave the photorealistic cat eyes alone, at most the pupil could follow the bass
 Across all designs:
 
 - [x] **Drop:** after a quiet break the eyes close and tear open at the drop
-- [ ] **Drop:** with a new design
+- [x] **Drop:** with a new design: `equalizer`, `alice_vortex`, `event_horizon`, `ping_pong`, `scope`
 - [ ] **Silence:** without music the cat gets sleepy and blinks slowly

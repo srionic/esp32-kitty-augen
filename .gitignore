@@ -3,7 +3,7 @@
 .claude/
 /build/
 sim/build/
-sim/build-san/
+sim/build-*/
 eyesim.bmp
 tools/mic_test/build/
 tools/mic_test/recordings/

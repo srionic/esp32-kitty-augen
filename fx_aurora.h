@@ -4,7 +4,7 @@
 #include "render_cores.h"
 
 struct Aurora {
-  void begin(uint32_t t, bool column, int side, float turns, const int16_t (&sine)[1024]);
+  void begin(uint32_t t, uint32_t song, bool column, int side, float turns, const int16_t (&sine)[1024]);
   void render(int index, uint16_t* out, int core);
 
  private:

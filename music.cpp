@@ -184,7 +184,10 @@ void music_get(MusicState* out) {
 // the end of the second, and the whole last one, so that the first one starts with a drop.
 static const uint32_t kRound = 128;
 static const struct { uint32_t from, to; } k_gaps[] = {{28, 32}, {56, 64}, {96, 128}};
-static const float kBeatMs = 60000 / 126.0f;
+#ifndef SIM_BPM  // make -C sim SIM_BPM=150
+#define SIM_BPM 126
+#endif
+static const float kBeatMs = 60000.0f / SIM_BPM;
 
 // So many times the user asked for the next gap or its end (sim/board.cpp).
 __attribute__((weak)) uint32_t sim_music_skips(void) { return 0; }
@@ -259,7 +262,7 @@ void music_get(MusicState* out) {
   }
   *out = {};
   out->beat.locked      = n >= 8;
-  out->beat.bpm         = 126;
+  out->beat.bpm         = SIM_BPM;
   out->beat.confidence  = 0.97f;
   out->beat.phase       = phase;
   out->beats            = n;

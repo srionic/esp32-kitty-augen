@@ -20,9 +20,16 @@ const DancePose& stage_pose(void);
  *  the dancing is switched off. */
 const DanceCue& stage_heard(void);
 
+/** How loud the four bands are, bass to highs (BeatBand), 0 .. 1. Every eye hears them for itself:
+ *  they only size things, so it does not matter that the two differ a little. */
+const float* stage_levels(void);
+
 /** The clock of the computed designs, ms: eye_sync_clock_ms(), but it goes slower while the eyes
  *  are calm and faster after a drop. The same on both boards, and never backwards. */
 uint32_t stage_clock_ms(void);
+
+/** Musical time, for what the designs do now and then: DancePose::song. */
+uint32_t stage_song_ms(void);
 
 /** True for the styles that show an eye: only they look sleepy. */
 bool stage_real_eye(uint8_t fx);
