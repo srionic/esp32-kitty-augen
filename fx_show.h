@@ -42,14 +42,15 @@ struct Show {
     int16_t twist[Radii], depth[Radii], warp[1024];
     uint8_t blur[Radii], shade[Rim];
     uint16_t gold[Rim][64];
-    bool lens;
+    bool lens, blaze;
+    uint16_t light[Radii];  // of a drop, by the distance from the middle
     struct Motion { float pull, speed, travel; };
     Motion start;
     bool held;
     uint32_t since, last;
     float aimX, aimY;
     Motion at(uint32_t t) const;
-    void begin(uint32_t t, const FxContacts& fingers);
+    void begin(const FxFrame& f, const FxContacts& fingers);
     void render(bool column, int index, uint16_t* out);
   };
   struct Dragon {
@@ -57,6 +58,8 @@ struct Show {
     int16_t pupil[Size], tex[Size], heat[Size], lid[Size];
     uint16_t colors[512];
     int cx, cy, dx, dy;
+    int16_t fireWave[256];  // the fire of a drop, by the distance from the slit
+    bool blast;
     uint32_t blinkStart;
     bool blinking;
     float lidOpening(const FxFrame& f);
@@ -67,7 +70,7 @@ struct Show {
     struct Normal { int16_t x, y, d; };
     static constexpr int Grid = N / 4 + 1;
     Normal field[Grid * Grid];
-    void begin(uint32_t t);
+    void begin(const FxFrame& f);
     void render(bool column, int index, uint16_t* out);
   };
   union {

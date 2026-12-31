@@ -103,15 +103,17 @@ static bool real_eye(uint8_t fx) { return fx == FX_NONE || fx == FX_GLITCH_ALMON
 
 // These light up at a drop in a way of their own (FxFrame::hit).
 static bool own_light(uint8_t fx) {
-  return fx == FX_DISCO || fx == FX_TUNNEL || fx == FX_HYPNO || fx == FX_PLASMA || fx == FX_STORM;
+  return fx == FX_DISCO || fx == FX_TUNNEL || fx == FX_HYPNO || fx == FX_KALEIDO || fx == FX_PLASMA || fx == FX_STORM;
 }
 
 [[maybe_unused]] static void prepare_lines(const EyeRuntime* eye) {
   const bool  real  = real_eye(eye->fx);
   const float dark  = eye->fx == FX_DISCO ? 0 : real ? 0.22f : 0.5f;  // the ball goes dark by itself
-  const float flash = own_light(eye->fx) ? 0 : s_pose.flash;
+  const bool  own   = own_light(eye->fx);
+  const float flash = own ? 0 : s_pose.flash;
+  const float calm  = s_pose.calm * (own ? 1 - s_pose.flash : 1);  // their light starts at once
   s_draw.lids = eye->fx && real ? s_pose.lids : 1;  // the photorealistic ones have lids of their own
-  s_draw.gain = (int32_t)lroundf(256 * (1 - dark * s_pose.calm + 2.0f * flash));
+  s_draw.gain = (int32_t)lroundf(256 * (1 - dark * calm + 2.0f * flash));
   s_draw.on   = abs(s_draw.gain - 256) > 3 || s_draw.lids < 0.995f;
 }
 
@@ -144,6 +146,8 @@ static float speed_of(uint8_t fx, const DancePose& pose) {
     case FX_KALEIDO:
     case FX_PLASMA:
       return pose.speed(0.3f, 1.4f);
+    case FX_CHROME:           // bursts at the drop
+      return pose.speed(0.3f, 2.5f);
     default:
       return pose.speed(0.3f, 4);
   }

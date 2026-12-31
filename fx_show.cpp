@@ -28,6 +28,10 @@ float smooth(float x) {
   x = max(0.f, min(1.f, x));
   return x * x * (3 - 2 * x);
 }
+// Up within rise seconds, then slowly back, over after all seconds. Exactly 0 without a drop.
+float burst(const FxFrame& f, float rise, float all) {
+  return f.drop_s < all ? smooth(f.drop_s / rise) * (1 - smooth((f.drop_s - rise) / (all - rise))) : 0;
+}
 float noise(uint32_t seed) {
   seed ^= seed >> 16;
   seed *= 0x7feb352du;
@@ -146,11 +150,19 @@ void Show::Electric::plasma(const FxFrame& f, const FxContacts& fingers) {
   }
   // An imploding core releases a shock front once per cycle.
   const float radius = 200 * smooth(drop ? f.drop_s / .7f : (charge - .82f) * 6);
+  // At a drop the core swells to a big white ball that wobbles while it shrinks again.
+  const float ball = 84 * burst(f, .13f, 2.6f);
+  float wobble[Grid];
+  if (ball > 0) for (int i = 0; i < Grid; i++) wobble[i] = wave(i * .037f + 2 * flow);
   for (int y = 0; y < Grid; y++) for (int x = 0; x < Grid; x++) {
     const float dx = x * 4 - 159.5f, dy = y * 4 - 159.5f;
     const float r = sqrtf(dx * dx + dy * dy), d = (r - radius) / 5;
     glow[y * Grid + x] += (uint16_t)((1650 + 3500 * fire) / (1 + r * r * .011f) +
                                      1350 * fire / (1 + d * d));
+    if (ball > 0) {
+      const float edge = ball * (1 + .09f * wobble[x] * wobble[Grid - 1 - y]) - r;
+      glow[y * Grid + x] += (uint16_t)(1500 * smooth(.5f + edge / 30));
+    }
   }
 }
 
@@ -165,17 +177,17 @@ void Show::Electric::storm(const FxFrame& f, int side) {
   // Calm before the storm, then the drop strikes both eyes at once. A strike that would have
   // come at the same time is left out.
   float power0 = max(0.f, 1 - 1.6f * f.calm);
-  if (f.drop_s < 1.56f) {
+  const bool drop = f.drop_s < 1.56f;
+  if (drop) {
     ms = (int)(f.drop_s * 1000);
     power0 = 1.7f;
   } else if (f.drop_s * 1000 < ms + 1560) {
     ms = -1;
   }
-  const uint32_t seed = 391 * event + (side < 0 ? 7919 : 0);
   const float pulse = ms < 0 ? 0.f : smooth(ms / 120.f) * expf(-ms / 510.f);
   const float echo = smooth((ms - 300) / 95.f) * smooth((820 - ms) / 425.f);
   const float energy = (pulse + .35f * echo) * power0;
-  sky = 96 + (int)(84 * energy + 18 * wave(cycle(t, 4800)));
+  sky = 96 + (int)((drop ? 330 : 84) * energy + 18 * wave(cycle(t, 4800)));  // a drop lights up all clouds
   const float flow = cycle(t, 18100);
   for (int i = 0; i < N; i++) {
     cloudX[i] = 32 + (int)(21 * wave(flow) + 6 * wave(i * .004f + 2 * flow));
@@ -186,33 +198,37 @@ void Show::Electric::storm(const FxFrame& f, int side) {
     colors[i] = rgb(67 * v * v + 18 * v, 53 * v * v + 36 * v, 194 * v);
   }
   if (ms < 0 || ms > 1560 || energy <= 0) return;
-  // Both ends meet the inner rim at the same height.
-  const Pt center = {-163, 42 * noise(event + 11)};
-  const Pt outer = {134 + 24 * noise(seed), 137 * noise(seed + 13)};
-  Pt path[129];
-  path[0] = firstEye ? outer : center;
-  path[128] = firstEye ? center : outer;
-  for (int step = 64; step; step /= 2) {
-    const float spread = 1.65f * powf(step, .84f);
-    for (int k = step; k < 128; k += 2 * step) {
-      const Pt a = path[k - step], b = path[k + step];
-      path[k] = {(a.x + b.x) * .5f + spread * noise(seed + k),
-                 (a.y + b.y) * .5f + 1.6f * spread * noise(seed + k + 257)};
+  // Both ends meet the inner rim at the same height. A drop is three bolts side by side.
+  for (int bolt = 0; bolt < (drop ? 3 : 1); bolt++) {
+    const uint32_t seed = 391 * event + (side < 0 ? 7919 : 0) + 50021 * bolt;
+    const float shift = bolt == 1 ? -88 : bolt == 2 ? 88 : 0;
+    const Pt center = {-163, 42 * noise(event + 11) + shift};
+    const Pt outer = {134 + 24 * noise(seed), bolt ? .4f * shift + 60 * noise(seed + 13) : 137 * noise(seed + 13)};
+    Pt path[129];
+    path[0] = firstEye ? outer : center;
+    path[128] = firstEye ? center : outer;
+    for (int step = 64; step; step /= 2) {
+      const float spread = 1.65f * powf(step, .84f);
+      for (int k = step; k < 128; k += 2 * step) {
+        const Pt a = path[k - step], b = path[k + step];
+        path[k] = {(a.x + b.x) * .5f + spread * noise(seed + k),
+                   (a.y + b.y) * .5f + 1.6f * spread * noise(seed + k + 257)};
+      }
     }
-  }
-  const int head = min(128, ms * 128 / 230);
-  for (int k = 1; k <= head; k++) {
-    const float power = (430 + 130 * noise(seed + k)) * energy;
-    arc(path[k-1], path[k], power);
-    if (k % 6) continue;
-    Pt p = path[k];
-    const float dx = noise(seed + k + 151), dy = noise(seed + k + 321);
-    for (int j = 0; j < min(36, head - k); j++) {
-      const uint32_t key = seed + 71 * k + j;
-      const Pt q = {p.x + dx * 3 + noise(key) * 2.8f,
-                    p.y + dy * 3 + noise(key + 4096) * 2.8f};
-      arc(p, q, power * (36 - j) / 85);
-      p = q;
+    const int head = min(128, ms * 128 / (drop ? 90 : 230));
+    for (int k = 1; k <= head; k++) {
+      const float power = (430 + 130 * noise(seed + k)) * energy;
+      arc(path[k-1], path[k], power);
+      if (k % (bolt ? 9 : 6)) continue;
+      Pt p = path[k];
+      const float dx = noise(seed + k + 151), dy = noise(seed + k + 321);
+      for (int j = 0; j < min(36, head - k); j++) {
+        const uint32_t key = seed + 71 * k + j;
+        const Pt q = {p.x + dx * 3 + noise(key) * 2.8f,
+                      p.y + dy * 3 + noise(key + 4096) * 2.8f};
+        arc(p, q, power * (36 - j) / 85);
+        p = q;
+      }
     }
   }
 }
@@ -318,7 +334,8 @@ Show::Tunnel::Motion Show::Tunnel::at(uint32_t t) const {
   return {pull, speed, fmodf(start.travel + 4.2f * extra, 5.3f)};
 }
 
-void Show::Tunnel::begin(uint32_t t, const FxContacts& fingers) {
+void Show::Tunnel::begin(const FxFrame& f, const FxContacts& fingers) {
+  const uint32_t t = f.t;
   constexpr float strength = .40f;
   const float ms = max((int32_t)0, (int32_t)(t - last));
   // The shared clock starts over when the left eye does. Go on from the last
@@ -347,16 +364,29 @@ void Show::Tunnel::begin(uint32_t t, const FxContacts& fingers) {
     aimX = mix(aimX, x*scale, ease);
     aimY = mix(aimY, y*scale, ease);
   }
-  const Motion m = at(t);
+  Motion m = at(t);
+  // A drop is a jump to full speed, two whole walls further, with a light from the depth.
+  const float jump = f.drop_s < 3 ? smooth(f.drop_s / .25f) * (1 - smooth((f.drop_s - 1.2f) / 1.8f)) : 0;
   const float focus = smooth(strength / .45f), g = focus*m.pull;
   const float steer = mix(.52f*m.speed, m.pull, focus);
+  if (f.drop_s < 3) {
+    m.speed = max(m.speed, jump);
+    m.travel += 10.6f / 1.975f * (rampArea(f.drop_s, .25f) - rampArea(max(0.f, f.drop_s - 1.2f), 1.8f));
+  }
   const float roll = -cycle(t, 14600), bend = cycle(t, 7300);
-  cx = N/2 + (int)mix(26 * wave(bend), aimX, steer);
-  cy = N/2 + (int)mix(22 * wave(cycle(t, 5300)), aimY, steer);
+  cx = N/2 + (int)(mix(26 * wave(bend), aimX, steer) * (1 - jump));
+  cy = N/2 + (int)(mix(22 * wave(cycle(t, 5300)), aimY, steer) * (1 - jump));
   const float travel = cycle(t, 5300) + m.travel / 5.3f;
   const float throat = 12 + strength*g*(23 - 9*m.speed + 1.6f*wave(cycle(t, 4245)));
   const float span = m.speed*(.4f + .6f*m.speed)*(1 + 4.2f*m.speed)/5.2f;
   lens = g > 0;
+  const float ball = 72 * burst(f, .12f, 2.2f), front = 330 * f.drop_s / .8f;
+  blaze = ball > 0;
+  if (blaze) for (int r = 0; r < Radii; r++) {
+    const float d = (r - front) / 14;
+    const float x = 1.3f * smooth((ball - r) / 70 + .4f) + (f.drop_s < 1 ? 1.2f * f.hit / (1 + d*d) : 0);
+    light[r] = rgb(330 * x, 230 * x * x, 300 * x);
+  }
   float arms[64], rays[64];
   if (lens) for (int a = 0; a < 64; a++) {
     arms[a] = wave(a/32.f);
@@ -433,6 +463,11 @@ void Show::Tunnel::render(bool column, int index, uint16_t* out) {
             min(31, (int)(c&31)+(fire&31));
       }
     }
+    if (blaze) {
+      const int l = light[r];
+      c = min(0xf800, (int)(c&0xf800)+(l&0xf800)) | min(0x07e0, (int)(c&0x07e0)+(l&0x07e0)) |
+          min(31, (int)(c&31)+(l&31));
+    }
     out[i] = c;
   }
 }
@@ -459,7 +494,14 @@ void Show::Dragon::begin(const FxFrame& f, int side) {
   const float fire = cycle(f.t, 6300);
   const float flare = max(smooth((fire - .54f) * 7) * smooth((1 - fire) * 4), f.hit);
   const float open = .5f + .5f * wave(cycle(f.t, 4240));
-  const float width = 11 + 25 * open + 26 * flare + .013f * f.pupil;
+  // At a drop the slit snaps shut to a line, and a wave of fire runs out of it.
+  const float width = mix(11 + 25 * open + 26 * (flare - f.hit) + .013f * f.pupil, 6, f.hit);
+  const float glow = burst(f, .1f, 3);
+  blast = glow > 0;
+  if (blast) for (int i = 0; i < 256; i++) {
+    const float front = 420 * f.drop_s - i;  // so far behind the front
+    fireWave[i] = (int)(glow * (front < 0 ? 0 : 75 + 300 * expf(-front / 50)) * smooth(front / 12));
+  }
   const float opening = lidOpening(f);
   const float lidTop = (Size + 16) * (1 - opening) - 16;
   const float curvature = .0009f * wave(opening * .5f);
@@ -494,7 +536,9 @@ void Show::Dragon::render(bool column, int index, uint16_t* out) {
     if (edge > 0) {
       const int material = dragon_heat[tex[x] * 512 + 256 + y - cy];
       const int ring = max(0, 53 - (edge >> 3));
-      c = colors[material + heat[x] + 30 + ring];
+      int hot = material + heat[x] + 30 + ring;
+      if (blast) hot = min(511, hot + fireWave[min(255, edge >> 4)]);
+      c = colors[hot];
     }
     const int sx = x - dx, sy = y - dy;
     if ((unsigned)(sx + 40) < 80 && (unsigned)(sy + 40) < 80) {
@@ -518,22 +562,26 @@ void Show::Dragon::render(bool column, int index, uint16_t* out) {
 // Fluid metal. Smooth union of moving spheres, projected onto the glass.
 // Evaluate the signed distance and normal at each vertex, then interpolate
 // both for the specular environment lookup. Small satellites break away.
-void Show::Chrome::begin(uint32_t t) {
+void Show::Chrome::begin(const FxFrame& f) {
+  const uint32_t t = f.t;
+  // At a drop the metal bursts: everything flies apart, whirls, and flows together again.
+  const float blast = burst(f, .22f, 3.2f), left = f.drop_s < 3.2f ? 1 - f.drop_s / 3.2f : 0;
+  const float whirl = f.drop_s < 3.2f ? 0.15f * (1 - left*left*left) : 0;
   struct Drop { float x, y, radius, inv; } drops[12];
   const float spin = cycle(t, 12300), flow = cycle(t, 5700);
-  drops[0] = {13 * wave(flow), 13 * wave(spin), 73 + 9 * wave(flow + .25f)};
+  drops[0] = {13 * wave(flow), 13 * wave(spin), 73 + 9 * wave(flow + .25f) - 26 * blast};
   for (int i = 1; i < 12; i++) {
-    const float a = i * .38197f + spin + .033f * wave(i * .15f + flow);
+    const float a = i * .38197f + spin + whirl + .033f * wave(i * .15f + flow);
     const float pulse = wave(i * .37f + flow);
-    const float dist = i < 6 ? 75 + 22 * pulse : 110 + 30 * pulse;
+    const float dist = (i < 6 ? 75 + 22 * pulse : 110 + 30 * pulse) + (i < 6 ? 34 : 20) * blast;
     drops[i] = {dist * wave(a + .25f), dist * wave(a),
-                i < 6 ? 43 + 8 * wave(i * .6f + flow) : 11 + 5 * wave(i * .7f + flow)};
+                i < 6 ? 43 + 8 * wave(i * .6f + flow) : 11 + 5 * wave(i * .7f + flow) + 12 * blast};
   }
   for (auto& p : drops) p.inv = 1.f / p.radius;
   const float curve = .21f + .10f * wave(flow);
-  const float sn = wave(spin), cs = wave(spin + .25f);
+  const float sn = wave(spin + whirl), cs = wave(spin + whirl + .25f);
   float ripple[Grid];
-  for (int i = 0; i < Grid; i++) ripple[i] = wave(i / 37.f + flow);
+  for (int i = 0; i < Grid; i++) ripple[i] = wave(i / 37.f + flow) * (1 + 1.5f * blast);
   for (int y = 0; y < Grid; y++) for (int x = 0; x < Grid; x++) {
     const float u = 4*x - 159.5f + 4 * ripple[y];
     const float v = 4*y - 159.5f + 4 * ripple[x];
@@ -590,7 +638,7 @@ void Show::Chrome::render(bool column, int index, uint16_t* out) {
 
 void Show::begin(uint8_t fx, const FxFrame& f, int side, const FxContacts& fingers, bool firstFrame) {
   mirror = side < 0;
-  if (fx == FX_CHROME) chrome.begin(f.t);
+  if (fx == FX_CHROME) chrome.begin(f);
   if (fx == FX_DRAGON) {
     if (firstFrame) dragon.blinking = false;
     dragon.begin(f, side);
@@ -603,7 +651,7 @@ void Show::begin(uint8_t fx, const FxFrame& f, int side, const FxContacts& finge
       tunnel.start = {};
       tunnel.aimX = tunnel.aimY = 0;
     }
-    tunnel.begin(f.t, fingers);
+    tunnel.begin(f, fingers);
   }
   if (fx == FX_PLASMA || fx == FX_STORM) {
     for (auto& strip : electric.strips) strip.first = -RENDER_STRIP_LINES;  // none

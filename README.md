@@ -271,16 +271,19 @@ What a style does by itself, made from its own shapes (`FxFrame::calm`, `hit`, `
 | Style | No kick | Drop |
 |---|---|---|
 | `disco` | The ball stops, the club gets dark, single tiles twinkle | All tiles light up once, the ball gets a push and rolls on |
-| `laser` | Slower, darker | Bright, the beams gather, whip around one and a half times and smear the light, then open again |
+| `laser` | Slower, darker | Pushed as hard as a hand can: twelve turns. At full speed the beams melt into a wheel of neon light, then they come back one by one |
 | `tunnel` | Slower, darker | A thick white frame with a neon edge shoots out of the depth |
-| `hypno` | Slower, darker | The spiral glows white, neon between its arms |
+| `hypno` | Slower, darker | The spiral blazes in white and yellow and spins fast, pink and blue, until it has rolled out |
 | `vinyl` | The record almost stops | Two extra turns |
 | `sticker` | Slower, darker | One extra turn |
 | `symbols` | Slower, darker | The symbol spins around once like a coin |
 | `trippy`, `kitties` | Slower, darker | A swirl; `trippy` melts too |
-| `storm` | Only clouds, no lightning | A big bolt in both eyes at once |
-| `plasma` | Slower, darker | The core bursts and sends out its shock front |
-| `dragon_awakening` | Sleepy | The fire flares up |
+| `storm` | Only clouds, no lightning | Three big bolts in both eyes at once, all clouds light up |
+| `plasma` | Slower, darker | The core swells to a big white ball and sends out its shock front |
+| `dragon_awakening` | Sleepy | The slit snaps shut to a line and a wave of fire runs out of it |
+| `kaleido` | Slower, darker | White lines on neon burst out of the middle and whirl |
+| `dmt` | Slower, darker | A jump to full speed, with a white light from the depth |
+| `liquid_chrome` | Slower, darker | The metal bursts, flies apart and flows together again |
 
 All others, and most of these too, get their own colors as neon at the drop: brighter, and white where there is no more room (`stage_line()`).
 

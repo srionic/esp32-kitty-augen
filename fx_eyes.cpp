@@ -142,6 +142,10 @@ static uint16_t rgb(const Color& c) {
   return rgb((int32_t)(c.r * 255), (int32_t)(c.g * 255), (int32_t)(c.b * 255));
 }
 
+static Color mix(const Color& a, const Color& b, float part_b) {
+  return {a.r + (b.r - a.r) * part_b, a.g + (b.g - a.g) * part_b, a.b + (b.b - a.b) * part_b};
+}
+
 static uint32_t hash32(uint32_t x) {
   x ^= x >> 16;
   x *= 0x7FEB352Du;
@@ -900,13 +904,13 @@ static float laser_own(uint32_t t) {
 }
 
 // Leaves light where beam i has been since the latest frame.
-static void laser_paint(int i, float to, float fade, const Color& c) {
+static void laser_paint(int i, float to, float fade, float glow, const Color& c) {
   const float way   = wrap(to - s_la.at[i]) * 2 * kTrail;
   const int   steps = min(kTrail, (int)ceilf(fabsf(way)));
   const int   start = (int)floorf(to * 2 * kTrail), dir = way < 0 ? 1 : -1;
   for (int n = 0; n <= steps; n++) {
     const float     age   = steps ? min(1.0f, n / fabsf(way)) : 0;
-    const float     light = 128 * kTrailGlow * (1 - age * (1 - fade));
+    const float     light = 128 * glow * (1 - age * (1 - fade));
     uint16_t* const left  = s_mem.laser.left[(start + dir * n) & (kTrail - 1)];
     // The latest beam wins: mixed colors would turn gray when it spins fast.
     if (max(left[0], max(left[1], left[2])) > (int32_t)(kLaserLight * light)) continue;
@@ -916,7 +920,15 @@ static void laser_paint(int i, float to, float fade, const Color& c) {
   }
 }
 
+// A drop pushes it as hard as a hand can. So fast, single beams would flicker: the fan opens to a
+// wheel whose neon colors are all equally bright, so that only the colors move. When it rolls out,
+// the beams come back. Checked by make -C sim check-dance.
+static constexpr float kPushTurns = 12, kPushS = 6;  // half turns: the same beams
+
 static void laser_begin(const FxFrame& f) {
+  const float left   = f.drop_s < kPushS ? 1 - f.drop_s / kPushS : 0;
+  const float speed  = 3 * kPushTurns / kPushS * left * left;  // turns per second, of drop_turn()
+  const float blur   = smooth(0.05f, 0.3f, speed) * smooth(0, 0.1f, f.drop_s);
   if (!s_la.ready) {
     s_la.ready = true;
     for (int i = 0; i < 256; i++) {
@@ -926,7 +938,7 @@ static void laser_begin(const FxFrame& f) {
   }
   const int32_t ms    = (int32_t)(f.t - s_la.t);
   const bool    fresh = !s_la.running || ms < 0 || ms > 1000;  // or the clock was set
-  const float   fade  = fresh ? 0 : expf(-ms / (kTrailMs * (f.drop_s < 3 ? 4 - f.drop_s : 1)));  // a push smears more
+  const float   fade  = fresh ? 0 : expf(-ms / (kTrailMs + (3500 - kTrailMs) * blur));
   const int32_t keep  = (int32_t)(fade * 65536);
   s_la.t = f.t;
   s_la.running = true;
@@ -934,23 +946,23 @@ static void laser_begin(const FxFrame& f) {
     for (uint16_t& c : left) c = (uint16_t)(c * keep >> 16);
   }
 
-  // At the drop the beams gather and whip around together. Spread out they would flicker.
-  const float gather = f.drop_s < 4 ? smooth(0, 0.25f, f.drop_s) * (1 - smooth(1.5f, 4, f.drop_s)) : 0;
-  const float fan  = fsin(cycle(f.t, 6100)) * (0.35f + 0.65f * wander(f.t, 4000, 3)) / kBeams *
-                     (1 - 0.8f * gather);
-  const float base = -spin_angle(f.t, laser_own, true, 6) + s_side * drop_turn(f, 1.5f, 5);  // half turns: the same beams
+  const float own  = fsin(cycle(f.t, 6100)) * (0.35f + 0.65f * wander(f.t, 4000, 3)) / kBeams;
+  const float fan  = own + (1.0f / kBeams - own) * blur;
+  const float base = -spin_angle(f.t, laser_own, true, 6) + s_side * drop_turn(f, kPushTurns, kPushS);
   for (int i = 0; i < kBeams; i++) {
     const float a = base + s_side * fan * 0.5f * (i - kBeams / 2);
     s_la.sn[i]    = (int32_t)lroundf(sinf(a * 2 * kPi) * 16384);
     s_la.cs[i]    = (int32_t)lroundf(cosf(a * 2 * kPi) * 16384);
-    const Color   c = hsv(i / (float)kBeams + cycle(f.t, 27000), 0.95f, kLaserLight);
-    const int32_t red = (int32_t)c.r, green = (int32_t)c.g, blue = (int32_t)c.b;
+    Color c = hsv(i / (float)kBeams + cycle(f.t, 27000), 0.95f, kLaserLight);
+    if (blur > 0) c = mix(c, hsv(0.24f + 0.065f * i, 1, kLaserLight), blur);  // from lime to cyan
+    const float   lit = 1 - 0.92f * blur;
+    const int32_t red = (int32_t)(c.r * lit), green = (int32_t)(c.g * lit), blue = (int32_t)(c.b * lit);
     for (int d = 0; d < 256; d++) {
       const int32_t l = s_la.glow[d];
       s_mem.laser.beam[i][d] = light_pack(l * red >> 8, l * green >> 8, l * blue >> 8);
     }
     if (fresh) s_la.at[i] = a;
-    laser_paint(i, a, fade, c);
+    laser_paint(i, a, fade, kTrailGlow + (0.65f - kTrailGlow) * blur, c);
     s_la.at[i] = a;
   }
 
@@ -1063,14 +1075,23 @@ static struct {
   int32_t  core;
 } s_hy;
 
+// At the drop it blazes in white and yellow and spins as if somebody had pushed it hard. While it
+// is fast, arms and gaps are pink and blue: far apart as colors but equally bright, so that it
+// does not flicker.
 static void hypno_begin(const FxFrame& f) {
-  s_hy.phase = (int32_t)(4096 * (cycle(f.t, 1500) + 2.6f * fsin(cycle(f.t, 21000))));
+  static constexpr float kPush = 16, kPushS = 5;  // half turns
+  const float left = f.drop_s < kPushS ? 1 - f.drop_s / kPushS : 0;
+  const float fast = smooth(0.3f, 1.2f, 3 * kPush / kPushS * left * left);
+  const float hit  = min(1.0f, 1.3f * f.hit);
+  s_hy.phase = (int32_t)(4096 * (cycle(f.t, 1500) + 2.6f * fsin(cycle(f.t, 21000)) + drop_turn(f, kPush, kPushS)));
   s_hy.wave  = turn(f.t, 2300);
   const float h = cycle(f.t, 26000);
-  // At the drop the spiral glows white, and what is between its arms in neon.
-  for (int i = 0; i <= 128; i++) s_hy.arm[i] = rgb(hsv(h + i * 0.0022f, 0.97f * (1 - min(1.0f, 1.3f * f.hit)), 1));
-  s_hy.dark = rgb(hsv(h + 0.5f, 1, 0.13f + 0.75f * f.hit));
-  s_hy.core = 60 + (int32_t)(18 * fsin(cycle(f.t, 1150)));
+  for (int i = 0; i <= 128; i++) {
+    const Color own = hsv(h + i * 0.0022f, 0.97f, 1);
+    s_hy.arm[i] = rgb(mix(mix(own, {1, 0.2f, 0.7f}, fast), {1, 1, 1}, hit));
+  }
+  s_hy.dark = rgb(mix(mix(hsv(h + 0.5f, 1, 0.13f), {0.05f, 0.52f, 1}, fast), {1, 1, 0}, hit));
+  s_hy.core = 60 + (int32_t)(18 * fsin(cycle(f.t, 1150)) + 260 * f.hit);
 }
 
 static inline uint16_t hypno_px(const Px& p) {
@@ -1243,6 +1264,15 @@ static struct {
   int32_t rot;
 } s_ka;
 
+// Neon colors that are all equally bright: azure, violet, magenta, pink, orange and back again.
+static Color neon(float turns) {
+  static const Color kNeon[] = {{0, 0.6f, 1}, {0.65f, 0.42f, 1}, {1, 0.3f, 1}, {1, 0.36f, 0.5f}, {1, 0.42f, 0},
+                                {1, 0.42f, 0}};
+  const float at = 4 * (1 - fabsf(2 * (turns - floorf(turns)) - 1));
+  const int   i  = (int)at;
+  return mix(kNeon[i], kNeon[i + 1], at - i);
+}
+
 static void kaleido_begin(const FxFrame& f) {
   if (!s_ka.ready) {
     s_ka.ready = true;
@@ -1251,18 +1281,30 @@ static void kaleido_begin(const FxFrame& f) {
       s_ka.wedge[i] = (uint8_t)min(63.0f, fabsf((p - floorf(p)) * 2 - 1) * 64);
     }
   }
-  s_ka.rot = s_side * turn(f.t, 29000);
+  // At the drop the pattern bursts outwards and whirls, all of it in glaring neon. For so long it
+  // is equally bright everywhere, or it would flicker.
+  static constexpr float kBurstS = 3.4f;
+  const float blaze = f.drop_s < kBurstS ? smooth(0, 0.06f, f.drop_s) * (1 - smooth(1.7f, kBurstS, f.drop_s)) : 0;
+  const float burst = drop_swell(f, kBurstS);
+  s_ka.rot = s_side * (turn(f.t, 29000) + (int32_t)(4096 * drop_turn(f, 1, kBurstS)));
 
-  const float ox = 0.42f + 0.13f * fsin(cycle(f.t, 17000));
+  const float ox = 0.42f + 0.13f * fsin(cycle(f.t, 17000)) + 0.08f * burst;
   const float oy = 0.24f + 0.09f * fsin(cycle(f.t, 11300));
   const float cs = fcos(cycle(f.t, 53000)), sn = fsin(cycle(f.t, 53000));
-  const float flow = cycle(f.t, 2600), hue = cycle(f.t, 14000);
+  const float flow = cycle(f.t, 2600) + drop_turn(f, 5, kBurstS), hue = cycle(f.t, 14000);
   uint16_t palette[256];
-  for (int i = 0; i < 256; i++) palette[i] = rgb(hsv(hue + i / 256.0f, 0.92f, 1));
+  for (int i = 0; i < 256; i++) {
+    Color c = hsv(hue + i / 256.0f, 0.92f, 1);
+    if (blaze > 0) {
+      const float crest = 0.5f + 0.5f * fcos(3 * i / 256.0f);  // white lines first, neon between them
+      c = mix(mix(c, neon(hue + 3 * i / 256.0f), blaze), {1, 1, 1}, min(1.0f, 1.6f * f.hit) * crest * crest);
+    }
+    palette[i] = rgb(c);
+  }
   for (int i = 0; i < 64; i++) {
     const float a = (i + 0.5f) / 64 / 12, ca = fcos(a), sa = fsin(a);
     for (int j = 0; j < 128; j++) {
-      const float r = (j + 0.5f) / 128 * 0.68f;
+      const float r = (j + 0.5f) / 128 * 0.68f * (1 - 0.45f * burst);
       float       x = ca * r, y = sa * r;
       for (int k = 0; k < 4; k++) {
         x = fabsf(x) * 1.45f - ox;
@@ -1273,7 +1315,7 @@ static void kaleido_begin(const FxFrame& f) {
       }
       const float l = sqrtf(x * x + y * y);
       const float w = 0.5f + 0.5f * fsin(l * 1.43f - flow);
-      s_mem.wedge[i][j] = dim(palette[(int)(l * 200 + r * 190) & 255], (uint32_t)(3 + 29 * w * w));
+      s_mem.wedge[i][j] = dim(palette[(int)(l * 200 + r * 190) & 255], (uint32_t)(3 + 29 * max(w * w, blaze)));
     }
   }
 }
