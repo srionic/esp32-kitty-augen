@@ -272,8 +272,8 @@ There is no pressure sensor, so "resting" means time: effects are at their full 
 | `cheshire_almond`, `amber_almond`, `emerald_almond`, `ember_almond` | The pupil follows the finger, the other eye squints at it across the nose | Pupils become slits, then open wide | Blinks |
 | `liquid_chrome` | Drags the metal along like a liquid, with vortices. Two fingers pull it apart | Draws all drops together, then they splash away | |
 | `acid` | Wipes through the colors like through a liquid | Sinks in and makes rings | |
-| `storm` | Pushes the clouds, soft sparks hang on to the finger | The sparks grow and charge it, then lightning strikes from all sides and jumps to the other eye | A bolt strikes the finger |
-| `dragon_awakening` | The whole iris arranges itself around the finger. Two fingers turn the slit | The pupil contracts under the finger while the fire builds up, then it bursts open | |
+| `storm` | Pushes the clouds. Sparks hang on to the finger and become more and more | They grow twice as fast, then lightning strikes from all sides and jumps to the other eye | A bolt strikes the finger |
+| `dragon_awakening` | The whole iris arranges itself around the finger, the other eye looks the same way. Two fingers turn the slit | The pupil contracts under the finger while the fire builds up, then it bursts open | |
 | `hypno` | Going around winds the spiral up, or opens it until it runs the other way; it springs back | Presses a dent that the arms bend around | A ring runs outwards |
 | `kaleido` | Going around changes the pattern itself. Two fingers zoom | Zooms in slowly | A ring of light |
 | `disco` | Spins the ball, with momentum | The finger is a white spotlight | A ring of colors runs around the ball |

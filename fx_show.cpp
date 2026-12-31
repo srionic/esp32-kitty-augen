@@ -154,9 +154,10 @@ void Show::Electric::plasma(uint32_t t, const FxContacts& fingers) {
 // Storm. A bolt grows along a deterministic, successively subdivided path.
 // The next strike starts on the opposite display after a short delay.
 //
-// Touch: a bolt strikes the finger at once. While it rests, sparks creep towards it from
-// all sides and charge it. Lifted, it strikes from everywhere, and 240 ms later the
-// lightning jumps over to the other eye. Never more than two strikes per second.
+// Touch: a bolt strikes the finger at once. Then more and more sparks hang on to it, also
+// while it moves, and twice as fast while it rests. Lifted, it strikes from everywhere, and
+// 240 ms later the lightning jumps over to the other eye. Never more than two strikes per
+// second.
 void Show::Electric::bolt(Pt from, Pt to, uint32_t seed, float grown, float power, float spread, bool branches) {
   constexpr int n = 64;
   Pt path[n + 1];
@@ -201,13 +202,16 @@ void Show::Electric::storm(uint32_t t, int side, const Hand& hand) {
   else calm = max(0.f, calm - hand.dt / 1.6f);
   if (strike.power) strike.age += hand.dt;
   if (strike.age > 1.6f) strike = {};
-  const bool charged = hand.left && hand.burst > .25f;
+  const bool charged = hand.left && load > .25f;
+  const float full = load;  // when it was lifted
+  if (hand.down) load = min(1.f, load + hand.dt * (hand.vx*hand.vx + hand.vy*hand.vy > .25f ? .36f : .72f));
+  else load = max(0.f, load - hand.dt / .4f);
   if ((hand.came || charged) && (!strike.power || strike.age > .5f)) {
-    strike = {charged && hand.remote ? -.24f : 0.f, charged ? .75f + .35f * hand.burst : .62f, finger, t};
+    strike = {charged && hand.remote ? -.24f : 0.f, charged ? .75f + .35f * full : .62f, finger, t};
   }
   const float flash = strike.age < 0 ? 0 : strike.power * smooth(strike.age / .09f) * expf(-strike.age / .3f);
   energy *= 1 - smooth(calm);
-  sky = 96 + (int)(84 * energy + 18 * wave(cycle(t, 4800))) + (int)(84 * flash + 26 * hand.charge);
+  sky = 96 + (int)(84 * energy + 18 * wave(cycle(t, 4800))) + (int)(84 * flash + 26 * load);
 
   const float flow = cycle(t, 18100);
   for (int i = 0; i < N; i++) {
@@ -237,21 +241,24 @@ void Show::Electric::storm(uint32_t t, int side, const Hand& hand) {
   if (hand.pull > 0) {
     // Sparks that jump to a new shape ten times per second and glide in between.
     // Soft from the first moment on, also while the clouds are being pushed.
-    const float grow = smooth(hand.pull) * (.7f + .3f * hand.charge) * (hand.remote ? .6f : 1);
+    const float grow = smooth(hand.pull) * (.7f + .3f * load) * (hand.remote ? .6f : 1);
     const uint32_t beat = t / 100;
     const float part = smooth(cycle(t, 100));
-    for (int i = 0; i < 6; i++) {
-      const float a = i / 6.f + cycle(t, 16000) + .05f * noise(i);
+    // From three to ten of them; each new one fades in.
+    for (int i = 0; i < 10; i++) {
+      const float there = min(1.f, 3 + 7 * load - i);
+      if (there <= 0) break;
+      const float a = i * .38197f + cycle(t, 16000) + .05f * noise(i);
       const Pt rim = {164 * wave(a + .25f), 164 * wave(a)};
       const float reach = mix(noise(beat * 7 + i), noise(beat * 7 + 7 + i), part) * .2f;
       // From the finger outwards, so that they always hang on to it.
       for (int k = 0; k < 2; k++) {
-        const float light = (k ? part : 1 - part) * (150 + 170 * hand.charge) * grow;
-        bolt(finger, rim, 977 * (beat + k) + 131 * i, .5f + .5f * hand.charge + reach, light, 1, false);
+        const float light = (k ? part : 1 - part) * (150 + 170 * load) * grow * there;
+        bolt(finger, rim, 977 * (beat + k) + 131 * i, .5f + .5f * load + reach, light, 1, false);
       }
     }
     const int gx = (int)((finger.x + 161.5f) / 4), gy = (int)((finger.y + 161.5f) / 4);
-    glow[gy * Grid + gx] += (uint16_t)(9000 * grow * (.25f + hand.charge));
+    glow[gy * Grid + gx] += (uint16_t)(9000 * grow * (.25f + load));
   }
   if (flash > .02f) {
     const Pt inner = {-163, strike.at.y * .4f};
@@ -555,13 +562,15 @@ void Show::Dragon::begin(const FxFrame& f, int side, const Hand& hand) {
   cx = Size / 2 + side * (f.gazeX - 512) / 26 - 3;
   cy = Size / 2 + (f.gazeY - 512) / 26;
   const float look = smooth(hand.pull);
+  // Both eyes look the same way. Mirrored like the rest of the scene, they would squint.
+  const float same = hand.remote ? -1 : 1, handX = same * hand.x;
   if (hand.active) {
     // Close to the rim there would be no room left for the fibres.
     const float far = sqrtf(hand.x*hand.x + hand.y*hand.y), keep = far > .7f ? .7f / far : 1;
-    Spread::make(node, Size, cx, cy, hand.x * keep, hand.y * keep, Size / 2, hand.twist, look);
+    Spread::make(node, Size, cx, cy, handX * keep, hand.y * keep, Size / 2, same * hand.twist, look);
   }
   // The reflection is on the surface above and moves less.
-  cx = (int)mix(cx, Size / 2 + 50 * hand.x, look);
+  cx = (int)mix(cx, Size / 2 + 50 * handX, look);
   cy = (int)mix(cy, Size / 2 + 50 * hand.y, look);
   dx = cx + side * (int)(-61 + 8 * wave(cycle(f.t, 9200)));
   dy = cy - 93 + (int)(6 * wave(cycle(f.t, 6700)));
@@ -806,7 +815,7 @@ void Show::begin(uint8_t fx, const FxFrame& f, int side, const FxContacts& finge
     } else {
       if (firstFrame || hand.fresh) {
         electric.strike = {};
-        electric.calm = 0;
+        electric.calm = electric.load = 0;
         electric.wind = {};
       }
       electric.storm(f.t, side, hand);

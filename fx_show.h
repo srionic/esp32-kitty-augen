@@ -38,6 +38,7 @@ struct Show {
       Pt at;
       uint32_t seed;
     } strike;
+    float load;          // 0 .. 1, how much the finger is charged
     float calm;          // 0 .. 1, keeps the storm's own lightning away
     Pt wind;             // where the clouds are pushed to, pixels
     void bolt(Pt from, Pt to, uint32_t seed, float grown, float power, float spread, bool branches);
