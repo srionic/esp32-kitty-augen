@@ -30,8 +30,8 @@ struct Show {
       float pull;
     } stream[2];
     uint32_t last;
-    void plasma(uint32_t t, const FxContacts& fingers);
-    void storm(uint32_t t, int side);
+    void plasma(const FxFrame& f, const FxContacts& fingers);
+    void storm(const FxFrame& f, int side);
     void diffuse();
     void paint(Strip& strip, bool column) const;
     void render(bool column, int index, uint16_t* out, int core);

@@ -540,7 +540,7 @@ static void frame(uint16_t iScale) {
 
   if (dance.follow > 0) {
     eyeX = (int16_t)constrain(danced(eyeX, 512 - 511 * dance.x), 0.0f, 1023.0f);
-    eyeY = (int16_t)constrain(danced(eyeY, 512 + 511 * dance.y), 0.0f, 1023.0f);
+    eyeY = (int16_t)constrain(danced(eyeY, 512 + 511 * (dance.y - (stage_real_eye(g_eye->fx) ? dance.droop : 0))), 0.0f, 1023.0f);
   }
 
   if (g_eye->fx) {
@@ -552,10 +552,12 @@ static void frame(uint16_t iScale) {
     f.open  = blinkOpen(t);
     if (dance.follow > 0) {
       f.pupil = (int32_t)danced(f.pupil, 1024 * dance.pupil);
-      // Those that only blink get no half closed lids; stage_line() closes them.
-      const bool drowsy = fx_has_cat_lids(g_eye->fx);
-      f.open = (int32_t)(f.open * dance.blink * (drowsy ? dance.lids : 1));
+      f.open  = (int32_t)(f.open * dance.blink);
     }
+    f.real   = eye_sync_clock_ms();
+    f.calm   = dance.calm;
+    f.hit    = dance.flash;
+    f.drop_s = dance.drop_s;
     f.eye   = g_eye;
     f.column = DISPLAY_ROTATE_CCW90;
     fx_begin_frame(g_eye->fx, f);

@@ -84,8 +84,9 @@ struct __attribute__((packed)) EyeSyncMsgSettings {
   uint8_t  channel;
   uint8_t  auto_change;
   uint32_t revision;   // LE
+  uint8_t  dance;
 };
-static_assert(sizeof(EyeSyncMsgSettings) == 12, "EyeSyncMsgSettings");
+static_assert(sizeof(EyeSyncMsgSettings) == 13, "EyeSyncMsgSettings");
 
 struct EyeSyncMsgContacts {
   uint8_t magic[4];

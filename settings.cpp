@@ -16,7 +16,8 @@ static constexpr int auto_change_index(int seconds, int i = 0) {
 }
 static_assert(auto_change_index(EYE_AUTO_CHANGE_S) < k_auto_change_num, "not in k_auto_change_s");
 
-static Settings s_settings   = {DISPLAY_BRIGHTNESS, EYE_SYNC_CHANNEL, auto_change_index(EYE_AUTO_CHANGE_S), 0};
+static Settings s_settings   = {DISPLAY_BRIGHTNESS, EYE_SYNC_CHANNEL, auto_change_index(EYE_AUTO_CHANGE_S),
+                                EYE_MUSIC_DANCE != 0, 0};
 static uint32_t s_changed_ms = 0;
 
 static bool valid(const Settings& s) {
@@ -56,8 +57,8 @@ static void take_over(const Settings& s) {
   const bool dimmed = s.brightness != s_settings.brightness;
   s_settings        = s;
   s_changed_ms      = millis();
-  Serial.printf("settings: brightness %u%%, channel %u, eye change %u s\n", s.brightness, s.channel,
-                settings_auto_change_s());
+  Serial.printf("settings: brightness %u%%, channel %u, eye change %u s, beat %s\n", s.brightness,
+                s.channel, settings_auto_change_s(), s.dance ? "on" : "off");
   if (dimmed) {
     display_setBrightness((uint8_t)(s.brightness * 255 / 100));
   }
@@ -105,6 +106,14 @@ void settings_step_auto_change(int dir) {
   }
 }
 
+void settings_step_dance(int dir) {
+  Settings s = s_settings;
+  s.dance    = dir > 0;
+  if (s.dance != s_settings.dance) {
+    change(s);
+  }
+}
+
 void settings_receive(const Settings& other) {
   if (!valid(other)) {
     return;
@@ -112,7 +121,8 @@ void settings_receive(const Settings& other) {
   const int32_t newer = (int32_t)(other.revision - s_settings.revision);
   const bool    same  = other.brightness == s_settings.brightness &&
                     other.channel == s_settings.channel &&
-                    other.auto_change == s_settings.auto_change;
+                    other.auto_change == s_settings.auto_change &&
+                    other.dance == s_settings.dance;
   // Changed on both while they could not hear each other: the left eye decides.
   if (newer > 0 || (newer == 0 && !same && g_eye_side == EYE_SIDE_RIGHT)) {
     take_over(other);

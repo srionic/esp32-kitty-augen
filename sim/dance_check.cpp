@@ -2,6 +2,8 @@
 // eyes do: the choreography itself (dance.cpp), and the light of the finished pictures of every
 // eye, because nothing may flash more than three times per second (photosensitive epilepsy).
 //   dance_check DIR    also writes pictures: DIR/<name>_<moment>.raw, see eye_shots.cpp
+#include <algorithm>
+#include <functional>
 #include <vector>
 
 #define main pixel_hash_main
@@ -55,7 +57,7 @@ static Seen play(int gap, bool touched) {
     lit = p.flash > 0.1f;
     if (t) seen.jump = max(seen.jump, fabsf(p.x - x));
     x = p.x;
-    check(p.zoom >= 1 && p.zoom < 1.5f && p.speed > 0 && p.speed < 3.6f && p.light <= 1 && p.lids > 0, "pose in range", p.zoom);
+    check(p.zoom >= 1 && p.zoom < 1.5f && p.speed(0.1f, 9) > 0 && p.speed(0.1f, 9) < 3.6f && p.calm <= 1 && p.lids > 0, "pose in range", p.zoom);
   }
   return seen;
 }
@@ -90,20 +92,23 @@ static void check_choreography() {
   // Music off: back to the plain eye.
   DancePose p;
   for (uint32_t t = 12000; t < 60000; t += 25) p = dance.update(t, DanceCue(), false);
-  check(p.follow == 0 && p.zoom == 1 && p.speed == 1 && p.lids == 1 && p.light == 1, "neutral without music", p.follow);
+  check(p.follow == 0 && p.zoom == 1 && p.speed(0, 9) == 1 && p.lids == 1 && p.calm == 0, "neutral without music", p.follow);
 }
 
 // --- Light of the pictures -------------------------------------------------------
-// A flash is a pair of opposite changes of at least 10 % of full light over at least a quarter of
-// the picture (WCAG 2.3.1). Measured on 8 x 8 fields; the lower of the two has to be below 80 %.
+// A flash is a pair of opposite changes of at least 10 % of full light, where the darker side is
+// below 80 %, over at least a quarter of the picture (WCAG 2.3.1). Measured on 8 x 8 fields: how
+// often does the light change within one second in a quarter of them? They need not do it at the
+// same moment, so this is stricter; but a field that gets brighter while its neighbor gets darker,
+// because something moves, does not count twice.
 static const int kFields = 8, kFps = 40;
 struct Flicker {
-  float    low[kFields * kFields], high[kFields * kFields];
-  int8_t   dir[kFields * kFields];
-  uint32_t turned[kFields * kFields];          // when the last change began to count
-  int      worst = 0;                          // changes within one second
-  std::vector<uint32_t> changes;
-  uint32_t first_ms = 0;
+  float  low[kFields * kFields], high[kFields * kFields];
+  int8_t dir[kFields * kFields];
+  std::vector<uint32_t> changes[kFields * kFields];
+  bool     started = false;
+  int      worst = 0;
+  uint32_t worst_ms = 0;
 };
 
 static float light_of(uint16_t p) {
@@ -123,28 +128,22 @@ static void measure(Flicker& f, uint32_t ms) {
       count[i]++;
     }
   }
-  const bool start = !f.first_ms;
-  if (start) f.first_ms = ms;
-  int up = 0, down = 0;
+  int within[kFields * kFields];
   for (int i = 0; i < kFields * kFields; i++) {
     const float v = field[i] / count[i];
-    if (start) { f.low[i] = f.high[i] = v; f.dir[i] = 0; continue; }
+    if (!f.started) { f.low[i] = f.high[i] = v; f.dir[i] = 0; }
     f.low[i]  = min(f.low[i], v);
     f.high[i] = max(f.high[i], v);
-    if (f.dir[i] <= 0 && v - f.low[i] > 0.1f && f.low[i] < 0.8f) { f.dir[i] = 1; f.high[i] = v; f.turned[i] = ms; }
-    else if (f.dir[i] >= 0 && f.high[i] - v > 0.1f && v < 0.8f) { f.dir[i] = -1; f.low[i] = v; f.turned[i] = ms; }
-    if (f.dir[i] && ms - f.turned[i] < 100) (f.dir[i] > 0 ? up : down)++;
+    const bool up = v - f.low[i] > 0.1f && f.low[i] < 0.8f, down = f.high[i] - v > 0.1f && v < 0.8f;
+    if (f.dir[i] <= 0 && up) { f.dir[i] = 1; f.high[i] = v; f.changes[i].push_back(ms); }
+    else if (f.dir[i] >= 0 && down) { f.dir[i] = -1; f.low[i] = v; f.changes[i].push_back(ms); }
+    within[i] = 0;
+    for (uint32_t c : f.changes[i]) within[i] += ms - c < 1000;
   }
-  static int8_t last;
-  if (start) last = 0;
-  const int8_t now = up >= kFields * kFields / 4 ? 1 : down >= kFields * kFields / 4 ? -1 : 0;
-  if (now && now != last) {
-    last = now;
-    f.changes.push_back(ms);
-    int within = 0;
-    for (uint32_t c : f.changes) within += ms - c < 1000;
-    f.worst = max(f.worst, within);
-  }
+  f.started = true;
+  std::sort(within, within + kFields * kFields, std::greater<int>());
+  const int quarter = within[kFields * kFields / 4 - 1];
+  if (quarter > f.worst) { f.worst = quarter; f.worst_ms = ms; }
 }
 
 int main(int argc, char** argv) {
@@ -187,14 +186,9 @@ int main(int argc, char** argv) {
         }
       }
     }
-    if (f.worst > 6) {
-      printf("  at beats");
-      for (uint32_t c : f.changes) printf(" %.1f", fmodf(c / kBeat, 128));
-      printf("\n");
-    }
     // Three flashes are six changes.
-    printf("%-18s %2d changes of light, at most %d per second%s\n", g_eye->name, (int)f.changes.size(), f.worst,
-           f.worst > 6 ? "  TOO MANY" : "");
+    printf("%-18s at most %d changes of light per second, %.1f beats after the drop%s\n", g_eye->name, f.worst,
+           fmodf(f.worst_ms / kBeat + 64, 128) - 64, f.worst > 6 ? "  TOO MANY" : "");
     if (f.worst > 6) s_failed++;
   }
   printf("%s\n", s_failed ? "FAILED" : "all OK");

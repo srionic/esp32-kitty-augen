@@ -20,7 +20,10 @@ const DancePose& stage_pose(void);
  *  are calm and faster after a drop. The same on both boards, and never backwards. */
 uint32_t stage_clock_ms(void);
 
-/** Lids, brightness and the light of a drop, on a finished line of n pixels. Both cores at
+/** True for the styles that show an eye: only they look sleepy. */
+bool stage_real_eye(uint8_t fx);
+
+/** Lids and brightness, on a finished line of n pixels. Both cores at
  *  the same time, like fx_render_line(). */
 void stage_line(bool column, uint32_t index, uint16_t* line, uint32_t n);
 

@@ -20,12 +20,12 @@ static const uint16_t kRed    = LINE_RGB(255, 95, 85);
 // The panel is round: everything has to stay inside the circle.
 static const int kMid       = PANEL_WIDTH / 2;
 static const int kButtonDx  = 130;  // - and + left and right of the middle
-static const int kButtonR   = 33;
-static const int kTapHeight = 42;   // half the height of a row
-static const int kStatusY   = 306;
-static const int kStatusGap = 28;
+static const int kButtonR   = 30;
+static const int kTapHeight = 34;   // half the height of a row
+static const int kStatusY   = 319;
+static const int kStatusGap = 25;
 static const int kDoneY     = 416;  // middle of the button
-static const int kDoneTapY  = 388;  // from here down
+static const int kDoneTapY  = 392;  // from here down
 static const int kDoneW     = 140;
 static const int kDoneH     = 42;
 
@@ -35,9 +35,10 @@ struct Row {
   void (*step)(int dir);
 };
 static const Row k_rows[] = {
-    {88, "HELLIGKEIT", settings_step_brightness},
-    {173, "WLAN-KANAL", settings_step_channel},
-    {258, "WECHSEL", settings_step_auto_change},
+    {78, "HELLIGKEIT", settings_step_brightness},
+    {146, "WLAN-KANAL", settings_step_channel},
+    {214, "WECHSEL", settings_step_auto_change},
+    {282, "BEAT-MODUS", settings_step_dance},
 };
 static const int kRows = sizeof(k_rows) / sizeof(k_rows[0]);
 
@@ -117,6 +118,8 @@ void menu_begin_frame(void) {
   } else {
     snprintf(s_value[2], sizeof(s_value[2]), "%u MIN", seconds / 60);
   }
+
+  snprintf(s_value[3], sizeof(s_value[3]), settings().dance ? "AN" : "AUS");
 
   wifi_text();
   int rssi;

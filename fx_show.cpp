@@ -58,7 +58,8 @@ void Show::Electric::arc(Pt p, Pt q, float power) {
   g[Grid + 1] += l * a * b >> 12;
 }
 
-void Show::Electric::plasma(uint32_t t, const FxContacts& fingers) {
+void Show::Electric::plasma(const FxFrame& f, const FxContacts& fingers) {
+  const uint32_t t = f.t;
   const float roll = cycle(t, 9200);
   const float ms = max((int32_t)0, (int32_t)(t - last));
   last = t;
@@ -80,7 +81,9 @@ void Show::Electric::plasma(uint32_t t, const FxContacts& fingers) {
   }
   const float pull = smooth(stream[0].pull);
   const float charge = cycle(t, 6700);
-  const float fire = smooth((charge - .68f) * 5) * smooth((1 - charge) * 10);
+  // A drop sets off the shock front.
+  const bool drop = f.drop_s < 1.2f;
+  const float fire = drop ? 1.6f * f.hit : smooth((charge - .68f) * 5) * smooth((1 - charge) * 10);
   const float flow = cycle(t, 2350);
   for (int i = 0; i < 13; i++) {
     const float phase = i * .38197f;
@@ -89,7 +92,7 @@ void Show::Electric::plasma(uint32_t t, const FxContacts& fingers) {
     // Take alternate filaments so the free arcs still cover the whole rim.
     const Stream& s = stream[(i / 2) & 1];
     const float attract = (i & 1) ? pull : 0.f;
-    const float light = (130 + 90 * wave(flow - phase) + 60 * fire) *
+    const float light = (130 + 90 * wave(flow - phase) + 60 * fire + 110 * f.hit) *
                         (1 - .63f * pull) + 195 * attract;
     Pt prev = {}, veil = {};
     for (int j = 1; j <= 56; j++) {
@@ -142,7 +145,7 @@ void Show::Electric::plasma(uint32_t t, const FxContacts& fingers) {
     }
   }
   // An imploding core releases a shock front once per cycle.
-  const float radius = 200 * smooth((charge - .82f) * 6);
+  const float radius = 200 * smooth(drop ? f.drop_s / .7f : (charge - .82f) * 6);
   for (int y = 0; y < Grid; y++) for (int x = 0; x < Grid; x++) {
     const float dx = x * 4 - 159.5f, dy = y * 4 - 159.5f;
     const float r = sqrtf(dx * dx + dy * dy), d = (r - radius) / 5;
@@ -153,15 +156,25 @@ void Show::Electric::plasma(uint32_t t, const FxContacts& fingers) {
 
 // Storm. A bolt grows along a deterministic, successively subdivided path.
 // The next strike starts on the opposite display after a short delay.
-void Show::Electric::storm(uint32_t t, int side) {
+void Show::Electric::storm(const FxFrame& f, int side) {
   constexpr int interval = 2370;
+  const uint32_t t = f.t;
   const int event = t / interval;
   const bool firstEye = (event & 1) == (side < 0);
-  const int ms = (int)(t % interval) - (firstEye ? 0 : 240);
+  int ms = (int)(t % interval) - (firstEye ? 0 : 240);
+  // Calm before the storm, then the drop strikes both eyes at once. A strike that would have
+  // come at the same time is left out.
+  float power0 = max(0.f, 1 - 1.6f * f.calm);
+  if (f.drop_s < 1.56f) {
+    ms = (int)(f.drop_s * 1000);
+    power0 = 1.7f;
+  } else if (f.drop_s * 1000 < ms + 1560) {
+    ms = -1;
+  }
   const uint32_t seed = 391 * event + (side < 0 ? 7919 : 0);
   const float pulse = ms < 0 ? 0.f : smooth(ms / 120.f) * expf(-ms / 510.f);
   const float echo = smooth((ms - 300) / 95.f) * smooth((820 - ms) / 425.f);
-  const float energy = pulse + .35f * echo;
+  const float energy = (pulse + .35f * echo) * power0;
   sky = 96 + (int)(84 * energy + 18 * wave(cycle(t, 4800)));
   const float flow = cycle(t, 18100);
   for (int i = 0; i < N; i++) {
@@ -172,7 +185,7 @@ void Show::Electric::storm(uint32_t t, int side) {
     const float v = i / 155.f;
     colors[i] = rgb(67 * v * v + 18 * v, 53 * v * v + 36 * v, 194 * v);
   }
-  if (ms < 0 || ms > 1560) return;
+  if (ms < 0 || ms > 1560 || energy <= 0) return;
   // Both ends meet the inner rim at the same height.
   const Pt center = {-163, 42 * noise(event + 11)};
   const Pt outer = {134 + 24 * noise(seed), 137 * noise(seed + 13)};
@@ -444,7 +457,7 @@ float Show::Dragon::lidOpening(const FxFrame& f) {
 // as it dilates, while reflections stay on the curved surface above them.
 void Show::Dragon::begin(const FxFrame& f, int side) {
   const float fire = cycle(f.t, 6300);
-  const float flare = smooth((fire - .54f) * 7) * smooth((1 - fire) * 4);
+  const float flare = max(smooth((fire - .54f) * 7) * smooth((1 - fire) * 4), f.hit);
   const float open = .5f + .5f * wave(cycle(f.t, 4240));
   const float width = 11 + 25 * open + 26 * flare + .013f * f.pupil;
   const float opening = lidOpening(f);
@@ -602,8 +615,8 @@ void Show::begin(uint8_t fx, const FxFrame& f, int side, const FxContacts& finge
         electric.last = f.t - 40;
         for (auto& s : electric.stream) s = {};
       }
-      electric.plasma(f.t, fingers);
-    } else electric.storm(f.t, side);
+      electric.plasma(f, fingers);
+    } else electric.storm(f, side);
     electric.diffuse();
   }
 }

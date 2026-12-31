@@ -9,6 +9,7 @@
 #include "eye_sync.h"
 #include "fx_eyes.h"
 #include "music.h"
+#include "settings.h"
 
 // The Arduino core builds with -Os; the pixel loops need speed.
 #ifndef __clang__  // the simulator on the Mac
@@ -90,29 +91,28 @@ void stage_receive(const DanceCue& cue, uint32_t ahead) {
   }
 }
 
-// --- What is drawn over the lines --------------------------------------------
+// --- What changes on the finished lines ---------------------------------------
 static struct {
-  bool    on, keep_black;
+  bool    on;
   float   lids;
-  uint8_t dark, flash;     // light: 0 .. 32
-  uint8_t glow[256];       // part of white, 0 .. 32, by the square of the radius; 128 = edge
+  int32_t gain;  // * 256
 } s_draw;
 
-static bool photo_eye(const EyeRuntime* eye) { return !eye->fx || eye->fx == FX_GLITCH_ALMOND; }
+// These show an eye. Only they get lids and look sleepy.
+static bool real_eye(uint8_t fx) { return fx == FX_NONE || fx == FX_GLITCH_ALMOND || fx == FX_DRAGON; }
+
+// These light up at a drop in a way of their own (FxFrame::hit).
+static bool own_light(uint8_t fx) {
+  return fx == FX_DISCO || fx == FX_TUNNEL || fx == FX_HYPNO || fx == FX_PLASMA || fx == FX_STORM;
+}
 
 [[maybe_unused]] static void prepare_lines(const EyeRuntime* eye) {
-  s_draw.keep_black = photo_eye(eye);  // pupil and the frame around the lids stay black
-  s_draw.lids  = eye->fx ? s_pose.lids : 1;  // the photorealistic ones have lids of their own
-  s_draw.dark  = (uint8_t)lroundf(32 * constrain(s_pose.light, 0.0f, 1.0f));
-  s_draw.flash = s_pose.flash > 0.02f;
-  s_draw.on    = s_draw.flash || s_draw.dark < 32 || s_draw.lids < 0.995f;
-  if (!s_draw.flash) return;
-  for (int i = 0; i < 256; i++) {
-    const float r = sqrtf(i / 128.0f), off = (r - s_pose.wave) / 0.16f;
-    const float ring = s_pose.wave < 1.3f ? 0.5f * expf(-off * off) : 0;
-    const float light = s_pose.flash * (0.85f - 0.35f * r) + ring * min(1.0f, 2 * s_pose.flash);
-    s_draw.glow[i] = (uint8_t)(32 * constrain(light, 0.0f, 0.95f));
-  }
+  const bool  real  = real_eye(eye->fx);
+  const float dark  = eye->fx == FX_DISCO ? 0 : real ? 0.22f : 0.5f;  // the ball goes dark by itself
+  const float flash = own_light(eye->fx) ? 0 : s_pose.flash;
+  s_draw.lids = eye->fx && real ? s_pose.lids : 1;  // the photorealistic ones have lids of their own
+  s_draw.gain = (int32_t)lroundf(256 * (1 - dark * s_pose.calm + 2.0f * flash));
+  s_draw.on   = abs(s_draw.gain - 256) > 3 || s_draw.lids < 0.995f;
 }
 
 #if MUSIC_DANCE
@@ -120,20 +120,32 @@ static constexpr uint32_t kCueLostMs = 1500;  // without news the right eye list
 static constexpr uint32_t kAwakeMs   = 6000;  // after a touch
 static constexpr uint32_t kLeadMs    = 25;    // a picture is on its way to the display so long
 
-// Faster than this, these would flash more than three times per second. Checked for all eyes by
+// Faster than this, some would flash more than three times per second. Checked for all by
 // make -C sim check-dance.
-static float top_speed(uint8_t fx) {
+static float speed_of(uint8_t fx, const DancePose& pose) {
   switch (fx) {
-    case FX_STORM:            // lightning
-    case FX_TUNNEL:           // two frames per second fly past
+    case FX_NONE:
+    case FX_MUSIC:
       return 1;
+    case FX_DISCO:            // nearly stop, and get a push at the drop
+    case FX_VINYL:
+      return pose.speed(0.06f, 1.2f);
+    case FX_LASER:            // these get a push too
+      return pose.speed(0.3f, 1.2f);
+    case FX_STICKER:
+    case FX_STICKER_BLACK:
+      return pose.speed(0.3f, pose.drop_s < 2 ? 0.4f : 1.2f);
+    case FX_STORM:            // lightning
+      return pose.speed(0.3f, 1);
+    case FX_TUNNEL:           // two frames per second fly past, and at the drop a bright one
+      return pose.speed(0.3f, pose.drop_s < 1.2f ? 0.5f : 1);
+    case FX_DISCO_GRIN:
     case FX_HYPNO:
-    case FX_LASER:
     case FX_KALEIDO:
     case FX_PLASMA:
-      return 1.4f;
+      return pose.speed(0.3f, 1.4f);
     default:
-      return 4;
+      return pose.speed(0.3f, 4);
   }
 }
 #endif
@@ -151,12 +163,11 @@ void stage_tick(const EyeRuntime* eye) {
     cue     = stage_cue(&unused);
     s_error = 0;
   }
+  if (!settings().dance) cue = {};  // as if there was no music
   const uint32_t touched = eye_gallery_touch_ms();
   const DancePose& pose = s_dance.update(now + kLeadMs, cue, touched && millis() - touched < kAwakeMs);
-  const float speed = min(top_speed(eye->fx), pose.speed);
-  clock_tick(now, eye->fx == FX_MUSIC ? 1 : speed);
+  clock_tick(now, speed_of(eye->fx, pose));
   s_pose = eye->fx == FX_MUSIC ? k_still : pose;
-  s_pose.speed = eye->fx == FX_MUSIC ? 1 : speed;
   prepare_lines(eye);
 #else
   (void)eye;
@@ -165,23 +176,20 @@ void stage_tick(const EyeRuntime* eye) {
 
 const DancePose& stage_pose(void) { return s_pose; }
 
-static inline uint16_t dim(uint32_t p, uint32_t light) {
-  return (uint16_t)((((p & 0xF81F) * light >> 5) & 0xF81F) | (((p & 0x07E0) * light >> 5) & 0x07E0));
-}
+bool stage_real_eye(uint8_t fx) { return real_eye(fx); }
 
 void stage_line(bool, uint32_t index, uint16_t* line, uint32_t n) {
   if (!s_draw.on) return;
-  // Distance from the middle, in half pixels. The lids form a lens that closes to a slit;
-  // columns and rows need the two directions the other way round.
-  const int32_t across = 2 * (int32_t)index - (int32_t)(n - 1);
   int32_t from = 0, to = n;
   if (s_draw.lids < 0.995f) {
-    const float rest = 1 - (float)across * across / (n * n);
+    // The lids form a lens; columns and rows need the two directions the other way round.
+    const int32_t across = 2 * (int32_t)index - (int32_t)(n - 1);  // from the middle, half pixels
 #if DISPLAY_ROTATE_CCW90
+    const float   rest = 1 - (float)across * across / (n * n);
     const int32_t half = (int32_t)(s_draw.lids * sqrtf(max(0.0f, rest)) * n / 2);
 #else
     const float   up   = across / (s_draw.lids * n);
-    const int32_t half = rest <= 0 || up * up >= 1 ? 0 : (int32_t)(sqrtf(1 - up * up) * n / 2);
+    const int32_t half = up * up >= 1 ? 0 : (int32_t)(sqrtf(1 - up * up) * n / 2);
 #endif
     from = max((int32_t)0, (int32_t)n / 2 - half);
     to   = min((int32_t)n, (int32_t)(n + 1) / 2 + half);
@@ -189,18 +197,24 @@ void stage_line(bool, uint32_t index, uint16_t* line, uint32_t n) {
     memset(line, 0, from * sizeof(*line));
     memset(line + to, 0, (n - to) * sizeof(*line));
   }
-  const uint32_t dark = s_draw.dark;
-  if (dark < 32) {
-    for (int32_t i = from; i < to; i++) line[i] = dim(line[i], dark);
-  }
-  if (!s_draw.flash) return;
-  const uint32_t scale = (128u << 16) / (n * n), across2 = (uint32_t)(across * across);
-  for (int32_t i = from; i < to; i++) {
-    const uint32_t p = line[i];
-    if (!p && s_draw.keep_black) continue;
-    const int32_t  along = 2 * i - (int32_t)(n - 1);
-    const uint32_t ring  = (across2 + (uint32_t)(along * along)) * scale >> 16;
-    const uint32_t white = s_draw.glow[ring > 255 ? 255 : ring];
-    if (white) line[i] = (uint16_t)(dim(p, 32 - white) + dim(0xFFFF, white));
+  const int32_t gain = s_draw.gain;
+  if (gain < 256) {
+    const uint32_t light = gain >> 3;
+    for (int32_t i = from; i < to; i++) {
+      const uint32_t p = line[i];
+      line[i] = (uint16_t)((((p & 0xF81F) * light >> 5) & 0xF81F) | (((p & 0x07E0) * light >> 5) & 0x07E0));
+    }
+  } else if (gain > 256) {
+    // Every color gets brighter; what no longer fits into it makes it whiter. Black stays black.
+    for (int32_t i = from; i < to; i++) {
+      const uint32_t p = line[i];
+      if (!p) continue;
+      int32_t r = (int32_t)(p >> 11) * gain >> 8, g = (int32_t)(p >> 5 & 63) * gain >> 8, b = (int32_t)(p & 31) * gain >> 8;
+      const int32_t over = (r > 31 ? r - 31 : 0) + (g > 63 ? (g - 63) >> 1 : 0) + (b > 31 ? b - 31 : 0);
+      r += over >> 3;
+      g += over >> 2;
+      b += over >> 3;
+      line[i] = (uint16_t)((r > 31 ? 31 : r) << 11 | (g > 63 ? 63 : g) << 5 | (b > 31 ? 31 : b));
+    }
   }
 }

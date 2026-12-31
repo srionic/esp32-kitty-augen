@@ -3,9 +3,10 @@
 //
 //   beat     a small pulse; the 1 of each bar is stronger. The gaze moves on the 1 only, and
 //            on all four beats in every fourth bar
-//   no kick  calm: a little at first, sleepy from 16 beats on. The eyes never close
-//   back     wakes up; after 16 beats or more that is the drop: the eye tears open, lights up
-//            once and moves strongly for some beats
+//   no kick  calm: a little at first, a lot from 16 beats on. Real eyes look sleepy but never
+//            close, everything else gets slower and darker
+//   back     wakes up; after 16 beats or more that is the drop: it lights up once and moves
+//            strongly for some beats. How, is up to every design (FxFrame::hit, drop_s)
 //
 // Safety (photosensitive epilepsy, see README.md): beats change size, pupil and gaze, never
 // the brightness. Only a drop lights up, and at most once in FLASH_PAUSE_MS.
@@ -30,15 +31,22 @@ struct DanceCue {
 struct DancePose {
   float follow = 0;       // 0 .. 1: how much gaze and pupil come from here, else from eye_anim
   float x = 0, y = 0;     // gaze, -1 .. 1, right and up
+  float droop = 0;        // real eyes look down by so much more
   float pupil = 0.5f;     // 0 .. 1
   float blink = 1;        // lids of the eyes that have some: 1 = open
   bool  may_blink = true; // by themselves; not while calm, nor in a drop
-  float lids = 1;         // lids of all: 1 = open, sleepy about 2/3
-  float light = 1;        // brightness, falls slowly while calm
+  float lids = 1;         // of real eyes: 1 = open, sleepy about 2/3
+  float calm = 0;         // 0 .. 1: slower and darker
   float zoom = 1;         // 1 or more
-  float flash = 0;        // 0 .. 1, lights up from the middle
-  float wave = -1;        // radius of the ring of light, 1 = edge of the glass; < 0: none
-  float speed = 1;        // of the movement of the computed designs
+  float flash = 0;        // 0 .. 1, the light of a drop
+  float drop_s = 1e9f;    // seconds since the latest drop
+  float swing = 1, rush = 0;  // for speed()
+
+  /** Speed of the movement of the computed designs. slowest: when it is all calm. */
+  float speed(float slowest, float fastest) const {
+    const float v = (1 - (1 - slowest) * calm) * swing + rush;
+    return v < fastest ? v : fastest;
+  }
 };
 
 class Dance {
@@ -52,7 +60,7 @@ public:
 private:
   DancePose pose_;
   uint32_t  t_ = 0, drop_ms_ = 0, flash_ms_ = 0;
-  bool      started_ = false, dropped_ = false, flashed_ = false;
+  bool      started_ = false, dropped_ = false, flashed_ = false, lit_ = false;
   float     strength_ = 0;                 // of the latest drop
   float     drop_age_ = 1e9f;              // seconds since then
   float     groove_ = 0, calm_ = 0, sleepy_ = 0;

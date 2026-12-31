@@ -59,9 +59,9 @@ const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
     if (big && !late && (!flashed_ || t - flash_ms_ >= FLASH_PAUSE_MS)) {
       flashed_  = true;
       flash_ms_ = t;
-      pose_.wave = 0;
+      lit_      = true;
     } else {
-      pose_.wave = -1;
+      lit_ = false;
     }
   } else {
     if (!cue.drop) dropped_ = false;
@@ -106,9 +106,10 @@ const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
   const float sway = 0.05f * sinf(PI2 / 4 * pos);
   const float hold = strength_ > 0.5f ? 1 - smooth(1.2f, 2, drop_age_) : 0;  // stares at the drop
   const float x    = (from.x + (to.x - from.x) * way + sway) * groove_ * (1 - hold);
-  const float y    = (from.y + (to.y - from.y) * way) * groove_ * (1 - hold) - 0.35f * calm_;
+  const float y    = (from.y + (to.y - from.y) * way) * groove_ * (1 - hold);
   glide(pose_.x, x, dt, on ? 0.04f : 0.4f);
   glide(pose_.y, y, dt, on ? 0.04f : 0.4f);
+  pose_.droop = 0.35f * calm_;
   glide(pose_.follow, cue.playing ? 1 : 0, dt, 0.8f);
 
   // --- Pupil, lids, light
@@ -122,22 +123,22 @@ const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
   pose_.lids  = 1 - 0.15f * calm_ - (0.23f - 0.06f * breath) * sleepy_;
   // Some designs blink on their own clock, which is slow now: they would stay shut for seconds.
   pose_.may_blink = calm_ < 0.2f && !(strength_ > 0.5f && drop_age_ < 1.5f);
-  pose_.light = 1 - 0.1f * calm_ - 0.12f * sleepy_;
+  pose_.calm = 0.45f * calm_ + 0.55f * sleepy_;
 
   // --- Movement
   const float punch = strength_ * smooth(0, 0.06f, drop_age_) * expf(-drop_age_ / 0.45f);
   pose_.zoom  = 1 + pulse * (0.010f * onbeat + 0.025f * onbar) + 0.35f * punch;
-  pose_.speed = (1 - 0.5f * calm_ - 0.4f * sleepy_) * (1 + 0.35f * groove_ * onbar) +
-                1.8f * strength_ * expf(-drop_age_ / 1.2f);
+  pose_.swing = 1 + 0.35f * groove_ * onbar;
+  pose_.rush  = 1.8f * strength_ * expf(-drop_age_ / 1.2f);
+  pose_.drop_s = strength_ > 0.5f ? drop_age_ : 1e9f;
 
   // --- Lights up once
-  if (pose_.wave >= 0) {
+  pose_.flash = 0;
+  if (lit_) {
     const float age = (int32_t)(t - flash_ms_) / 1000.0f;
-    pose_.wave  = age / 0.55f;
     pose_.flash = strength_ * smooth(0, 0.05f, age) * expf(-age / 0.4f) * (1 - smooth(0.6f, 1.1f, age));
-    if (age > 2 || age < 0) pose_.wave = -1;
+    if (age > 2 || age < 0) lit_ = false;
   }
-  if (pose_.wave < 0) pose_.flash = 0;
 
   // Back to exactly nothing without music.
   if (!cue.playing && pose_.follow < 0.01f && groove_ < 0.01f && calm_ < 0.01f && sleepy_ < 0.01f &&

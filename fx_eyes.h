@@ -48,6 +48,11 @@ struct FxFrame {
   int32_t  open;          // eyelids: 256 = open, 0 = closed
   const EyeRuntime* eye;  // for designs that use the tables of a baked eye
   bool     column = false;  // the lines will be columns, see fx_render_line()
+  // From the music, see dance.h.
+  uint32_t real = 0;       // shared clock, ms: goes on while t is slow
+  float    calm = 0;       // 0 .. 1: no kick for long
+  float    hit = 0;        // 0 .. 1: light of a drop
+  float    drop_s = 1e9f;  // seconds since the drop
 };
 
 /** Prepare one frame. Call before the lines of that frame. */
@@ -61,12 +66,6 @@ struct FxContacts {
 };
 inline bool fx_tracks_fingers(uint8_t fx) { return fx == FX_PLASMA || fx == FX_DMT; }
 void fx_set_contacts(uint8_t fx, const FxContacts& fingers, bool remote, uint32_t t);
-
-/** True for designs with a cat on them whose lids can stay half closed (FxFrame::open). */
-inline bool fx_has_cat_lids(uint8_t fx) {
-  return fx == FX_STICKER || fx == FX_STICKER_BLACK || fx == FX_TRIPPY ||
-         fx == FX_DISCO_GRIN || fx == FX_CAT_TUNNEL;
-}
 
 /** True for designs that can be turned by touch like a record, or stirred (FX_TRIPPY). */
 bool fx_can_spin(uint8_t fx);

@@ -177,10 +177,11 @@ Hidden: keep a finger still on one eye for **3 seconds**. The menu covers this e
 | `HELLIGKEIT` | Brightness, 2 to 100 % (default 100 %) |
 | `WLAN-KANAL` | 1 to 13, for the pair sync and the updates over WiFi. Both eyes change together about 1.5 seconds after the last tap |
 | `WECHSEL` | Shows another eye, picked at random, automatically: off, or after 15 s to 30 min (default 2 min). Every touch on either eye starts the time over, also turning a picture |
+| `BEAT-MODUS` | Whether the eyes [move to the music](#moving-to-the-music): on or off (default on). `bpm` works either way |
 
 Below that is the status: the home network (signal, or on which channel it is instead), the signal of the other eye, and the frame rate of the eye before the menu was opened. While the menu is open, the board searches for the network on all channels every few seconds.
 
-Changes apply to both eyes. The channel is saved (NVS) and survives switching off and updates; brightness and `WECHSEL` begin every start with the defaults. Each change gets a higher revision number and the higher one wins, so an eye that restarts alone takes over the values of the other one. **If one eye missed a channel change** (`2. AUGE FEHLT`), open the menu there and set the same channel. A new channel also needs to match the router, otherwise updates over WiFi stop working. Do not change it in the first two minutes after an update, before the board has reached the network: it would go back to the old firmware.
+Changes apply to both eyes. The channel is saved (NVS) and survives switching off and updates; brightness, `WECHSEL` and `BEAT-MODUS` begin every start with the defaults. Each change gets a higher revision number and the higher one wins, so an eye that restarts alone takes over the values of the other one. **If one eye missed a channel change** (`2. AUGE FEHLT`), open the menu there and set the same channel. A new channel also needs to match the router, otherwise updates over WiFi stop working. Do not change it in the first two minutes after an update, before the board has reached the network: it would go back to the old firmware.
 
 The defaults are in `config.h` (`DISPLAY_BRIGHTNESS`, `EYE_AUTO_CHANGE_S`, `EYE_SYNC_CHANNEL`). `EYE_SYNC_CHANNEL` only counts until a channel is chosen in the menu. The values to choose from are in `settings.cpp`, the layout in `menu.cpp`.
 
@@ -257,18 +258,37 @@ All eyes except `bpm` follow what the microphones hear (`dance.cpp`). Without mu
 | Every beat | A small pulse of size and pupil, never of brightness |
 | The 1 of every bar | A stronger pulse, computed designs move on faster for a moment, and the gaze goes to its next place, where it stays for the bar |
 | Bars 4 and 8 of the phrase | A step on each of the four beats: once around; left, right, middle, eyes shut. They open on the 1. Every second phrase is mirrored |
-| No kick | The pulse stops after three beats. Then calmer and calmer: lids sink a little, movement slows down |
-| No kick for 16 beats | The eyes look sleepy: about two thirds open, slowly breathing, a little darker, hardly any movement. They never close, not even to blink. A touch wakes them for six seconds |
-| Kick back after 6 to 13 beats | Wake up, with a small push |
-| **Drop:** kick back after 14 beats or more | Eyes tear open, light up once from the middle, zoom in and move fast; strong pulses for eight beats |
+| No kick | The pulse stops after three beats. Then everything gets slower and darker, a little at first, a lot from 16 beats on. A touch ends that for six seconds |
+| Kick back after 6 to 13 beats | Back to normal, with a small push |
+| **Drop:** kick back after 14 beats or more | Lights up once, zooms in and moves strongly, each style in its own way; strong pulses for eight beats |
+
+**Real eyes** (photorealistic, `glitch_almond`, `dragon_awakening`) also look sleepy without a kick: the lids sink to about two thirds, they never close, not even to blink. The other styles have no lids.
+
+What a style does by itself, made from its own shapes (`FxFrame::calm`, `hit`, `drop_s`):
+
+| Style | No kick | Drop |
+|---|---|---|
+| `disco` | The ball stops, the club gets dark, single tiles twinkle | All tiles light up once, the ball gets a push and rolls on |
+| `laser` | Slower, darker | Bright, a push of half a turn that smears the light |
+| `tunnel` | Slower, darker | A thick white frame with a neon edge shoots out of the depth |
+| `hypno` | Slower, darker | The spiral glows white, neon between its arms |
+| `vinyl` | The record almost stops | Two extra turns |
+| `sticker` | Slower, darker | One extra turn |
+| `symbols` | Slower, darker | The symbol spins around once like a coin |
+| `trippy`, `kitties` | Slower, darker | A swirl; `trippy` melts too |
+| `storm` | Only clouds, no lightning | A big bolt in both eyes at once |
+| `plasma` | Slower, darker | The core bursts and sends out its shock front |
+| `dragon_awakening` | Sleepy | The fire flares up |
+
+All others, and most of these too, get their own colors as neon at the drop: brighter, and white where there is no more room (`stage_line()`).
 
 Until the 1 of the phrase is known (about a minute), the gaze only goes from side to side, bar by bar.
 
 **The left eye leads.** It sends the beat, the missing kick, the drop and the clock of the designs (`EYE_SYNC_TYPE_MUSIC`), so both eyes do the same. If the right eye hears nothing from it for 1.5 s, it uses its own microphones.
 
-**Flash limit:** a drop lights up once, and not again within five seconds. Some designs would flash too often if they sped up at a drop, so `top_speed()` in `stage.cpp` holds them back. `make -C sim check-dance` renders every eye through eight drops, counts the changes of light and fails above three flashes per second. Run it after every change to a design or to the choreography; it takes about two minutes.
+**Flash limit:** a drop lights up once, and not again within five seconds. Some designs would flash too often if they sped up at a drop, so `speed_of()` in `stage.cpp` holds them back. `make -C sim check-dance` renders every eye through eight drops, counts the changes of light and fails above three flashes per second. Run it after every change to a design or to the choreography; it takes about two minutes.
 
-`MUSIC_DANCE 0` in `config.h` switches all this off. In the simulator, `k` switches the kick off and on, `m` skips to the next pause or drop. Not yet tried on a board.
+`BEAT-MODUS` in the [settings menu](#settings-menu) switches all this off and on, `EYE_MUSIC_DANCE` in `config.h` sets how it starts. `MUSIC_DANCE 0` leaves the code out. In the simulator, `k` switches the kick off and on, `m` skips to the next pause or drop. Not yet tried on a board.
 
 ### Computed eyes
 
