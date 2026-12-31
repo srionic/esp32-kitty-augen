@@ -78,6 +78,7 @@ struct Show {
     float lidOpening(const FxFrame& f);
     void begin(const FxFrame& f, int side, const Hand& hand);
     uint32_t iris(int u, int v) const;
+    void renderTouched(bool column, int index, uint16_t* out);
     void render(bool column, int index, uint16_t* out);
   };
   struct Chrome {

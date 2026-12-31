@@ -61,23 +61,24 @@ struct Spread {
   // Walks along one line of the picture.
   struct Line {
     const Node *a, *b;
-    int stride, part, k, u0, v0, u1, v1;
+    int stride, part, k, u, v, du, dv;  // u, v: at the node before, 1/1024 pixels
     Line(const Node* node, int size, bool column, int index)
         : a(node + (index >> 3) * (column ? 1 : nodes(size))), b(a + (column ? 1 : nodes(size))),
-          stride(column ? nodes(size) : 1), part(index & 7), k(-2), u0(0), v0(0), u1(0), v1(0) {}
-    inline void node(int i, int& u, int& v) const {
-      u = a[i * stride].u * (8 - part) + b[i * stride].u * part;
-      v = a[i * stride].v * (8 - part) + b[i * stride].v * part;
-    }
-    inline void at(int i, int& u, int& v) {
-      const int j = i & 7;
+          stride(column ? nodes(size) : 1), part(index & 7), k(-1), u(0), v(0), du(0), dv(0) {}
+    inline void at(int i, int& atU, int& atV) {
       if (k != i >> 3) {
         k = i >> 3;
-        node(k, u0, v0);
-        node(k + 1, u1, v1);
+        const Node *p = a + k * stride, *q = b + k * stride;
+        const int u0 = p->u * (8 - part) + q->u * part, v0 = p->v * (8 - part) + q->v * part;
+        p += stride;
+        q += stride;
+        du = p->u * (8 - part) + q->u * part - u0;
+        dv = p->v * (8 - part) + q->v * part - v0;
+        u = u0 * 8;
+        v = v0 * 8;
       }
-      u = (u0 * (8 - j) + u1 * j) >> 10;
-      v = (v0 * (8 - j) + v1 * j) >> 10;
+      atU = (u + du * (i & 7)) >> 10;
+      atV = (v + dv * (i & 7)) >> 10;
     }
   };
 };

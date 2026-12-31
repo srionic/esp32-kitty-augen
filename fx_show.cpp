@@ -613,7 +613,10 @@ inline uint32_t Show::Dragon::iris(int u, int v) const {
   return colors[min(511, max(0, material + glow[u] + 30 + max(0, 53 - (edge >> 3))))];
 }
 
-void Show::Dragon::render(bool column, int index, uint16_t* out) {
+// A loop of its own, because this is the largest picture of all: asking for the touch in
+// every pixel cost a quarter of the frame rate. Not a template either: the compiler does not
+// apply the O2 above to those.
+void Show::Dragon::renderTouched(bool column, int index, uint16_t* out) {
   const int offset = 2 * index - (Size - 1);
   const int from = (Size - 1 - (int)sqrtf(Size * Size - offset * offset)) / 2;
   memset(out, 0, from * sizeof(*out));
@@ -621,13 +624,37 @@ void Show::Dragon::render(bool column, int index, uint16_t* out) {
   Spread::Line line(node, Size, column, index);
   for (int i = from; i < Size - from; i++) {
     const int x = column ? index : i, y = column ? i : index;
-    const int edge = touched ? 0 : abs(x - cx) * 16 - pupil[y];
-    uint32_t c = 0;
-    if (touched) {
-      int u, v;
-      line.at(i, u, v);
-      c = iris(u, v);
+    int u, v;
+    line.at(i, u, v);
+    uint32_t c = iris(u, v);
+    const int sx = x - dx, sy = y - dy;
+    if ((unsigned)(sx + 40) < 80 && (unsigned)(sy + 40) < 80) {
+      const int d = sx*sx + sy*sy;
+      if (d < 1024) {
+        const int l = min(32, 4400 / (d + 4) - 4);
+        c = 0xffff - (((((0xffff - c) & 0xf81f) * (32 - l) >> 5) & 0xf81f) |
+                      ((((0xffff - c) & 0x07e0) * (32 - l) >> 5) & 0x07e0));
+      }
+      if ((sx - 23)*(sx - 23) + (sy - 17)*(sy - 17) < 15) c = 0xffff;
     }
+    const int light = y - lid[x];
+    if (light < 16) {
+      c = light <= 0 ? 0 : (((c & 0xf81f) * light >> 4) & 0xf81f) |
+                            (((c & 0x07e0) * light >> 4) & 0x07e0);
+    }
+    out[i] = c;
+  }
+}
+
+void Show::Dragon::render(bool column, int index, uint16_t* out) {
+  const int offset = 2 * index - (Size - 1);
+  const int from = (Size - 1 - (int)sqrtf(Size * Size - offset * offset)) / 2;
+  memset(out, 0, from * sizeof(*out));
+  memset(out + Size - from, 0, from * sizeof(*out));
+  for (int i = from; i < Size - from; i++) {
+    const int x = column ? index : i, y = column ? i : index;
+    const int edge = abs(x - cx) * 16 - pupil[y];
+    uint32_t c = 0;
     if (edge > 0) {
       const int material = dragon_heat[tex[x] * 512 + 256 + y - cy];
       const int ring = max(0, 53 - (edge >> 3));
@@ -828,7 +855,10 @@ void Show::render(uint8_t fx, bool column, int index, uint16_t* out, int core) {
   const int width = fx == FX_DRAGON ? FX_DRAGON_SIZE : N;
   if (mirror && column) index = width - 1 - index;
   if (fx == FX_CHROME) chrome.render(column, index, out);
-  else if (fx == FX_DRAGON) dragon.render(column, index, out);
+  else if (fx == FX_DRAGON) {
+    if (dragon.touched) dragon.renderTouched(column, index, out);
+    else dragon.render(column, index, out);
+  }
   else if (fx == FX_DMT) tunnel.render(column, index, out);
   else electric.render(column, index, out, core);
   if (mirror && !column) std::reverse(out, out + width);
