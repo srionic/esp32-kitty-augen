@@ -510,6 +510,36 @@ static int s_side;  // -1 = left, 1 = right eye; for designs that mirror
 static bool s_first;  // first frame since another design was on show
 static Hand s_hand;  // the fingers, for designs in fx_tracks_fingers()
 
+// How all cat eyes react to s_hand. They look at the finger, the other eye squints at it
+// across the nose. The pupils become slits while it stays and open wide afterwards. Poked
+// or tapped, they blink.
+static FxGaze gaze_at_hand(void) {
+  static float blink = 1;  // seconds since it was poked
+  const Hand&  h = s_hand;
+  if (!h.active || h.fresh) blink = 1;
+  if (!h.active) return {false, 0, 0, 0, 0, 256};
+  if (blink < 1) blink += h.dt;
+  const bool poked = h.came && h.x * h.x + h.y * h.y < 0.16f;
+  const bool tapped = h.left && h.tapped();
+  if ((poked || tapped) && blink > 0.45f) blink = 0;
+
+  const int side = g_eye_side == EYE_SIDE_LEFT ? -1 : 1;
+  FxGaze    g{true};
+  g.weight = smooth(0, 1, h.pull);
+  // The finger is next to the other eye: far over there, the more so the further out it is.
+  g.x = (h.remote ? -0.45f - 0.15f * h.x : h.x) * side;
+  g.y = h.y * (h.remote ? 0.6f : 0.8f);  // up and down the lids are in the way
+  const float far = sqrtf(g.x * g.x + g.y * g.y);
+  if (far > 0.66f) {
+    g.x *= 0.66f / far;
+    g.y *= 0.66f / far;
+  }
+  g.pupil = -smooth(0, 1, h.pull) * (0.45f + 0.55f * h.charge) + 0.8f * h.burst;
+  const float shut  = smooth(0, 0.07f, blink) * smooth(0.30f, 0.12f, blink);
+  g.open = (int)(256 * (1 - shut));
+  return g;
+}
+
 // --- Glitch cat ------------------------------------------------------------
 // A neon cat eye on a bad video connection. Mostly calm; in bursts, bands of it
 // jump sideways and the color channels drift apart. It has the shape of the almond
@@ -626,6 +656,7 @@ static struct {
   // [column][row], in PSRAM: depth * 512 + brightness. nullptr = no memory.
   uint16_t* iris;
   int16_t  iy[FX_SIZE];  // per row: the row of the iris
+  bool     touched;      // the iris is arranged around the finger, s_mem.gaze
 } s_ga;
 
 static constexpr int kScanEdge = 40;  // half height of the bright line, 1/16 pixels
@@ -665,7 +696,8 @@ static void almond_lids(const FxFrame& f) {
   }
 }
 
-static void almond_begin(const FxFrame& f) {
+static void almond_begin(const FxFrame& frame) {
+  FxFrame f = frame;
   if (!s_ga.ready) {
     s_ga.ready = true;
     glitch_tables();
@@ -678,6 +710,17 @@ static void almond_begin(const FxFrame& f) {
   }
   s_ga.cx    = -(f.gazeX - 512) * 32 / 512 - 9 * s_side;
   s_ga.cy    = (f.gazeY - 512) * 32 / 512;
+  // Touched, it behaves like the baked cat eyes, see frame() in eye_functions.cpp. The bad
+  // connection stays.
+  const FxGaze gaze = gaze_at_hand();
+  s_ga.touched = gaze.active;
+  if (gaze.active) {
+    Spread::make(s_mem.gaze, FX_SIZE, (FX_SIZE - 1 + s_ga.cx) / 2.0f, (FX_SIZE - 1 - s_ga.cy) / 2.0f,
+                 gaze.x, gaze.y, s_ga.size * 0.47f, 0, gaze.weight);
+    f.gazeY += (int16_t)((512 * (1 - gaze.y) - f.gazeY) * gaze.weight);
+    f.pupil += (int32_t)(((gaze.pupil < 0 ? -118 : 1577) - f.pupil) * min(1.0f, fabsf(gaze.pupil)));
+    f.open   = min(f.open, (int32_t)max(1, gaze.open));
+  }
   almond_lids(f);
 
   for (int sy = 0; sy < FX_SIZE; sy++) {
@@ -715,12 +758,24 @@ static inline int32_t almond_channel(int32_t x, int sy, int ch) {
   return almond_color(almond_texel(almond_index(x), s_ga.iy[sy]), ch);
 }
 
+// The place on the touched iris for a pixel that is displaced by x, in the units of Px.
+static inline uint32_t almond_place(int u, int x) {
+  return (uint32_t)clampi(u + (x >> 1) + s_ga.size / 2, 0, s_ga.size - 1);
+}
+
 // One pixel at a time, for rows. almond_column() draws the same picture faster.
 static inline uint16_t almond_px(const Px& p) {
   const int lid = lid_column(p.sx, p.sy);
   if (s_gs.mode[p.sy] == 2) return almond_lid(glitch_noise(p.sx, p.sy), lid, p.sy);
   const int32_t x = p.x - s_ga.cx + s_gs.shift[p.sy];
   const int32_t k = s_gs.split[p.sy];
+  if (s_ga.touched) {
+    int u, v;
+    Spread::Line(s_mem.gaze, FX_SIZE, true, p.sx).at(p.sy, u, v);
+    const int row = almond_place(v, 0), shift = s_gs.shift[p.sy];
+    const auto channel = [&](int by, int ch) { return almond_color(almond_texel(almond_place(u, by), row), ch); };
+    return almond_lid(glitch_rgb(channel(shift + k, 0), channel(shift, 1), channel(shift - k, 2), p.sy), lid, p.sy);
+  }
   const uint16_t c = glitch_rgb(almond_channel(x + k, p.sy, 0), almond_channel(x, p.sy, 1),
                                 almond_channel(x - k, p.sy, 2), p.sy);
   return almond_lid(c, lid, p.sy);
@@ -730,6 +785,20 @@ static inline uint16_t almond_px(const Px& p) {
 static void almond_run(int32_t x, int from, int to, int ch, uint8_t* out) {
   const uint16_t* const iris = s_ga.iris + almond_index(x) * s_ga.size;
   for (int sy = from; sy < to; sy++) out[sy] = (uint8_t)almond_color(iris[s_ga.iy[sy]], ch);
+}
+
+// All three channels of the touched iris, for rows of one band.
+static __attribute__((noinline)) void almond_touched(int sx, int from, int to, uint8_t (*out)[FX_SIZE]) {
+  Spread::Line line(s_mem.gaze, FX_SIZE, true, sx);
+  const int shift = s_gs.shift[from], k = s_gs.split[from], n = s_ga.size;
+  for (int sy = from; sy < to; sy++) {
+    int u, v;
+    line.at(sy, u, v);
+    const uint16_t* const iris = s_ga.iris + almond_place(v, 0);
+    out[0][sy] = (uint8_t)almond_color(iris[almond_place(u, shift + k) * n], 0);
+    out[1][sy] = (uint8_t)almond_color(iris[almond_place(u, shift) * n], 1);
+    out[2][sy] = (uint8_t)almond_color(iris[almond_place(u, shift - k) * n], 2);
+  }
 }
 
 static void almond_column(int sx, int from, int to, uint16_t* out) {
@@ -750,9 +819,13 @@ static void almond_column(int sx, int from, int to, uint16_t* out) {
       for (; sy < shut; sy++) out[sy] = glitch_noise(sx, sy);
     } else if (sy < shut) {
       const int32_t x = x0 + s_gs.shift[sy], k = s_gs.split[sy];
-      almond_run(x + k, sy, shut, 0, rgb_[0]);
-      almond_run(x, sy, shut, 1, rgb_[1]);
-      almond_run(x - k, sy, shut, 2, rgb_[2]);
+      if (s_ga.touched) {
+        almond_touched(sx, sy, shut, rgb_);
+      } else {
+        almond_run(x + k, sy, shut, 0, rgb_[0]);
+        almond_run(x, sy, shut, 1, rgb_[1]);
+        almond_run(x - k, sy, shut, 2, rgb_[2]);
+      }
       glitch_mix(rgb_, sy, shut, out);
       sy = shut;
     }
@@ -3004,38 +3077,11 @@ Spread::Node* fx_gaze_nodes() {
   return s_mem.gaze;
 }
 
-// It looks at the finger, the other eye squints at it across the nose. The pupils become
-// slits while it stays and open wide afterwards. Poked or tapped, it blinks.
 FxGaze fx_gaze(uint32_t t) {
-  static float blink = 1;  // seconds since it was poked
   bool remote;
   const FxContacts fingers = contacts(FX_NONE, t, &remote);
-  const Hand& h = s_hand;
   s_hand.update(FX_NONE, fingers, remote, t);
-  if (!h.active) {
-    blink = 1;
-    return {false, 0, 0, 0, 0, 256};
-  }
-  if (blink < 1) blink += h.dt;
-  const bool poked = h.came && h.x * h.x + h.y * h.y < 0.16f;
-  const bool tapped = h.left && h.tapped();
-  if ((poked || tapped) && blink > 0.45f) blink = 0;
-
-  const int side = g_eye_side == EYE_SIDE_LEFT ? -1 : 1;
-  FxGaze    g{true};
-  g.weight = smooth(0, 1, h.pull);
-  // The finger is next to the other eye: far over there, the more so the further out it is.
-  g.x = (h.remote ? -0.45f - 0.15f * h.x : h.x) * side;
-  g.y = h.y * (h.remote ? 0.6f : 0.8f);  // up and down the lids are in the way
-  const float far = sqrtf(g.x * g.x + g.y * g.y);
-  if (far > 0.66f) {
-    g.x *= 0.66f / far;
-    g.y *= 0.66f / far;
-  }
-  g.pupil = -smooth(0, 1, h.pull) * (0.45f + 0.55f * h.charge) + 0.8f * h.burst;
-  const float shut  = smooth(0, 0.07f, blink) * smooth(0.30f, 0.12f, blink);
-  g.open = (int)(256 * (1 - shut));
-  return g;
+  return gaze_at_hand();
 }
 
 void fx_begin_frame(uint8_t fx, const FxFrame& f) {

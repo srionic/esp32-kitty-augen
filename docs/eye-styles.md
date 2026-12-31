@@ -18,7 +18,7 @@ In the order of the gallery; a swipe to the right shows the next one.
 | <img src="eye-styles/amber_almond.webp" width="120" alt="amber_almond"> | `amber_almond` | **41.3** | **96 KB**<br>+ 159 KB shared | 240² | Same in amber. `cat_tunnel` borrows its iris |
 | <img src="eye-styles/emerald_almond.webp" width="120" alt="emerald_almond"> | `emerald_almond` | **41.6** | **64 KB**<br>+ 159 KB shared | 240² | Same in green |
 | <img src="eye-styles/ember_almond.webp" width="120" alt="ember_almond"> | `ember_almond` | **41.5** | **64 KB**<br>+ 159 KB shared | 240² | Same in red and yellow |
-| <img src="eye-styles/glitch_almond.webp" width="120" alt="glitch_almond"> | `glitch_almond` | **41.1** | **< 10 KB**<br>+ 159 KB shared | 240² | Neon cat eye on a bad video connection |
+| <img src="eye-styles/glitch_almond.webp" width="120" alt="glitch_almond"> | `glitch_almond` | **41.1** | **< 10 KB**<br>+ 159 KB shared | 240² | Neon cat eye on a bad video connection; looks at the finger |
 | <img src="eye-styles/disco.webp" width="120" alt="disco"> | `disco` | **39.4** | **< 10 KB** | 240² | Mirror ball with moving spotlights; can be spun |
 | <img src="eye-styles/laser.webp" width="120" alt="laser"> | `laser` | **41.0** | **< 10 KB** | 240² | Fan of beams that leave light behind; can be turned |
 | <img src="eye-styles/tunnel.webp" width="120" alt="tunnel"> | `tunnel` | **40.2** | **< 10 KB** | 240² | Flight through frames that change shape; can be stretched and twisted |

@@ -59,7 +59,7 @@ struct FxContacts {
 };
 /** True for designs that react to where the fingers are. The baked eyes (FX_NONE) look at them. */
 inline bool fx_tracks_fingers(uint8_t fx) {
-  return fx == FX_NONE || fx == FX_PLASMA || fx == FX_DMT || fx == FX_STORM || fx == FX_DRAGON ||
+  return fx == FX_NONE || fx == FX_GLITCH_ALMOND || fx == FX_PLASMA || fx == FX_DMT || fx == FX_STORM || fx == FX_DRAGON ||
          fx == FX_CHROME || fx == FX_ACID || fx == FX_HYPNO || fx == FX_KALEIDO || fx == FX_DISCO ||
          fx == FX_TUNNEL || fx == FX_SYMBOLS;
 }

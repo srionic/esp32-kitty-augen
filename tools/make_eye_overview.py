@@ -34,7 +34,7 @@ EYES = {
     "amber_almond": (23, "Same in amber. `cat_tunnel` borrows its iris"),
     "emerald_almond": (23, "Same in green"),
     "ember_almond": (22, "Same in red and yellow"),
-    "glitch_almond": (6, "Neon cat eye on a bad video connection"),
+    "glitch_almond": (6, "Neon cat eye on a bad video connection; looks at the finger"),
     "disco": (13, "Mirror ball with moving spotlights; can be spun"),
     "laser": (7, "Fan of beams that leave light behind; can be turned"),
     "tunnel": (15, "Flight through frames that change shape; can be stretched and twisted"),
