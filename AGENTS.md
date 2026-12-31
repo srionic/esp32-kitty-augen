@@ -36,3 +36,18 @@ Surface it to the user immediately and offer the rescue pattern:
 4. `git branch -d feat/<name>` — clean up the now-merged label
 
 Only safe while nothing's been pushed to `origin`. If commits are already pushed, stop and ask before rewriting history.
+
+## Test only what the change needs
+
+Pick the smallest set that fits, and do not repeat a check that already passed on the same code.
+
+| Change | Check |
+|---|---|
+| One eye or effect | Look at it (simulator or `tools/make_touch_sheets.py`) and run `make -C sim check-show` |
+| Drawing code shared by all eyes (render path, tables and helpers) | Also `sim/compare_pixels.sh`, once, right before the merge |
+| New code with buffers or indexes | Also the sanitizers: `SAN=1` |
+| Merge without conflicts | One quick check, not the full round |
+| Before a merge or flashing | One firmware build; the flash scripts build anyway |
+| Docs, texts, small tuning values | Nothing |
+
+`sim/compare_pixels.sh` is slow: it renders every eye twice with sanitizers, and sessions that run it at the same time slow each other down. If you need a slow check beyond this table, say why in one line.
