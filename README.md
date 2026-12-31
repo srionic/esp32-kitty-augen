@@ -272,8 +272,8 @@ What a style does by itself, made from its own shapes (`FxFrame::calm`, `hit`, `
 | Style | No kick | Drop |
 |---|---|---|
 | `disco` | The ball stops, the club gets dark, single tiles twinkle | All tiles light up once, the ball gets a push and rolls on |
-| `laser` | Slower, darker | Pushed as hard as a hand can: twelve turns. At full speed the beams melt into a wheel of neon light, then they come back one by one |
-| `tunnel` | Slower, darker | A thick white frame with a neon edge shoots out of the depth |
+| `laser` | Slower, darker | Pushed hard: four and a half turns in three seconds. At full speed the beams melt into a wheel of neon light, then they come back one by one |
+| `tunnel` | Slower, darker | Hyperspeed: frames and gaps glow in neon and race past for three seconds |
 | `hypno` | Slower, darker | The spiral blazes in white and yellow and spins fast, pink and blue, until it has rolled out |
 | `vinyl` | The record almost stops | Two extra turns |
 | `sticker` | Slower, darker | One extra turn |

@@ -136,11 +136,11 @@ static float speed_of(uint8_t fx, const DancePose& pose) {
       return pose.speed(0.3f, 1.2f);
     case FX_STICKER:
     case FX_STICKER_BLACK:
-      return pose.speed(0.3f, pose.drop_s < 2 ? 0.4f : 1.2f);
+      return pose.speed(0.3f, pose.drop_s < 2 ? 0.4f : 1);
     case FX_STORM:            // lightning
       return pose.speed(0.3f, 1);
-    case FX_TUNNEL:           // two frames per second fly past, and at the drop a bright one
-      return pose.speed(0.3f, pose.drop_s < 1.2f ? 0.5f : 1);
+    case FX_TUNNEL:           // two frames per second fly past
+      return pose.speed(0.3f, 1);
     case FX_DISCO_GRIN:
     case FX_HYPNO:
     case FX_KALEIDO:

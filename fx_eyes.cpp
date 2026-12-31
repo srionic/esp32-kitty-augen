@@ -69,6 +69,10 @@ struct Kitty {
 
 static constexpr int HYPNO_DENT = 3600;  // steps of the squared distance to the finger
 
+struct Color {
+  float r, g, b;  // 0 .. 1
+};
+
 // Working memory of the active design.
 static union {
   Aurora   aurora;
@@ -80,6 +84,11 @@ static union {
     Fluid   fluid;
   } acid;
   int16_t  dent[HYPNO_DENT];
+  struct {
+    Color    sharp[512];  // 8 frames of the tunnel, 64 steps each
+    uint16_t look[512];   // the same, blurred by the speed
+    int16_t  jag[1024];   // how far each direction is ahead, 1024 per frame
+  } warp;
   Spread::Node gaze[kGazeNodes];
   uint8_t  label[LOGO_SIZE][LOGO_SIZE];
   uint8_t  sticker[FX_SIZE][FX_SIZE];
@@ -133,9 +142,6 @@ static inline uint16_t mix(uint32_t p, uint32_t q, uint32_t part_q) {
   return (uint16_t)(dim(p, 32 - part_q) + dim(q, part_q));
 }
 
-struct Color {
-  float r, g, b;  // 0 .. 1
-};
 static Color hsv(float h, float s, float v) {
   Color        c;
   float* const out[3] = {&c.r, &c.g, &c.b};
@@ -184,6 +190,15 @@ static float event(uint32_t t, uint32_t slot_ms, uint32_t length_ms, uint32_t sa
   const uint32_t start = (uint32_t)(rnd(t / slot_ms * 31 + salt) * (slot_ms - length_ms));
   const uint32_t in    = t % slot_ms;
   return in >= start && in < start + length_ms ? (float)(in - start) / length_ms : -1;
+}
+
+// Neon colors that are all equally bright: azure, violet, magenta, pink, orange and back again.
+static Color neon(float turns) {
+  static const Color kNeon[] = {{0, 0.6f, 1}, {0.65f, 0.42f, 1}, {1, 0.3f, 1}, {1, 0.36f, 0.5f}, {1, 0.42f, 0},
+                                {1, 0.42f, 0}};
+  const float at = 4 * (1 - fabsf(2 * (turns - floorf(turns)) - 1));
+  const int   i  = (int)at;
+  return mix(kNeon[i], kNeon[i + 1], at - i);
 }
 
 // A push at the drop: turns that get slower until they are over after sec seconds. At the end the
@@ -1052,7 +1067,7 @@ static void laser_paint(int i, float to, float fade, float glow, const Color& c)
 // A drop pushes it as hard as a hand can. So fast, single beams would flicker: the fan opens to a
 // wheel whose neon colors are all equally bright, so that only the colors move. When it rolls out,
 // the beams come back. Checked by make -C sim check-dance.
-static constexpr float kPushTurns = 12, kPushS = 6;  // half turns: the same beams
+static constexpr float kPushTurns = 4.5f, kPushS = 3;  // half turns: the same beams
 
 static void laser_begin(const FxFrame& f) {
   const float left   = f.drop_s < kPushS ? 1 - f.drop_s / kPushS : 0;
@@ -1151,13 +1166,65 @@ static struct {
   int16_t shape[1024];  // distance factor per direction, * 16384
   int32_t rot, twist, fly;
   uint8_t hue;
-  int32_t ring;  // where the ring of a drop is, on the scale of s_log * 2; far outside: none
+  bool    warp;  // the flight of a drop, s_mem.warp
+  int32_t core;  // its light in the depth, 0 .. 32
+  int32_t scale; // 512; less = longer frames
 } s_tu;
 
 static float polygon(int n, int i) {  // i: 0 .. 1023 around the circle
   if (n == 0) return 1;
   const float p = i * n / 1024.0f;
   return fcos((p - floorf(p) - 0.5f) / n);
+}
+
+// A drop shoots us through the tunnel. All of it glows in neon: yellow frames on cyan at first,
+// then from orange to magenta on blue. They get longer and their edges fray from the speed. Frame
+// and gap are always about equally bright, so that it does not flicker.
+static void tunnel_warp(const FxFrame& f) {
+  static constexpr float kWarpS = 3, kFrames = 24;  // a multiple of 8: then it looks as before
+  s_tu.warp  = f.drop_s < kWarpS;
+  s_tu.scale = 512;
+  if (!s_tu.warp) return;
+  const float left  = 1 - f.drop_s / kWarpS;
+  const float blaze = smooth(0, 0.06f, f.drop_s) * (1 - smooth(0.72f * kWarpS, kWarpS, f.drop_s));
+  s_tu.fly += (int32_t)(1024 * drop_turn(f, kFrames, kWarpS));
+  s_tu.core = (int32_t)(32 * blaze);
+  s_tu.scale = (int32_t)(512 * (1 - 0.45f * blaze));
+  const float hot = min(1.0f, 1.6f * f.hit);
+  auto& w = s_mem.warp;
+  for (int i = 0; i < 512; i++) {
+    const int   k = i >> 6, in = (i & 63) * 16;
+    const float light = (in < 128 ? in / 128.0f : in < 560 ? 1 : in < 624 ? (624 - in) / 64.0f : 0);
+    const Color own   = hsv(k / 8.0f + s_tu.hue / 256.0f, 1, light);
+    const float shade = fabsf(k / 4.0f - 1);  // 1, .75 .. 0 .. .75
+    const Color frame = mix(neon(0.25f + 0.25f * shade), {1, 1, 0}, hot);
+    const Color gap   = mix(neon(0.08f * shade), {0, 1, 1}, hot);
+    w.sharp[i] = mix(own, mix(gap, frame, light), blaze);
+  }
+  // As far as it moves within one picture.
+  const int   half = min(255, (int)(64 * 0.008f * 3 * kFrames / kWarpS * left * left));
+  const float part = 1.0f / (2 * half + 1);
+  Color sum = {0, 0, 0};
+  for (int i = -half; i <= half; i++) {
+    const Color& c = w.sharp[i & 511];
+    sum = {sum.r + c.r, sum.g + c.g, sum.b + c.b};
+  }
+  for (int i = 0; i < 512; i++) {
+    w.look[i] = rgb({sum.r * part, sum.g * part, sum.b * part});
+    const Color &in = w.sharp[(i + half + 1) & 511], &out = w.sharp[(i - half) & 511];
+    sum = {sum.r + in.r - out.r, sum.g + in.g - out.g, sum.b + in.b - out.b};
+  }
+  const float deep = 1024 * 0.22f * blaze;
+  for (int i = 0; i < 1024; i++) {
+    // Two layers of streaks, wide and narrow.
+    const int   at = s_side > 0 ? i : 1023 - i;
+    const float a = at / 32.0f, b = at / 11.0f;
+    const auto  soft = [](float x, int n, uint32_t seed) {
+      const int   k = (int)x;
+      return rnd(seed + k % n) + (rnd(seed + (k + 1) % n) - rnd(seed + k % n)) * smooth(0, 1, x - k);
+    };
+    w.jag[i] = (int16_t)(deep * (soft(a, 32, 900) + 0.6f * soft(b, 94, 500) - 0.8f));
+  }
 }
 
 static void tunnel_begin(const FxFrame& f) {
@@ -1173,8 +1240,7 @@ static void tunnel_begin(const FxFrame& f) {
   // The colors repeat after 8 frames, so the clock may wrap there.
   s_tu.fly = (int32_t)((uint64_t)(f.t % 4400) * 8192 / 4400);
   s_tu.hue = (uint8_t)(turn(f.t, 21000) >> 4);
-  // At the drop a thick glaring frame shoots out of the depth.
-  s_tu.ring = f.drop_s < 0.9f ? -4600 + (int32_t)(5800 * f.drop_s / 0.8f) : 1 << 20;
+  tunnel_warp(f);
 
   // Made of rubber: the finger pulls a corner out of the frames, and lets it snap back.
   // Going around winds the tunnel up. Holding it stops the flight, and the way that was
@@ -1205,12 +1271,11 @@ static inline uint16_t tunnel_px(const Px& p) {
   const int32_t lr = s_log[p.r];
   const int32_t a  = p.a + s_tu.rot + (lr * s_tu.twist >> 10);
   const int32_t d  = p.r * s_tu.shape[(a >> 2) & 1023] >> 14;
-  const int32_t z  = s_log[d] * 2 - s_tu.fly;  // 1024 per frame
+  const int32_t z  = (s_log[d] * s_tu.scale >> 8) - s_tu.fly;  // 1024 per frame
   const int32_t in = z & 1023;
-  const int32_t off = abs(s_log[d] * 2 - s_tu.ring);
-  if (off < 640) {  // white, with a neon edge
-    const uint16_t neon = s_hue[(uint8_t)(s_tu.hue + 128)];
-    return off < 400 ? 0xFFFF : off < 520 ? mix(neon, 0xFFFF, (520 - off) * 32 / 120) : neon;
+  if (s_tu.warp) {
+    const uint16_t c = s_mem.warp.look[((z + s_mem.warp.jag[(a >> 2) & 1023]) & 8191) >> 4];
+    return d < 300 ? dim(c, s_tu.core + (32 - s_tu.core) * d / 300) : c;
   }
   int32_t light = in < 128 ? in >> 2 : (in < 560 ? 32 : (in < 624 ? (624 - in) >> 1 : 0));
   if (light == 0) return 0;
@@ -1548,15 +1613,6 @@ static struct {
   bool    ready;
   int32_t rot;
 } s_ka;
-
-// Neon colors that are all equally bright: azure, violet, magenta, pink, orange and back again.
-static Color neon(float turns) {
-  static const Color kNeon[] = {{0, 0.6f, 1}, {0.65f, 0.42f, 1}, {1, 0.3f, 1}, {1, 0.36f, 0.5f}, {1, 0.42f, 0},
-                                {1, 0.42f, 0}};
-  const float at = 4 * (1 - fabsf(2 * (turns - floorf(turns)) - 1));
-  const int   i  = (int)at;
-  return mix(kNeon[i], kNeon[i + 1], at - i);
-}
 
 static void kaleido_begin(const FxFrame& f) {
   if (!s_ka.ready) {
