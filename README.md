@@ -123,7 +123,8 @@ Shows both displays at true scale in the cat head they are built into. It compil
 | `n` | Serial `n` to the board under the mouse |
 | `1` / `2` | Reset left / right board |
 | Mouse held still for 3 s | [Settings menu](#settings-menu) |
-| `m` | Made-up music: to two beats before the next kick pause or drop |
+| `k` | Made-up music: kick off / on, from the next beat. After 14 beats or more without it, switching it on is a drop. The pauses that come by themselves stop |
+| `m` | Made-up music: to two beats before the next kick pause or drop that comes by itself |
 | `l` | Radio link off/on (sync fallback, re-sync) |
 | `w` | Home network on channel 11, on channel 6, none; only for the status in the menu |
 | `f` | Board speed / uncapped |
@@ -267,7 +268,7 @@ Until the 1 of the phrase is known (about a minute), the gaze only goes from sid
 
 **Flash limit:** a drop lights up once, and not again within five seconds. Some designs would flash too often if they sped up at a drop, so `top_speed()` in `stage.cpp` holds them back. `make -C sim check-dance` renders every eye through eight drops, counts the changes of light and fails above three flashes per second. Run it after every change to a design or to the choreography; it takes about two minutes.
 
-`MUSIC_DANCE 0` in `config.h` switches all this off. In the simulator, `m` skips to the next kick pause or drop. Not yet tried on a board.
+`MUSIC_DANCE 0` in `config.h` switches all this off. In the simulator, `k` switches the kick off and on, `m` skips to the next pause or drop. Not yet tried on a board.
 
 ### Computed eyes
 

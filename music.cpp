@@ -157,6 +157,8 @@ static const float kBeatMs = 60000 / 126.0f;
 
 // So many times the user asked for the next gap or its end (sim/board.cpp).
 __attribute__((weak)) uint32_t sim_music_skips(void) { return 0; }
+// 0 = the gaps above; the user switches the kick: 1 = on, 2 = off.
+__attribute__((weak)) uint32_t sim_music_kick(void) { return 0; }
 
 // Beats since the start; every skip goes to two beats before the next change.
 static float beats_now(void) {
@@ -188,8 +190,18 @@ void music_get(MusicState* out) {
   const uint32_t place = n % kRound;
   const float    hit   = expf(-5 * phase);
   uint32_t       gone  = 0;  // beats of the present gap
-  for (const auto& gap : k_gaps) {
-    if (place >= gap.from && place < gap.to) gone = place - gap.from + 1;
+  // The key counts from the next beat on.
+  static uint32_t switched_n = 0, switched_gone = 0;
+  if (n != switched_n) {
+    switched_gone = sim_music_kick() == 2 ? missing + 1 : 0;
+    switched_n    = n;
+  }
+  if (sim_music_kick()) {
+    gone = switched_gone;
+  } else {
+    for (const auto& gap : k_gaps) {
+      if (place >= gap.from && place < gap.to) gone = place - gap.from + 1;
+    }
   }
   if (gone) {
     missing = gone;
@@ -211,7 +223,12 @@ void music_get(MusicState* out) {
   out->song.gone        = gone > 3 || (!gone && missing > 3);
   out->song.gone_beats  = !out->song.gone ? 0 : gone ? gone : missing;
   out->song.depth       = min(1.0f, out->song.gone_beats / 32.0f);
-  out->kicks            = gone ? n - place + 1 : n;
+  static uint32_t kicks = 0, kick_n = 0;
+  if (!gone && n != kick_n) {
+    kick_n = n;
+    kicks++;
+  }
+  out->kicks            = kicks;
   out->back_ms          = back_ms;
   out->back_after       = back_after;
   const float level[BAND_COUNT] = {gone ? 0.1f : hit, 0.3f + 0.4f * hit, 0.6f, 0.2f + 0.5f * fabsf(sinf(beats * 6.28f))};
