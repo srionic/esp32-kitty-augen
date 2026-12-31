@@ -167,8 +167,9 @@ int  digitalRead(uint8_t pin) {
 void TouchDrvCST92xx::setPins(int, int irq) { s_touch_irq = irq; }
 bool TouchDrvCST92xx::isPressed() { return s_me->touch_down; }
 const TouchPoints& TouchDrvCST92xx::getTouchPoints() {
-  points_.count_ = s_me->touch_down ? 1 : 0;
-  points_.point_ = {(int16_t)s_me->touch_x, (int16_t)s_me->touch_y};
+  points_.count_    = s_me->touch_down ? (s_me->second_down ? 2 : 1) : 0;
+  points_.point_[0] = {(int16_t)s_me->touch_x, (int16_t)s_me->touch_y};
+  points_.point_[1] = {(int16_t)(PANEL_WIDTH - 1 - s_me->touch_x), (int16_t)(PANEL_HEIGHT - 1 - s_me->touch_y)};
   return points_;
 }
 

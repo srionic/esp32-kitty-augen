@@ -298,7 +298,8 @@ static void draw() {
 
 // The single list of controls, for the overlay and for the terminal.
 static const struct { const char *key, *text; } kControls[] = {
-    {"drag", "on a display: left/right = eye, other = turn the record, cat or kitties, stir trippy"},
+    {"drag", "on a display: quickly left/right = eye, other = touch the picture"},
+    {"alt", "+ drag: a second finger opposite, to pinch and twist"},
     {"<- ->", "previous / next eye"},
     {"up dn", "flick the right edge of the record or cat, or trippy"},
     {"hold", "mouse still on a display for 3 s: settings menu"},
@@ -418,8 +419,9 @@ static void touch_move(int side, int vx, int vy) {
   s_shm->board[side].touch_y = py;
 }
 
-static void touch_down(int side, int vx, int vy) {
+static void touch_down(int side, int vx, int vy, bool two = false) {
   touch_move(side, vx, vy);
+  s_shm->board[side].second_down = two;
   s_shm->board[side].touch_down = true;
 }
 
@@ -436,8 +438,8 @@ static void touch_up(int side) { s_shm->board[side].touch_down = false; }
 
 // Simulated swipes, from the script or the arrow keys.
 // turn != 0: around the middle, in degrees, starting on the right.
-// back: goes there and back again.
-static struct { bool active; int side, x, y, dx, dy, turn; uint32_t start, ms; bool back; } s_swipe;
+// back: goes there and back again, so many times.
+static struct { bool active; int side, x, y, dx, dy, turn; uint32_t start, ms; int back; } s_swipe;
 static uint32_t        s_swipe_until = 0;  // swipe and firmware debounce, ticks
 static std::deque<int> s_key_swipes;       // waiting arrow keys: side * 4 + left, right, up, down
 
@@ -453,9 +455,9 @@ static void swipe_start(int side, int dir, uint32_t now, int x = PANEL_WIDTH / 2
   s_swipe_until = now + ms + (dir < 2 ? 100 : 0);  // left, right: hold briefly at the end
 }
 
-static void turn_start(int side, int degrees, uint32_t ms, uint32_t now) {
+static void turn_start(int side, int degrees, uint32_t ms, uint32_t now, bool two) {
   s_swipe = {true, side, PANEL_WIDTH * 7 / 8, PANEL_HEIGHT / 2, 0, 0, degrees, now, ms};
-  touch_down(side, s_swipe.x, PANEL_HEIGHT / 2);
+  touch_down(side, s_swipe.x, PANEL_HEIGHT / 2, two);
   s_swipe_until = now + ms;
 }
 
@@ -467,9 +469,10 @@ static void hold_start(int side, int x, int y, uint32_t now, uint32_t ms) {
 }
 
 // A straight stroke anywhere, lifted at its end.
-static void drag_start(int side, int x, int y, int dx, int dy, uint32_t ms, bool back, uint32_t now) {
+static void drag_start(int side, int x, int y, int dx, int dy, uint32_t ms, int back, uint32_t now,
+                       bool two = false) {
   s_swipe = {true, side, x, y, dx, dy, 0, now, ms, back};
-  touch_down(side, x, y);
+  touch_down(side, x, y, two);
   s_swipe_until = now + ms;
 }
 
@@ -477,7 +480,11 @@ static void drag_start(int side, int x, int y, int dx, int dy, uint32_t ms, bool
 static bool swipe_tick(uint32_t now) {
   if (s_swipe.active) {
     int t = (int)SDL_min(now - s_swipe.start, s_swipe.ms);
-    if (s_swipe.back) t = SDL_min(t, (int)s_swipe.ms - t) * 2;
+    if (s_swipe.back) {
+      const int once = SDL_max(2, (int)s_swipe.ms / s_swipe.back);
+      t %= once;
+      t = SDL_min(t, once - t) * 2 * s_swipe.back;
+    }
     const float a = s_swipe.turn * (float)M_PI / 180 * t / s_swipe.ms;
     const int   r = s_swipe.x - PANEL_WIDTH / 2;
     if (s_swipe.turn) {
@@ -560,14 +567,22 @@ static void script_tick(uint32_t now) {
     else if (!(in >> ms) || ms < 1) ms = kSwipeMs;
     swipe_start(side, index_of(b, kDirNames, 4), now, x, (uint32_t)ms);
   } else if (cmd == "turn" && has_side && atoi(b.c_str())) {
-    int ms = 1000;
-    in >> ms;
-    turn_start(side, atoi(b.c_str()), (uint32_t)SDL_max(ms, 1), now);
+    int         ms = 1000;
+    std::string two;
+    in >> ms >> two;
+    turn_start(side, atoi(b.c_str()), (uint32_t)SDL_max(ms, 1), now, two == "two");
+  } else if (cmd == "pinch" && has_side) {
+    int to = 0, ms = 1000;
+    in >> to >> ms;
+    drag_start(side, PANEL_WIDTH / 2 + atoi(b.c_str()), PANEL_HEIGHT / 2, to - atoi(b.c_str()), 0,
+               (uint32_t)SDL_max(ms, 1), 0, now, true);
   } else if (cmd == "drag" && has_side) {
     int         y = PANEL_HEIGHT / 2, dx = 0, dy = 0, ms = kSwipeMs;
     std::string back;
+    int times = 1;
     in >> y >> dx >> dy >> ms >> back;
-    drag_start(side, atoi(b.c_str()), y, dx, dy, (uint32_t)SDL_max(ms, 1), back == "back", now);
+    if (!(in >> times) || times < 1) times = 1;
+    drag_start(side, atoi(b.c_str()), y, dx, dy, (uint32_t)SDL_max(ms, 1), back == "back" ? times : 0, now);
   } else if (cmd == "hold" && has_side) {
     const int x = atoi(b.c_str());
     int       y = PANEL_HEIGHT / 2, ms = 0;
@@ -622,8 +637,8 @@ int main(int argc, char** argv) {
     } else {
       printf("usage: eyesim [--fps N] [--exec \"cmd; cmd; ...\"]\n"
              "--exec commands: wait MS | swipe L|R left|right|up|down [X [MS]] | hold L|R X Y [MS] |\n"
-             "  drag L|R X Y DX DY [MS [back]] |\n"
-             "  turn L|R DEGREES [MS] | next L|R | link on|off | router CHANNEL | reset L|R |\n"
+             "  drag L|R X Y DX DY [MS [back [TIMES]]] | pinch L|R FROM TO [MS] (pixels from the middle) |\n"
+             "  turn L|R DEGREES [MS [two]] | next L|R | link on|off | router CHANNEL | reset L|R |\n"
              "  view head|eyes|photo|panels|raw |\n"
              "  light room|dusk|night | key X|left|right | shot FILE.bmp | quit\n\nControls:\n");
       print_controls();
@@ -701,7 +716,7 @@ int main(int argc, char** argv) {
         int       x, y;
         if (canvas_to_touch(side, e.button.x, e.button.y, &x, &y)) {
           drag = side;
-          touch_down(side, x, y);
+          touch_down(side, x, y, SDL_GetModState() & KMOD_ALT);
         }
       } else if (e.type == SDL_MOUSEBUTTONUP && drag >= 0) {
         touch_up(drag);
