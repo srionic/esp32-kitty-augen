@@ -404,6 +404,13 @@ Show::Tunnel::Motion Show::Tunnel::at(uint32_t t) const {
 void Show::Tunnel::begin(uint32_t t, const FxContacts& fingers) {
   constexpr float strength = .40f;
   const float ms = max((int32_t)0, (int32_t)(t - last));
+  // The shared clock starts over when the left eye does. Go on from the last
+  // frame instead of waiting for the old press or release to come round again.
+  // Small corrections of the clock catch up by themselves.
+  if ((int32_t)(since - t) > 100) {
+    start = at(last);
+    since = t;
+  }
   last = t;
   if (held != (fingers.count != 0)) {
     const uint32_t edge = fingers.changed && t - fingers.changed <= max(350.f, ms) ? fingers.changed : t;
