@@ -14,28 +14,28 @@ In the order of the gallery; a swipe to the right shows the next one.
 
 | | Eye | FPS | Flash | Source pixels | |
 |---|---|---:|---:|---:|---|
-| <img src="eye-styles/cheshire_almond.webp" width="120" alt="cheshire_almond"> | `cheshire_almond` | **41.4** | **96 KB**<br>+ 159 KB shared | 240² | Photorealistic, lids follow the outline on the head. Shown at startup |
+| <img src="eye-styles/cheshire_almond.webp" width="120" alt="cheshire_almond"> | `cheshire_almond` | **41.4** | **96 KB**<br>+ 159 KB shared | 240² | Photorealistic, lids follow the outline on the head; looks at the finger. Shown at startup |
 | <img src="eye-styles/amber_almond.webp" width="120" alt="amber_almond"> | `amber_almond` | **41.3** | **96 KB**<br>+ 159 KB shared | 240² | Same in amber. `cat_tunnel` borrows its iris |
 | <img src="eye-styles/emerald_almond.webp" width="120" alt="emerald_almond"> | `emerald_almond` | **41.6** | **64 KB**<br>+ 159 KB shared | 240² | Same in green |
 | <img src="eye-styles/ember_almond.webp" width="120" alt="ember_almond"> | `ember_almond` | **41.5** | **64 KB**<br>+ 159 KB shared | 240² | Same in red and yellow |
-| <img src="eye-styles/glitch_almond.webp" width="120" alt="glitch_almond"> | `glitch_almond` | **41.1** | **< 10 KB**<br>+ 159 KB shared | 240² | Neon cat eye on a bad video connection |
-| <img src="eye-styles/disco.webp" width="120" alt="disco"> | `disco` | **39.4** | **< 10 KB** | 240² | Mirror ball with moving spotlights |
+| <img src="eye-styles/glitch_almond.webp" width="120" alt="glitch_almond"> | `glitch_almond` | **41.1** | **< 10 KB**<br>+ 159 KB shared | 240² | Neon cat eye on a bad video connection; looks at the finger |
+| <img src="eye-styles/disco.webp" width="120" alt="disco"> | `disco` | **39.4** | **< 10 KB** | 240² | Mirror ball with moving spotlights; can be spun |
 | <img src="eye-styles/laser.webp" width="120" alt="laser"> | `laser` | **41.0** | **< 10 KB** | 240² | Fan of beams that leave light behind; can be turned |
-| <img src="eye-styles/tunnel.webp" width="120" alt="tunnel"> | `tunnel` | **40.2** | **< 10 KB** | 240² | Flight through frames that change shape |
-| <img src="eye-styles/hypno.webp" width="120" alt="hypno"> | `hypno` | **41.8** | **< 10 KB** | 240² | Spirals that turn against each other |
-| <img src="eye-styles/symbols.webp" width="120" alt="symbols"> | `symbols` | **41.2** | **< 10 KB** | 240² | Heart, X, star, smiley, flipping like a coin |
-| <img src="eye-styles/kaleido.webp" width="120" alt="kaleido"> | `kaleido` | **29.2** | **< 10 KB** | 240² | Kaleidoscope with twelve mirrored wedges |
+| <img src="eye-styles/tunnel.webp" width="120" alt="tunnel"> | `tunnel` | **40.2** | **< 10 KB** | 240² | Flight through frames that change shape; can be stretched and twisted |
+| <img src="eye-styles/hypno.webp" width="120" alt="hypno"> | `hypno` | **41.8** | **< 10 KB** | 240² | Spirals that turn against each other; can be wound up and dented |
+| <img src="eye-styles/symbols.webp" width="120" alt="symbols"> | `symbols` | **41.2** | **< 10 KB** | 240² | Heart, X, star, smiley, flipping like a coin; can be turned and flipped |
+| <img src="eye-styles/kaleido.webp" width="120" alt="kaleido"> | `kaleido` | **29.2** | **< 10 KB** | 240² | Kaleidoscope with twelve mirrored wedges; turning changes the pattern |
 | <img src="eye-styles/vinyl.webp" width="120" alt="vinyl"> | `vinyl` | **36.1** | **53 KB** | 240² | Record with the logo as its label; can be turned |
-| <img src="eye-styles/acid.webp" width="120" alt="acid"> | `acid` | **31.9** | **< 10 KB** | 240² | Flowing acid colors |
+| <img src="eye-styles/acid.webp" width="120" alt="acid"> | `acid` | **31.9** | **< 10 KB** | 240² | Flowing acid colors; can be wiped like a liquid |
 | <img src="eye-styles/sticker.webp" width="120" alt="sticker"> | `sticker` | **39.1** | **< 10 KB**<br>+ 56 KB shared | 240² | The logo on glitter foil; can be turned |
 | <img src="eye-styles/trippy.webp" width="120" alt="trippy"> | `trippy` | **35.0** | **56 KB** | 240² | The logo as a melting neon sign; can be stirred |
 | <img src="eye-styles/disco_grin.webp" width="120" alt="disco_grin"> | `disco_grin` | **34.5** | **< 10 KB**<br>+ 56 KB shared | 240² | The cat with a mirror ball in its mouth; can be turned |
 | <img src="eye-styles/cat_tunnel.webp" width="120" alt="cat_tunnel"> | `cat_tunnel` | **29.2** | **< 10 KB**<br>+ 56 KB shared | 240² | Endless dive from cat to cat; can be turned |
 | <img src="eye-styles/kitties.webp" width="120" alt="kitties"> | `kitties` | **25.4** | **< 10 KB** | 240² | A hundred neon cats stream out of the pupil; can be turned |
 | <img src="eye-styles/aurora.webp" width="120" alt="aurora"> | `aurora` | **18.8** | **< 10 KB** | 466² | Ribbons of light unfold into a rosette; can be turned |
-| <img src="eye-styles/liquid_chrome.webp" width="120" alt="liquid_chrome"> | `liquid_chrome` | **20.6** | **128 KB** | 320² | Chrome drops that split and merge |
-| <img src="eye-styles/dragon_awakening.webp" width="120" alt="dragon_awakening"> | `dragon_awakening` | **25.5** | **256 KB** | 466² | Molten fibers around a slit pupil |
-| <img src="eye-styles/storm.webp" width="120" alt="storm"> | `storm` | **35.5** | **144 KB** | 320² | Lightning in dark clouds |
+| <img src="eye-styles/liquid_chrome.webp" width="120" alt="liquid_chrome"> | `liquid_chrome` | **20.6** | **128 KB** | 320² | Chrome drops that split and merge; can be wiped like a liquid |
+| <img src="eye-styles/dragon_awakening.webp" width="120" alt="dragon_awakening"> | `dragon_awakening` | **25.5** | **256 KB** | 466² | Molten fibers around a slit pupil; looks at the finger, the slit can be turned |
+| <img src="eye-styles/storm.webp" width="120" alt="storm"> | `storm` | **35.5** | **144 KB** | 320² | Lightning in dark clouds; strikes the finger |
 | <img src="eye-styles/dmt.webp" width="120" alt="dmt"> | `dmt` | **23.9** | **408 KB** | 320² | Twisting fractal tunnel; can be turned |
 | <img src="eye-styles/plasma.webp" width="120" alt="plasma"> | `plasma` | **23.8** | **< 10 KB** | 320² | Filaments from a hot core; can be turned |
 | <img src="eye-styles/bpm.webp" width="120" alt="bpm"> | `bpm` | **40.6** | **< 10 KB** | 466² | No eye: tempo, beat 1-32, missing kick and drops from the microphones (invented here) |

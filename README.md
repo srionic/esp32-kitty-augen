@@ -116,7 +116,8 @@ Shows both displays at true scale in the cat head they are built into. It compil
 | Input | Effect |
 |-------|--------|
 | `←` / `→` | Previous / next eye |
-| Mouse drag on a display | Swipe through the middle to change the eye. Drag to draw arcs in `plasma` or reshape `dmt`. `aurora`, `laser`, `vinyl`, `sticker`, `disco_grin`, `cat_tunnel` and `kitties` can be turned, `trippy` stirred |
+| Mouse drag on a display | Swipe through the middle to change the eye. Anything else touches the picture, see [What touch does](#what-touch-does) |
+| `alt` + mouse drag | A second finger opposite the first one, to pinch and twist |
 | `↑` / `↓` | Flick the right edge of `plasma`, `dmt`, `aurora`, `laser`, `vinyl`, `sticker`, `trippy`, `disco_grin`, `cat_tunnel` or `kitties` under the mouse |
 | `v` | View: head, eyes close-up, photo, both panels, raw panel orientation |
 | `a` | Ambient light: room, dusk, night |
@@ -224,12 +225,12 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 | 1 | Music view (`bpm`) | 466×466 | No eye: what the microphones hear, see [below](#music-view). |
 | 2 | Plasma Reactor (`plasma`) | 320×320 | Touch to gather arcs under one or two fingertips. Drag to draw a glowing trail. |
 | 3 | DMT Dimension (`dmt`) | 320×320 | Touch to unfold a six-petalled tunnel. Drag to bend it. The shape relaxes on release. |
-| 4 | Storm in a Bottle (`storm`) | 320×320 | Lightning crosses the inner rims with a 240 ms delay. The leading eye alternates. |
-| 5 | Dragon Awakening (`dragon_awakening`) | 466×466 | Molten fibres stretch with the slit pupil. The eye follows the gaze and blinks. |
-| 6 | Liquid Chrome (`liquid_chrome`) | 320×320 | Twelve drops split and merge, reflecting a studio of orange and blue lights. |
+| 4 | Storm in a Bottle (`storm`) | 320×320 | Lightning crosses the inner rims with a 240 ms delay. The leading eye alternates. Touch to attract it. |
+| 5 | Dragon Awakening (`dragon_awakening`) | 466×466 | Molten fibres stretch with the slit pupil. The eye follows the gaze and blinks. It looks at a finger. |
+| 6 | Liquid Chrome (`liquid_chrome`) | 320×320 | Twelve drops split and merge, reflecting a studio of orange and blue lights. Wipe through the metal. |
 | 7 | Aurora (`aurora`) | 466×466 | Mirrored ribbons turn into petals and a cat pupil. Turn the rim to spin them. |
 
-On Plasma and DMT, change designs with a quick, straight horizontal swipe across the middle. To interact along the same path, pause briefly before dragging, move slowly or use two fingers. The other eye mirrors the gesture unless you touch it too. Holding one finger still for three seconds opens the settings menu.
+On designs that react to the finger, change the eye with a quick, straight horizontal swipe across the middle. To interact along the same path, pause briefly before dragging, move slowly or use two fingers. The other eye mirrors the gesture unless you touch it too. Holding one finger still for three seconds opens the settings menu.
 
 Run `make -C sim show` to preview Plasma to Liquid Chrome in sequence, or `make -C sim aurora` to skip to Aurora. The simulator uses a preset frame rate. Read the serial `FPS=` line on a board to measure actual performance.
 
@@ -258,7 +259,7 @@ The computed designs follow the baked eyes in the gallery. They use the shared c
 | `tunnel` | Flight through frames that change shape |
 | `hypno` | Spirals that turn against each other and change direction |
 | `grin` | Cheshire grin: the fur stripes fade away, now and then it laughs (not in the firmware, commented out in `FX`) |
-| `symbols` | Heart, X, star, smiley, flipping like a coin |
+| `symbols` | Heart, X, star, smiley, flipping like a coin; can be turned and flipped |
 | `kaleido` | Kaleidoscope with twelve mirrored wedges |
 | `vinyl` | Record at 33 rpm with the Grinsekatze sticker as its label: the logo on glitter foil; sometimes someone scratches; can be turned by touch |
 | `acid` | Flowing acid colors |
@@ -273,6 +274,30 @@ The computed designs follow the baked eyes in the gallery. They use the shared c
 `fx_aurora.cpp` rasterizes antialiased filaments and stars at native resolution in strips of 12 lines, one strip per core. Only the diffuse glow uses a coarser grid, sampled every eight pixels. The two layers share an RGB565 mixing table. Everything fits in the existing FX scratch buffer.
 
 Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that both boards share. **To add a design:** write a begin function (once per frame) and a pixel function (integers and table lookups only, it runs about 45,000 times per frame), add an `FxId`, a `case` in `fx_begin_frame()` and an entry in `k_designs`, and add a line to `FX` in `tools/gen_eye_gallery_bundles.py`.
+
+### What touch does
+
+There is no pressure sensor, so "resting" means time: effects are at their full strength after about 1.5 seconds, before the menu opens at 3.
+
+| Design | Moving | Resting, then lifting | Tapping |
+|---|---|---|---|
+| `cheshire_almond`, `amber_almond`, `emerald_almond`, `ember_almond`, `glitch_almond` | The pupil follows the finger, the other eye squints at it across the nose | Pupils become slits, then open wide | Blinks |
+| `liquid_chrome` | Drags the metal along like a liquid, with vortices. Two fingers pull it apart | Draws all drops together, then they splash away | |
+| `acid` | Wipes through the colors like through a liquid | Sinks in and makes rings | |
+| `storm` | Pushes the clouds. Sparks hang on to the finger and become more and more | They grow twice as fast, then lightning strikes from all sides and jumps to the other eye | A bolt strikes the finger |
+| `dragon_awakening` | The whole iris arranges itself around the finger, the other eye looks the same way. Two fingers turn the slit | The pupil contracts under the finger while the fire builds up, then it bursts open | |
+| `hypno` | Going around winds the spiral up, or opens it until it runs the other way; it springs back | Presses a dent that the arms bend around | A ring runs outwards |
+| `kaleido` | Going around changes the pattern itself. Two fingers zoom | Zooms in slowly | A ring of light |
+| `disco` | Spins the ball, with momentum | The finger is a white spotlight | A ring of colors runs around the ball |
+| `tunnel` | Going around twists it; it springs back | Pulls a corner out of the frames and stops the flight, then the tunnel snaps back and catches up | |
+| `symbols` | Turns the coin sideways or head over heels, with momentum; every half turn shows the next symbol | Gives way a little | Flips it into the air, it lands on another symbol |
+| `plasma`, `dmt` | See [AMOLED demos](#amoled-demos) | | |
+| The others | Turning, see below | | |
+
+- **Where it is:** `Hand` in `fx_touch.h` turns the contacts into movement, charge, winding and springs; `Spread` arranges an iris around the finger; `Fluid` is the liquid, 24 x 24 cells. The baked eyes ask `fx_gaze()`.
+- **Nothing may stay:** both boards work it out for themselves, so every effect has to fade to exactly 0, or the displays would drift apart. `make -C sim check-show` tests that.
+- **To add a design:** name it in `fx_tracks_fingers()` and use `s_hand` in its begin function while `s_hand.active`.
+- **To look at it:** `uv run tools/make_touch_sheets.py OUT_DIR [EYE ...]` renders every design under scripted gestures.
 
 **Turning by touch:** `vinyl`, `laser`, `disco_grin`, `cat_tunnel`, `kitties` and the `sticker` designs can be turned like a record. A finger on the display stops the picture, it follows the finger around the middle in any direction, and when it is let go it keeps the speed (after a fast flick even more) and slows down. After that it finds back to its own movement: the record almost unnoticeably, the laser within a few seconds, the cat by rolling to its next stop, `disco_grin` by turning upright again. `kitties` rolls on, swings back and forth a few times, and drifts back unnoticed. The other display follows by radio, the record in the same direction, the laser and the cat mirrored. When the two cats were not mirrored at that moment, the other one turns from the angle it had.
 

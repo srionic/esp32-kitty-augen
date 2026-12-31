@@ -11,11 +11,11 @@ struct TouchPoint {
 class TouchPoints {
  public:
   uint8_t           getPointCount() const { return count_; }
-  const TouchPoint& getPoint(uint8_t) const { return point_; }
+  const TouchPoint& getPoint(uint8_t i) const { return point_[i & 1]; }
 
  private:
   friend class TouchDrvCST92xx;
-  TouchPoint point_ = {0, 0};
+  TouchPoint point_[2] = {};
   uint8_t    count_ = 0;
 };
 
