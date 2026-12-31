@@ -119,7 +119,7 @@ void menu_begin_frame(void) {
     snprintf(s_value[2], sizeof(s_value[2]), "%u MIN", seconds / 60);
   }
 
-  snprintf(s_value[3], sizeof(s_value[3]), settings().dance ? "AN" : "AUS");
+  snprintf(s_value[3], sizeof(s_value[3]), settings().dance == DANCE_DEMO ? "DEMO" : settings().dance ? "AN" : "AUS");
 
   wifi_text();
   int rssi;

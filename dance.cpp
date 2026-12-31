@@ -39,6 +39,25 @@ static Look look_at(int beat, bool known, int phrase) {
   return look;
 }
 
+DanceCue dance_demo(uint32_t t) {
+  static constexpr uint32_t kBeatMs = 475;                 // 126 BPM
+  static constexpr uint32_t kLoop = 32, kBreakFrom = 20;   // beats; the drop is at 0
+  const uint32_t beat = t / kBeatMs, in = beat % kLoop;
+  DanceCue cue   = {};
+  cue.playing    = cue.known = true;
+  cue.gone       = in >= kBreakFrom;
+  cue.count      = (uint8_t)(in + 1);
+  cue.phrase     = (uint8_t)(beat / kLoop);
+  cue.gone_beats = cue.gone ? (uint8_t)(32 + in - kBreakFrom) : 0;  // a full break at once
+  cue.period_ms  = kBeatMs;
+  cue.beat_ms    = beat * kBeatMs;
+  if (!cue.gone) {
+    cue.drop_ms = (beat - in) * kBeatMs;
+    cue.drop    = 32;
+  }
+  return cue;
+}
+
 const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
   // The clock may jump when the boards find each other.
   const int32_t passed = (int32_t)(t - t_);

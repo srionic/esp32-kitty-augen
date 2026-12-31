@@ -7,11 +7,14 @@
 
 #define SETTINGS_CHANNEL_MAX 13
 
+// DANCE_DEMO: beat, break and drop in a loop, without music.
+enum : uint8_t { DANCE_OFF, DANCE_ON, DANCE_DEMO, DANCE_NUM };
+
 struct Settings {
   uint8_t  brightness;   // percent, 1 .. 100
   uint8_t  channel;      // WiFi channel of both boards, 1 .. SETTINGS_CHANNEL_MAX
   uint8_t  auto_change;  // index for settings_auto_change_s()
-  bool     dance;        // the eyes move to the music
+  uint8_t  dance;        // DANCE_...: whether the eyes move to the music
   uint32_t revision;     // the higher one wins
 };
 
@@ -33,7 +36,8 @@ uint16_t settings_auto_change_s(void);
 void settings_step_brightness(int dir);
 void settings_step_channel(int dir);
 void settings_step_auto_change(int dir);
-void settings_step_dance(int dir);  // 1 = on, -1 = off
+void settings_step_dance(int dir);
+void settings_toggle_demo(void);  // DANCE_DEMO or DANCE_ON
 
 /** Values of the other board; taken over if they are newer. Not while a frame is sent. */
 void settings_receive(const Settings& other);

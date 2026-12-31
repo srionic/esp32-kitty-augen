@@ -180,7 +180,8 @@ void stage_tick(const EyeRuntime* eye) {
     cue     = stage_cue(&unused);
     s_error = 0;
   }
-  if (!settings().dance) cue = {};  // as if there was no music
+  if (settings().dance == DANCE_OFF) cue = {};  // as if there was no music
+  if (settings().dance == DANCE_DEMO) cue = dance_demo(now + kLeadMs);
   const uint32_t touched = eye_gallery_touch_ms();
   const DancePose& pose = s_dance.update(now + kLeadMs, cue, touched && millis() - touched < kAwakeMs);
   clock_tick(now, speed_of(eye->fx, pose));

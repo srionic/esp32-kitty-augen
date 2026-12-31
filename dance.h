@@ -28,6 +28,10 @@ struct DanceCue {
   uint8_t  drop;        // after so many beats; 0 = not lately
 };
 
+/** For showing the eyes without music: beat, break and drop in a loop of 15 seconds. t: the shared
+ *  clock, so both eyes do the same. */
+DanceCue dance_demo(uint32_t t);
+
 struct DancePose {
   float follow = 0;       // 0 .. 1: how much gaze and pupil come from here, else from eye_anim
   float x = 0, y = 0;     // gaze, -1 .. 1, right and up

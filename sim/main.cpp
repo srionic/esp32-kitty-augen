@@ -307,6 +307,7 @@ static const struct { const char *key, *text; } kControls[] = {
     {"a", "ambient light (room, dusk, night)"},
     {"n", "serial 'n' to the board under the mouse"},
     {"1 2", "reset left / right board"},
+    {"o", "demo on / off: beat, break and drop in a loop"},
     {"b", "music: full break at once, kick off"},
     {"d", "music: drop at once, kick on"},
     {"k", "music: kick off / on"},
@@ -519,6 +520,7 @@ static void on_key(SDL_Keycode key, int hover_side) {
     case SDLK_UP: s_key_swipes.push_back(hover_side * 4 + 2); break;
     case SDLK_DOWN: s_key_swipes.push_back(hover_side * 4 + 3); break;
     case SDLK_n: board_serial(hover_side, 'n'); break;
+    case SDLK_o: board_serial(0, 'd'); break;  // goes on to the other board by radio
     case SDLK_l: link_set(s_shm->link_down); break;
     case SDLK_w: router_set(s_shm->router == 11 ? 6 : (s_shm->router ? 0 : 11)); break;
     case SDLK_k:

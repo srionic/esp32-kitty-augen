@@ -17,12 +17,12 @@ static constexpr int auto_change_index(int seconds, int i = 0) {
 static_assert(auto_change_index(EYE_AUTO_CHANGE_S) < k_auto_change_num, "not in k_auto_change_s");
 
 static Settings s_settings   = {DISPLAY_BRIGHTNESS, EYE_SYNC_CHANNEL, auto_change_index(EYE_AUTO_CHANGE_S),
-                                EYE_MUSIC_DANCE != 0, 0};
+                                EYE_MUSIC_DANCE, 0};
 static uint32_t s_changed_ms = 0;
 
 static bool valid(const Settings& s) {
   return s.brightness >= 1 && s.brightness <= 100 && s.channel >= 1 &&
-         s.channel <= SETTINGS_CHANNEL_MAX && s.auto_change < k_auto_change_num;
+         s.channel <= SETTINGS_CHANNEL_MAX && s.auto_change < k_auto_change_num && s.dance < DANCE_NUM;
 }
 
 void settings_init(void) {
@@ -58,7 +58,7 @@ static void take_over(const Settings& s) {
   s_settings        = s;
   s_changed_ms      = millis();
   Serial.printf("settings: brightness %u%%, channel %u, eye change %u s, beat %s\n", s.brightness,
-                s.channel, settings_auto_change_s(), s.dance ? "on" : "off");
+                s.channel, settings_auto_change_s(), s.dance == DANCE_DEMO ? "demo" : s.dance ? "on" : "off");
   if (dimmed) {
     display_setBrightness((uint8_t)(s.brightness * 255 / 100));
   }
@@ -107,11 +107,18 @@ void settings_step_auto_change(int dir) {
 }
 
 void settings_step_dance(int dir) {
-  Settings s = s_settings;
-  s.dance    = dir > 0;
-  if (s.dance != s_settings.dance) {
+  Settings  s    = s_settings;
+  const int next = s.dance + dir;
+  if (next >= 0 && next < DANCE_NUM) {
+    s.dance = (uint8_t)next;
     change(s);
   }
+}
+
+void settings_toggle_demo(void) {
+  Settings s = s_settings;
+  s.dance    = s.dance == DANCE_DEMO ? DANCE_ON : DANCE_DEMO;
+  change(s);
 }
 
 void settings_receive(const Settings& other) {

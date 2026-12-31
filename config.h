@@ -44,7 +44,8 @@ static_assert(EYE_GALLERY_MAX_SCREEN_H <= RENDER_HEIGHT,
 
 // Both after every start, until they are changed in the menu (settings.h).
 #define DISPLAY_BRIGHTNESS 100  // percent
-#define EYE_MUSIC_DANCE    1    // the eyes move to the music (dance.h), 0 = only when switched on
+#define EYE_MUSIC_DANCE    1    // the eyes move to the music (dance.h): 0 = off, 1 = on, 2 = demo
+                                // without music, every style loops through beat, break and drop
 #define EYE_AUTO_CHANGE_S  120  // another eye, at random, after so many seconds without a touch; a
                                 // value of k_auto_change_s in settings.cpp, 0 = never
 

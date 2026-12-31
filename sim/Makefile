@@ -34,9 +34,12 @@ $(BUILD)/%.o: %.cpp Makefile
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-.PHONY: run aurora show check-show check-dance clean
+.PHONY: run demo aurora show check-show check-dance clean
 run: $(BIN)
 	$(BIN) $(ARGS)
+
+demo: $(BIN)
+	$(BIN) $(ARGS) --exec "wait 2500; key o"
 
 show: $(BIN)
 	$(BIN) --exec "view panels; wait 1300; swipe L left; swipe L left; wait 6800; swipe L left; wait 7000; swipe L left; wait 7200; swipe L left; wait 6500; swipe L left"

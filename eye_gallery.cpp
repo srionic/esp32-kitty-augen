@@ -502,6 +502,9 @@ void eye_gallery_poll(void) {
     if (c == 'n' || c == 'N') {
       eye_gallery_next();
     }
+    if (c == 'd') {
+      settings_toggle_demo();
+    }
   }
 
 #if EYE_GALLERY_HAS_TOUCH
