@@ -510,6 +510,19 @@ static void frame(uint16_t iScale) {
   }
   if (eyeX < 0) eyeX = 0;
 
+  const FxGaze gaze = fx_gaze(eye_sync_clock_ms());
+  // Around the full discs is nothing, so they can look further than the picture reaches.
+  const int32_t reach = g_eye->full_disc ? g_eye->screen_w / 6 : 0;
+  if (gaze.active) {
+    const int32_t midX = (g_eye->sclera_width - g_eye->screen_w) / 2;
+    const int32_t midY = (g_eye->sclera_height - g_eye->screen_h) / 2;
+    const int32_t farX = reach ? reach : midX, farY = reach ? reach : midY;
+    eyeX = eyeX + (int16_t)((midX - gaze.x * farX - eyeX) * gaze.weight);
+    eyeY = eyeY + (int16_t)((midY - gaze.y * farY - eyeY) * gaze.weight);
+    const int32_t narrow = g_eye->iris_min - 3, wide = g_eye->iris_max + 14;
+    iScale = iScale + (int32_t)(((gaze.pupil < 0 ? narrow : wide) - (int32_t)iScale) * min(1.0f, fabsf(gaze.pupil)));
+  }
+
   static uint8_t uThreshold = 128;
   uint8_t        lThreshold, n;
 #ifdef TRACKING
@@ -532,8 +545,8 @@ static void frame(uint16_t iScale) {
   if (g_eye->full_disc) uThreshold = lThreshold = 0;
 
   int32_t lidOpen = 256;
-  if (eye.blink.state) {
-    const uint32_t s = blinkOpen(t);
+  if (eye.blink.state || gaze.open < 256) {
+    const uint32_t s = min(blinkOpen(t), (int32_t)max(1, gaze.open));
     lidOpen    = s;
     n          = (uThreshold * s + 254 * (257 - s)) / 256;
     lThreshold = (lThreshold * s + 254 * (257 - s)) / 256;
@@ -545,8 +558,9 @@ static void frame(uint16_t iScale) {
     // The upper lid keeps the painted outline and sinks when the eye looks down.
     static int32_t drop = 0;  // 1/16 pixels
     const int32_t  range  = g_eye->sclera_height - g_eye->screen_h;
+    const int32_t  height = constrain((int32_t)eyeY, 0, range);
     const int32_t  target = 16 * (g_eye->lid_drop_max -
-                                 (g_eye->lid_drop_max - g_eye->lid_drop_min) * eyeY / range);
+                                 (g_eye->lid_drop_max - g_eye->lid_drop_min) * height / range);
     drop = (drop * 3 + target) / 4;
     placeLids(drop, lidOpen);
   }

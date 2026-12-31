@@ -47,7 +47,7 @@ static bool checkContacts(const EyeRuntime& eye) {
   }
   fx_set_contacts(fx, {}, false, 12000);
   const uint32_t after = draw(16000);
-  if (fx == FX_PLASMA) return after == rest;
+  if (fx != FX_DMT) return after == rest;  // nothing may stay
   // The lens closes, but the tunnel must retain the extra distance.
   if (after == rest) return false;
   auto flight = [&](uint32_t interval, uint32_t delay) {
@@ -93,6 +93,39 @@ static bool checkDragonBlink(const EyeRuntime& eye) {
   return opening > full / 4 && opening < full * 3 / 4 && litPixels(520, 256) > full * 3 / 4;
 }
 
+// Whatever the fingers did, afterwards the picture has to be the same as without them,
+// or the two displays would drift apart. Also checks that they do something at all.
+static bool checkRest(const EyeRuntime& eye) {
+  auto draw = [&](uint32_t t) {
+    fx_begin_frame(eye.fx, {t, 512, 512, 512, 256, &eye});
+    uint32_t hash = 0;
+    for (int x = 0; x < eye.screen_w; x++) {
+      fx_render_line(true, x, frame[x], x & 1);
+      for (int y = 0; y < eye.screen_h; y++) hash = hash * 31 + frame[x][y];
+    }
+    return hash;
+  };
+  uint32_t plain[2], touched[2];
+  for (bool touch : {false, true}) {
+    fx_begin_frame(FX_LASER, {0, 512, 512, 512, 256, &eye});
+    fx_set_contacts(eye.fx, {}, true, 0);
+    for (uint32_t t = 50000; t <= 80000; t += 40) {
+      const float    a  = t * 0.006f;
+      const uint8_t  x  = (uint8_t)(127 + 100 * cosf(a)), y = (uint8_t)(127 + 100 * sinf(a));
+      const uint32_t in = t - 50000;
+      FxContacts fingers{};
+      if (in >= 400 && in < 2000) fingers = {1, {{x, y}}};                    // around
+      if (in >= 3000 && in < 5000) fingers = {1, {{255, 0}}};                 // resting in a corner
+      if (in >= 5200 && in < 6400) fingers = {2, {{x, y}, {(uint8_t)(255 - x), 90}}};
+      fx_set_contacts(eye.fx, touch ? fingers : FxContacts{}, false, t);
+      const uint32_t hash = draw(t);
+      if (in == 1600) (touch ? touched : plain)[0] = hash;
+      if (in == 30000) (touch ? touched : plain)[1] = hash;
+    }
+  }
+  return plain[0] != touched[0] && plain[1] == touched[1];
+}
+
 int main() {
   const uint8_t order[] = {FX_PLASMA, FX_DMT, FX_STORM, FX_DRAGON, FX_CHROME};
   for (int j = 0; j < 5; j++) {
@@ -134,5 +167,17 @@ int main() {
       }
     }
     printf("%s %dx%d OK\n", eye.name, size, size);
+  }
+  for (unsigned e = 0; e < EYE_GALLERY_NUM; e++) {
+    const EyeRuntime& eye = eye_gallery[e];
+    if (!eye.fx || eye.fx == FX_DMT || !fx_tracks_fingers(eye.fx)) continue;
+    for (int side = 0; side < 2; side++) {
+      g_eye_side = side;
+      if (!checkRest(eye)) {
+        fprintf(stderr, "%s does not come to rest after a touch, side %d\n", eye.name, side);
+        return 1;
+      }
+    }
+    printf("%s rests again after a touch\n", eye.name);
   }
 }

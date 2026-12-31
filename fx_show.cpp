@@ -153,7 +153,40 @@ void Show::Electric::plasma(uint32_t t, const FxContacts& fingers) {
 
 // Storm. A bolt grows along a deterministic, successively subdivided path.
 // The next strike starts on the opposite display after a short delay.
-void Show::Electric::storm(uint32_t t, int side) {
+//
+// Touch: a bolt strikes the finger at once. While it rests, sparks creep towards it from
+// all sides and charge it. Lifted, it strikes from everywhere, and 240 ms later the
+// lightning jumps over to the other eye. Never more than two strikes per second.
+void Show::Electric::bolt(Pt from, Pt to, uint32_t seed, float grown, float power, float spread, bool branches) {
+  constexpr int n = 64;
+  Pt path[n + 1];
+  path[0] = from;
+  path[n] = to;
+  const float dx = to.x - from.x, dy = to.y - from.y;
+  spread *= sqrtf(dx*dx + dy*dy) / 300;
+  for (int step = n / 2; step; step /= 2) {
+    const float wide = 2.6f * spread * powf(step, .84f);
+    for (int k = step; k < n; k += 2 * step) {
+      const Pt a = path[k - step], b = path[k + step];
+      path[k] = {(a.x + b.x) * .5f + wide * noise(seed + k), (a.y + b.y) * .5f + wide * noise(seed + k + 257)};
+    }
+  }
+  const int head = min(n, (int)(grown * n));
+  for (int k = 1; k <= head; k++) {
+    arc(path[k-1], path[k], power * (1 + .25f * noise(seed + k)));
+    if (!branches || k % 6) continue;
+    Pt p = path[k];
+    const float bx = noise(seed + k + 151), by = noise(seed + k + 321);
+    for (int j = 0; j < min(22, 2 * (head - k)); j++) {
+      const uint32_t key = seed + 71 * k + j;
+      const Pt q = {p.x + bx * 3 + noise(key) * 2.8f, p.y + by * 3 + noise(key + 4096) * 2.8f};
+      arc(p, q, power * (22 - j) / 55);
+      p = q;
+    }
+  }
+}
+
+void Show::Electric::storm(uint32_t t, int side, const Hand& hand) {
   constexpr int interval = 2370;
   const int event = t / interval;
   const bool firstEye = (event & 1) == (side < 0);
@@ -161,18 +194,81 @@ void Show::Electric::storm(uint32_t t, int side) {
   const uint32_t seed = 391 * event + (side < 0 ? 7919 : 0);
   const float pulse = ms < 0 ? 0.f : smooth(ms / 120.f) * expf(-ms / 510.f);
   const float echo = smooth((ms - 300) / 95.f) * smooth((820 - ms) / 425.f);
-  const float energy = pulse + .35f * echo;
-  sky = 96 + (int)(84 * energy + 18 * wave(cycle(t, 4800)));
+  float energy = pulse + .35f * echo;
+
+  const Pt finger = {hand.x * 150, hand.y * 150};
+  if (hand.down) calm = min(1.f, calm + hand.dt / .15f);
+  else calm = max(0.f, calm - hand.dt / 1.6f);
+  if (strike.power) strike.age += hand.dt;
+  if (strike.age > 1.6f) strike = {};
+  const bool charged = hand.left && hand.burst > .25f;
+  if ((hand.came || charged) && (!strike.power || strike.age > .5f)) {
+    strike = {charged && hand.remote ? -.24f : 0.f, charged ? .75f + .35f * hand.burst : .62f, finger, t};
+  }
+  const float flash = strike.age < 0 ? 0 : strike.power * smooth(strike.age / .09f) * expf(-strike.age / .3f);
+  energy *= 1 - smooth(calm);
+  sky = 96 + (int)(84 * energy + 18 * wave(cycle(t, 4800))) + (int)(84 * flash + 26 * hand.charge);
+
   const float flow = cycle(t, 18100);
   for (int i = 0; i < N; i++) {
     cloudX[i] = 32 + (int)(21 * wave(flow) + 6 * wave(i * .004f + 2 * flow));
     cloudY[i] = 32 + (int)(17 * wave(flow + .25f) + 7 * wave(i * .005f - 3 * flow));
   }
+  // Wiping pushes the clouds, most of all those next to the finger.
+  if (hand.down) {
+    wind.x -= (hand.x - hand.fromX) * 110;
+    wind.y -= (hand.y - hand.fromY) * 110;
+  } else {
+    wind.x *= expf(-hand.dt / .9f);
+    wind.y *= expf(-hand.dt / .9f);
+  }
+  wind.x = max(-55.f, min(55.f, wind.x));
+  wind.y = max(-55.f, min(55.f, wind.y));
+  if (!hand.active && fabsf(wind.x) + fabsf(wind.y) < .5f) wind = {};
+  if (wind.x || wind.y) for (int i = 0; i < N; i++) {
+    auto near = [&](float p) { const float d = (i - 159.5f - p) / 75; return .3f + .7f / (1 + d*d); };
+    cloudX[i] = max(0, min(63, cloudX[i] + (int)(wind.x * near(finger.y))));
+    cloudY[i] = max(0, min(63, cloudY[i] + (int)(wind.y * near(finger.x))));
+  }
   for (int i = 0; i < 512; i++) {
     const float v = i / 155.f;
     colors[i] = rgb(67 * v * v + 18 * v, 53 * v * v + 36 * v, 194 * v);
   }
-  if (ms < 0 || ms > 1560) return;
+  if (hand.pull > 0) {
+    // Sparks that jump to a new shape ten times per second and glide in between.
+    const float grow = smooth(hand.pull) * (.35f + .65f * hand.charge) * (hand.remote ? .6f : 1);
+    const uint32_t beat = t / 100;
+    const float part = smooth(cycle(t, 100));
+    for (int i = 0; i < 6; i++) {
+      const float a = i / 6.f + cycle(t, 16000) + .05f * noise(i);
+      const Pt rim = {164 * wave(a + .25f), 164 * wave(a)};
+      const float reach = mix(noise(beat * 7 + i), noise(beat * 7 + 7 + i), part) * .2f;
+      // From the finger outwards, so that they always hang on to it.
+      for (int k = 0; k < 2; k++) {
+        const float light = (k ? part : 1 - part) * (90 + 230 * hand.charge) * grow;
+        bolt(finger, rim, 977 * (beat + k) + 131 * i, .3f + .7f * hand.charge + reach, light, 1, false);
+      }
+    }
+    const int gx = (int)((finger.x + 161.5f) / 4), gy = (int)((finger.y + 161.5f) / 4);
+    glow[gy * Grid + gx] += (uint16_t)(9000 * grow * (.3f + hand.charge));
+  }
+  if (flash > .02f) {
+    const Pt inner = {-163, strike.at.y * .4f};
+    const float grown = strike.age / .11f, light = 620 * flash;
+    if (hand.remote) bolt(inner, strike.at, strike.seed, grown, light, 1, true);
+    else {
+      const int n = strike.power > .7f ? 5 : 1;
+      for (int i = 0; i < n; i++) {
+        // The first one comes from the outer rim above the finger.
+        const float a = -.13f + i / 5.f + .04f * noise(strike.seed + i);
+        const Pt rim = {164 * wave(a + .25f), 164 * wave(a)};
+        bolt(rim, strike.at, strike.seed + 311 * i, grown, i ? .6f * light : light, 1, i < 2);
+      }
+      // On to the other eye.
+      if (n > 1) bolt(strike.at, inner, strike.seed + 7, grown - 1, light, 1, true);
+    }
+  }
+  if (ms < 0 || ms > 1560 || energy <= 0) return;
   // Both ends meet the inner rim at the same height.
   const Pt center = {-163, 42 * noise(event + 11)};
   const Pt outer = {134 + 24 * noise(seed), 137 * noise(seed + 13)};
@@ -435,9 +531,12 @@ float Show::Dragon::lidOpening(const FxFrame& f) {
 
 // A slit contracts against the fibres of the iris. The fibres slide apart
 // as it dilates, while reflections stay on the curved surface above them.
-void Show::Dragon::begin(const FxFrame& f, int side) {
+//
+// Touch: the eye looks at the finger, and going around turns the slit. Resting closes it
+// to a string of pearls like a gecko's while the fire builds up. Lifted, it bursts open.
+void Show::Dragon::begin(const FxFrame& f, int side, const Hand& hand) {
   const float fire = cycle(f.t, 6300);
-  const float flare = smooth((fire - .54f) * 7) * smooth((1 - fire) * 4);
+  const float flare = max(smooth((fire - .54f) * 7) * smooth((1 - fire) * 4), min(1.6f, .75f * hand.charge + 1.6f * hand.burst));
   const float open = .5f + .5f * wave(cycle(f.t, 4240));
   const float width = 11 + 25 * open + 26 * flare + .013f * f.pupil;
   const float opening = lidOpening(f);
@@ -445,6 +544,9 @@ void Show::Dragon::begin(const FxFrame& f, int side) {
   const float curvature = .0009f * wave(opening * .5f);
   cx = Size / 2 + side * (f.gazeX - 512) / 26 - 3;
   cy = Size / 2 + (f.gazeY - 512) / 26;
+  const float look = smooth(hand.pull);
+  cx = (int)mix(cx, Size / 2 + 62 * hand.x, look);
+  cy = (int)mix(cy, Size / 2 + 62 * hand.y, look);
   dx = cx + side * (int)(-61 + 8 * wave(cycle(f.t, 9200)));
   dy = cy - 93 + (int)(6 * wave(cycle(f.t, 6700)));
   for (int i = 0; i < Size; i++) {
@@ -456,10 +558,37 @@ void Show::Dragon::begin(const FxFrame& f, int side) {
     heat[i] = (int)(19 * wave(fabsf(x) / 155 - fire * 3) + 10 * wave(x / 72 + 2 * fire));
     lid[i] = (int)(lidTop + x*x * curvature);
   }
+  touched = hand.active;
+  if (touched) {
+    const float a = hand.wind;
+    cs = (int)(65536 * wave(a + .25f));
+    sn = (int)(65536 * wave(a));
+    const float pearls = smooth(hand.charge * 1.3f);
+    const float full = width * (1 - .25f * look) + 75 * hand.burst + 16 * (hand.jelly - look);
+    for (int i = 0; i < 2 * Size; i++) {
+      const float x = i - Size, h = x / 198.f;
+      const float slit = full * (1 - h*h);
+      const float bead = 2 + 17 * fabsf(wave(h * 2 + .25f)) * (1 - .5f * h*h);
+      wide[i] = (int16_t)(max(-1000.f, fabsf(h) < 1 ? mix(slit, min(bead, 60 * (1 - h*h)), pearls) : slit) * 16);
+      const float stretch = (full - 39) * wave(x / 500) * .52f;
+      column[i] = max(0, min(511, (int)(256 + x - stretch)));
+      glow[i] = (int)(19 * wave(fabsf(x) / 155 - fire * 3) + 10 * wave(x / 72 + 2 * fire));
+    }
+  }
   for (int i = 0; i < 512; i++) {
     const float u = max(0.f, (i - 26) / 185.f) * (1 + flare * .32f);
     colors[i] = rgb(478 * u, 218 * u * u, 24 * u + 354 * max(0.f, u - 1.05f));
   }
+}
+
+// Color at a place around the touched pupil; the slit runs along v.
+inline uint32_t Show::Dragon::iris(int x, int y) const {
+  const int u = ((x * cs + y * sn) >> 16) + Size, v = ((y * cs - x * sn) >> 16) + Size;
+  const int edge = abs(u - Size) * 16 - wide[v];
+  if (edge <= 0) return 0;
+  const int row = v - Size + 256;
+  const int material = dragon_heat[column[u] * 512 + (row < 0 ? 0 : row > 511 ? 511 : row)];
+  return colors[min(511, max(0, material + glow[u] + 30 + max(0, 53 - (edge >> 3))))];
 }
 
 void Show::Dragon::render(bool column, int index, uint16_t* out) {
@@ -469,8 +598,8 @@ void Show::Dragon::render(bool column, int index, uint16_t* out) {
   memset(out + Size - from, 0, from * sizeof(*out));
   for (int i = from; i < Size - from; i++) {
     const int x = column ? index : i, y = column ? i : index;
-    const int edge = abs(x - cx) * 16 - pupil[y];
-    uint32_t c = 0;
+    const int edge = touched ? 0 : abs(x - cx) * 16 - pupil[y];
+    uint32_t c = touched ? iris(x - cx, y - cy) : 0;
     if (edge > 0) {
       const int material = dragon_heat[tex[x] * 512 + 256 + y - cy];
       const int ring = max(0, 53 - (edge >> 3));
@@ -498,8 +627,13 @@ void Show::Dragon::render(bool column, int index, uint16_t* out) {
 // Fluid metal. Smooth union of moving spheres, projected onto the glass.
 // Evaluate the signed distance and normal at each vertex, then interpolate
 // both for the specular environment lookup. Small satellites break away.
-void Show::Chrome::begin(uint32_t t) {
-  struct Drop { float x, y, radius, inv; } drops[12];
+//
+// Touch: wiping drags the metal along like a liquid. A resting finger draws the drops
+// together, two fingers pull them apart. Lifted, they splash away and swing back.
+void Show::Chrome::begin(uint32_t t, const Hand& hand, const FxContacts& fingers) {
+  struct Drop { float x, y, radius, inv; } drops[14];
+  int count = 12;
+  fluid.step(hand);
   const float spin = cycle(t, 12300), flow = cycle(t, 5700);
   drops[0] = {13 * wave(flow), 13 * wave(spin), 73 + 9 * wave(flow + .25f)};
   for (int i = 1; i < 12; i++) {
@@ -509,16 +643,63 @@ void Show::Chrome::begin(uint32_t t) {
     drops[i] = {dist * wave(a + .25f), dist * wave(a),
                 i < 6 ? 43 + 8 * wave(i * .6f + flow) : 11 + 5 * wave(i * .7f + flow)};
   }
-  for (auto& p : drops) p.inv = 1.f / p.radius;
+  if (hand.active) {
+    const float pull = smooth(hand.pull);
+    Pt tip[2] = {{hand.x * 160, hand.y * 160}, {}};
+    if (fingers.count > 1) for (int i = 0; i < 2; i++) {
+      tip[i] = {(fingers.point[i].x - 127.5f) * 1.25f, (fingers.point[i].y - 127.5f) * 1.25f};
+    }
+    for (int i = 0; i < 12; i++) {
+      Drop& p = drops[i];
+      const Pt& to = tip[fingers.count > 1 ? i & 1 : 0];
+      const float wx = to.x - p.x, wy = to.y - p.y;
+      if (hand.left) {
+        // Away from the finger, small drops faster.
+        const float sx = p.x + off[i].x - to.x, sy = p.y + off[i].y - to.y;
+        const float a = i * .38197f, r = sqrtf(sx*sx + sy*sy) + 8;
+        const float push = hand.burst * (p.radius < 20 ? 1500 : 800);
+        speed[i].x += push * (.6f * sx / r + .5f * wave(a + .25f));
+        speed[i].y += push * (.6f * sy / r + .5f * wave(a));
+      }
+      const float part = pull * (.18f + .62f * hand.charge) * (hand.down ? 1 : 0);
+      const float stiff = p.radius < 20 ? 90 : 55, damp = hand.down ? 11 : 3.2f;
+      for (float left = hand.dt; left > 0; left -= .01f) {
+        const float h = min(.01f, left);
+        speed[i].x += (stiff * (wx * part - off[i].x) - damp * speed[i].x) * h;
+        speed[i].y += (stiff * (wy * part - off[i].y) - damp * speed[i].y) * h;
+        off[i].x += speed[i].x * h;
+        off[i].y += speed[i].y * h;
+      }
+      p.x += off[i].x;
+      p.y += off[i].y;
+    }
+    // Metal climbs up to the finger itself.
+    for (int i = 0; i < max(1, (int)fingers.count) && pull > .05f; i++) {
+      drops[count++] = {tip[i].x, tip[i].y, pull * (24 + 24 * hand.charge)};
+    }
+  } else {
+    for (int i = 0; i < 12; i++) off[i] = speed[i] = {};
+  }
+  for (int i = 0; i < count; i++) drops[i].inv = 1.f / drops[i].radius;
   const float curve = .21f + .10f * wave(flow);
   const float sn = wave(spin), cs = wave(spin + .25f);
   float ripple[Grid];
   for (int i = 0; i < Grid; i++) ripple[i] = wave(i / 37.f + flow);
   for (int y = 0; y < Grid; y++) for (int x = 0; x < Grid; x++) {
-    const float u = 4*x - 159.5f + 4 * ripple[y];
-    const float v = 4*y - 159.5f + 4 * ripple[x];
+    float u = 4*x - 159.5f + 4 * ripple[y];
+    float v = 4*y - 159.5f + 4 * ripple[x];
+    float bowX = 0, bowY = 0;
+    if (fluid.moving) {
+      constexpr float cell = 4 * (Fluid::N - 1) / 320.f;
+      u += Fluid::at(fluid.dx, x * cell, y * cell) * (4 / cell);
+      v += Fluid::at(fluid.dy, x * cell, y * cell) * (4 / cell);
+      // Waves in front of and behind the finger.
+      bowX = .035f * Fluid::at(fluid.u, x * cell, y * cell);
+      bowY = .035f * Fluid::at(fluid.v, x * cell, y * cell);
+    }
     float d = -500, nx = 0, ny = 0, inv = 0;
-    for (const Drop& p : drops) {
+    for (int i = 0; i < count; i++) {
+      const Drop& p = drops[i];
       const float dx = u - p.x, dy = v - p.y;
       // Quadratic approximation to the signed distance near the surface.
       const float h = (p.radius*p.radius - dx*dx - dy*dy) * (.5f * p.inv);
@@ -536,6 +717,10 @@ void Show::Chrome::begin(uint32_t t) {
     }
     nx += curve * ripple[y];
     ny -= curve * ripple[x];
+    if (fluid.moving) {
+      nx += bowX;
+      ny += bowY;
+    }
     const float scale = 127 * 32 / sqrtf(max(.05f, nx*nx + ny*ny + 2 * max(0.f,d) * inv));
     field[y * Grid + x] = {(int16_t)((nx*cs - ny*sn) * scale),
                            (int16_t)((ny*cs + nx*sn) * scale),
@@ -568,12 +753,15 @@ void Show::Chrome::render(bool column, int index, uint16_t* out) {
   }
 }
 
-void Show::begin(uint8_t fx, const FxFrame& f, int side, const FxContacts& fingers, bool firstFrame) {
+void Show::begin(uint8_t fx, const FxFrame& f, int side, const FxContacts& fingers, const Hand& hand, bool firstFrame) {
   mirror = side < 0;
-  if (fx == FX_CHROME) chrome.begin(f.t);
+  if (fx == FX_CHROME) {
+    if (firstFrame) chrome.fluid.reset();
+    chrome.begin(f.t, hand, fingers);
+  }
   if (fx == FX_DRAGON) {
     if (firstFrame) dragon.blinking = false;
-    dragon.begin(f, side);
+    dragon.begin(f, side, hand);
   }
   if (fx == FX_DMT) {
     if (firstFrame) {
@@ -596,7 +784,14 @@ void Show::begin(uint8_t fx, const FxFrame& f, int side, const FxContacts& finge
         for (auto& s : electric.stream) s = {};
       }
       electric.plasma(f.t, fingers);
-    } else electric.storm(f.t, side);
+    } else {
+      if (firstFrame || hand.fresh) {
+        electric.strike = {};
+        electric.calm = 0;
+        electric.wind = {};
+      }
+      electric.storm(f.t, side, hand);
+    }
     electric.diffuse();
   }
 }
