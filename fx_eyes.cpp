@@ -2742,13 +2742,17 @@ static void maw_begin(const FxFrame& f) {
   const float   jerk  = max(maw_jerk(in), f.drop_s < 0.3f ? 1 - f.drop_s / 0.3f : 0);
   const float   ball  = smooth(0.6f, 1, open);
 
-  const float angle = -spin_angle(f.t, maw_own, true, 2) * 2 * kPi;
+  // At a drop all of it gets a hard push, too, as if somebody had scratched it.
+  const float angle = (-spin_angle(f.t, maw_own, true, 2) - s_side * drop_turn(f, 3, 4)) * 2 * kPi;
   s_mw.sn = (int32_t)lroundf(sinf(angle) * 16384);
   s_mw.cs = (int32_t)lroundf(cosf(angle) * 16384);
 
   // The ball sways behind the grin and turns twice while it is free.
   const float spin = 2 * smooth(5000, 20000, in) + 0.02f * fsin(cycle(f.t, 6000)) + drop_turn(f, 1, 16);
-  disco_light(f.t, (int32_t)(spin * 4096) * -s_side, 0.05f + 0.55f * (1 - ball), 0, 1.3f * f.hit);
+  // It stays bright while it whirls, or its spots of light going around would flicker.
+  const float whirl = f.drop_s < 2.5f ? smooth(0, 0.05f, f.drop_s) * (1 - smooth(0.8f, 2.5f, f.drop_s)) : 0;
+  const float flood = max(1.3f * f.hit, 0.8f * whirl);
+  disco_light(f.t, (int32_t)(spin * 4096) * -s_side, 0.05f + 0.55f * (1 - ball), 0, flood);
 
   const float half = kMawHalf + 37 * open;  // the mouth gets wider than the glass
   const float zoom = half / kMawHalf, axis = LOGO_MIRROR / 2;

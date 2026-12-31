@@ -278,7 +278,7 @@ What a style does by itself, made from its own shapes (`FxFrame::calm`, `hit`, `
 | `hypno` | Slower, darker | The spiral blazes in white and yellow and spins fast, pink and blue, until it has rolled out |
 | `vinyl` | The record almost stops | Two extra turns |
 | `sticker` | Slower, darker | A hard push of four turns, under a white strobe over the whole display |
-| `disco_grin` | Slower, darker | The cat tears its mouth open at once, and the ball in it lights up |
+| `disco_grin` | Slower, darker | The cat tears its mouth open at once, the ball in it lights up, and all of it spins like a scratched record |
 | `cat_tunnel` | Slower, darker | Hyperspeed through three neon cats |
 | `acid` | Slower, darker | Stirred hard: everything winds up to a neon spiral, then calms down |
 | `symbols` | Slower, darker | The symbol spins around once like a coin |
