@@ -20,12 +20,12 @@ static const uint16_t kRed    = LINE_RGB(255, 95, 85);
 // The panel is round: everything has to stay inside the circle.
 static const int kMid       = PANEL_WIDTH / 2;
 static const int kButtonDx  = 130;  // - and + left and right of the middle
-static const int kButtonR   = 30;
-static const int kTapHeight = 34;   // half the height of a row
-static const int kStatusY   = 319;
-static const int kStatusGap = 25;
-static const int kDoneY     = 416;  // middle of the button
-static const int kDoneTapY  = 392;  // from here down
+static const int kButtonR   = 25;
+static const int kTapHeight = 28;   // half the height of a row
+static const int kStatusY   = 330;
+static const int kStatusGap = 24;
+static const int kDoneY     = 425;  // middle of the button
+static const int kDoneTapY  = 402;  // from here down
 static const int kDoneW     = 140;
 static const int kDoneH     = 42;
 
@@ -35,10 +35,11 @@ struct Row {
   void (*step)(int dir);
 };
 static const Row k_rows[] = {
-    {78, "HELLIGKEIT", settings_step_brightness},
-    {146, "WLAN-KANAL", settings_step_channel},
-    {214, "WECHSEL", settings_step_auto_change},
-    {282, "BEAT-MODUS", settings_step_dance},
+    {72, "HELLIGKEIT", settings_step_brightness},
+    {128, "WLAN-KANAL", settings_step_channel},
+    {184, "WECHSEL", settings_step_auto_change},
+    {240, "BEAT-MODUS", settings_step_dance},
+    {296, "BEAT-ANZEIGE", settings_step_beat_overlay},
 };
 static const int kRows = sizeof(k_rows) / sizeof(k_rows[0]);
 
@@ -71,7 +72,7 @@ void menu_tap(int16_t x, int16_t y) {
     return;
   }
   for (const Row& row : k_rows) {
-    if (abs(y - row.y) <= kTapHeight && abs(x - kMid) >= kButtonDx - kButtonR - 20) {
+    if (abs(y - row.y) <= kTapHeight && abs(x - kMid) >= kButtonDx - 50) {
       row.step(x < kMid ? -1 : 1);
     }
   }
@@ -120,6 +121,7 @@ void menu_begin_frame(void) {
   }
 
   snprintf(s_value[3], sizeof(s_value[3]), settings().dance == DANCE_DEMO ? "DEMO" : settings().dance ? "AN" : "AUS");
+  snprintf(s_value[4], sizeof(s_value[4]), settings().beat_overlay == BEAT_OVERLAY_LEFT ? "LINKS" : settings().beat_overlay ? "RECHTS" : "AUS");
 
   wifi_text();
   int rssi;
@@ -145,8 +147,8 @@ void menu_render_line(bool column, uint16_t index, uint16_t* out) {
       c.rect(x - 13, y - 2, 27, 5, kWhite);
       if (side > 0) c.rect(x - 2, y - 13, 5, 27, kWhite);
     }
-    c.text(kMid, y - 30, 3, kGray, k_rows[i].label);
-    c.text(kMid, y + 1, 4, kWhite, s_value[i]);
+    c.text(kMid, y - 24, 2, kGray, k_rows[i].label);
+    c.text(kMid, y - 4, 4, kWhite, s_value[i]);
   }
 
   for (int i = 0; i < 3; i++) {

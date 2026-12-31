@@ -10,11 +10,15 @@
 // DANCE_DEMO: beat, break and drop in a loop, without music.
 enum : uint8_t { DANCE_OFF, DANCE_ON, DANCE_DEMO, DANCE_NUM };
 
+// The count, pauses and drops on top of the eye (beat_overlay.h), on one of the displays.
+enum : uint8_t { BEAT_OVERLAY_OFF, BEAT_OVERLAY_LEFT, BEAT_OVERLAY_RIGHT, BEAT_OVERLAY_NUM };
+
 struct Settings {
   uint8_t  brightness;   // percent, 1 .. 100
   uint8_t  channel;      // WiFi channel of both boards, 1 .. SETTINGS_CHANNEL_MAX
   uint8_t  auto_change;  // index for settings_auto_change_s()
   uint8_t  dance;        // DANCE_...: whether the eyes move to the music
+  uint8_t  beat_overlay; // BEAT_OVERLAY_...
   uint32_t revision;     // the higher one wins
 };
 
@@ -37,7 +41,9 @@ void settings_step_brightness(int dir);
 void settings_step_channel(int dir);
 void settings_step_auto_change(int dir);
 void settings_step_dance(int dir);
+void settings_step_beat_overlay(int dir);
 void settings_toggle_demo(void);  // DANCE_DEMO or DANCE_ON
+void settings_next_beat_overlay(void);  // off, left, right, off ...
 
 /** Values of the other board; taken over if they are newer. Not while a frame is sent. */
 void settings_receive(const Settings& other);

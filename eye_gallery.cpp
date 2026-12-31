@@ -499,6 +499,9 @@ void eye_gallery_poll(void) {
     if (c == 'd') {
       settings_toggle_demo();
     }
+    if (c == 'c') {
+      settings_next_beat_overlay();
+    }
   }
 
 #if EYE_GALLERY_HAS_TOUCH

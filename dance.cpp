@@ -72,7 +72,7 @@ const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
     dropped_  = true;
     drop_ms_  = cue.drop_ms;
     // A little for a fill, a lot after a break.
-    const bool big = cue.drop >= SLEEPY_BEATS - 2;  // the length is sometimes 1 or 2 too short
+    const bool big = cue.drop >= DROP_BEATS;
     strength_ = late || cue.drop < 6 ? 0 : big ? 0.75f + 0.25f * smooth(16, 32, cue.drop) : 0.25f;
     drop_age_ = age > 0 ? age / 1000.0f : 0;
     if (big && !late && (!flashed_ || t - flash_ms_ >= FLASH_PAUSE_MS)) {

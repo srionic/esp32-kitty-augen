@@ -28,6 +28,7 @@ for rot in 1 0; do
     [ -f "$d/fx_show.cpp" ] && extra="$extra $d/fx_show.cpp"
     [ -f "$d/music.cpp" ] && extra="$extra $d/fx_music.cpp $d/music.cpp $d/line_canvas.cpp"
     [ -f "$d/stage.cpp" ] && extra="$extra $d/stage.cpp $d/dance.cpp"
+    [ -f "$d/beat_overlay.cpp" ] && extra="$extra $d/beat_overlay.cpp"
     [ -f "$d/fx_touch.cpp" ] && extra="$extra $d/fx_touch.cpp"
     # With a second thread, like the second core of the board.
     [ -f "$d/render_cores.cpp" ] && extra="$extra $d/render_cores.cpp -DRENDER_TEST_THREAD"

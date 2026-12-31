@@ -19,6 +19,7 @@
 static constexpr uint32_t kDropMs    = 10000; // so long a drop is passed on
 
 static DancePose s_pose;
+static DanceCue  s_heard;          // for this frame, see stage_heard()
 static DanceCue  s_remote;
 static uint32_t  s_remote_ms = 0;  // when it came, millis()
 static bool      s_has_remote = false;
@@ -180,8 +181,9 @@ void stage_tick(const EyeRuntime* eye) {
     cue     = stage_cue(&unused);
     s_error = 0;
   }
-  if (settings().dance == DANCE_OFF) cue = {};  // as if there was no music
   if (settings().dance == DANCE_DEMO) cue = dance_demo(now + kLeadMs);
+  s_heard = cue;
+  if (settings().dance == DANCE_OFF) cue = {};  // as if there was no music
   const uint32_t touched = eye_gallery_touch_ms();
   const DancePose& pose = s_dance.update(now + kLeadMs, cue, touched && millis() - touched < kAwakeMs);
   clock_tick(now, speed_of(eye->fx, pose));
@@ -193,6 +195,7 @@ void stage_tick(const EyeRuntime* eye) {
 }
 
 const DancePose& stage_pose(void) { return s_pose; }
+const DanceCue&  stage_heard(void) { return s_heard; }
 
 bool stage_real_eye(uint8_t fx) { return real_eye(fx); }
 

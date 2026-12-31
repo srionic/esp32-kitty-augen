@@ -16,6 +16,10 @@ void stage_tick(const EyeRuntime* eye);
 /** The movement for this frame. Neutral if there is no music. */
 const DancePose& stage_pose(void);
 
+/** What the movement is made from: on the right eye what the left one heard. Also while
+ *  the dancing is switched off. */
+const DanceCue& stage_heard(void);
+
 /** The clock of the computed designs, ms: eye_sync_clock_ms(), but it goes slower while the eyes
  *  are calm and faster after a drop. The same on both boards, and never backwards. */
 uint32_t stage_clock_ms(void);

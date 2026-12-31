@@ -57,6 +57,8 @@ class Dance {
 public:
   static constexpr uint32_t FLASH_PAUSE_MS = 5000;
   static constexpr int      SLEEPY_BEATS = 16;  // from here on the eyes get sleepy
+  // From here on it is a drop when the kick comes back; the length is sometimes 1 or 2 too short.
+  static constexpr int      DROP_BEATS = SLEEPY_BEATS - 2;
 
   /** Once per frame. t: shared clock. awake: somebody touches the display. */
   const DancePose& update(uint32_t t, const DanceCue& cue, bool awake);
