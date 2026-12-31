@@ -12,6 +12,7 @@
 
 #include <Arduino.h>
 #include <string.h>
+#include "beat_overlay.h"
 #include "config.h"
 #include "eyes.h"
 #include "eye_runtime.h"
@@ -196,15 +197,22 @@ static uint16_t* nextPanelRow() {
 // Sends line number i of the picture, which has `lines` lines of n pixels, as often
 // as it takes to fill the panel.
 static void emitLine(const uint16_t* src, uint32_t i, uint32_t lines, uint16_t n) {
-  static uint32_t accum;
-  if (i == 0) accum = 0;
+  static uint32_t accum, panel_row;
+  if (i == 0) accum = panel_row = 0;
   const uint16_t* row = nullptr;
+  // With the overlay on it, a row is no copy of the one before.
+  const bool overlay = beat_overlay_on();
+  const auto finish  = [&](uint16_t* done) {
+    if (!overlay) row = done;
+    else beat_overlay_line(DISPLAY_ROTATE_CCW90, DISPLAY_ROTATE_CCW90 ? RENDER_WIDTH - 1 - panel_row : panel_row, done);
+    panel_row++;
+  };
   if (s_zoom.step) {
     for (; s_zoom.row < RENDER_HEIGHT && s_zoom.source_of[s_zoom.row] == i; s_zoom.row++) {
       uint16_t* next = nextPanelRow();
       if (row) memcpy(next, row, RENDER_WIDTH * sizeof(uint16_t));
       else for (uint32_t x = 0; x < RENDER_WIDTH; x++) next[x] = __builtin_bswap16(src[s_zoom.source_of[x]]);
-      row = next;
+      finish(next);
     }
     PERF_LAP(PERF_SCALE);
     return;
@@ -213,7 +221,7 @@ static void emitLine(const uint16_t* src, uint32_t i, uint32_t lines, uint16_t n
     uint16_t* next = nextPanelRow();
     if (row) memcpy(next, row, RENDER_WIDTH * sizeof(uint16_t));
     else scaleLine(src, n, next);
-    row = next;
+    finish(next);
   }
   PERF_LAP(PERF_SCALE);
 }
@@ -599,6 +607,7 @@ static void frame(uint16_t iScale) {
     return;
   }
   render_perf_frame(g_eye->name);
+  beat_overlay_begin_frame(g_eye->fx);
 
   int16_t  eyeX, eyeY;
   uint32_t t = micros();

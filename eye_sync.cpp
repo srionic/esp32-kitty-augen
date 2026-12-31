@@ -181,6 +181,7 @@ static void send_settings(void) {
   msg.auto_change = s.auto_change;
   msg.revision    = s.revision;
   msg.dance       = s.dance;
+  msg.beat_overlay = s.beat_overlay;
   (void)esp_now_send(s_broadcast_addr, (const uint8_t*)&msg, sizeof(msg));
 }
 
@@ -396,7 +397,7 @@ static void drain_one_rx(const EyeSyncRxSlot* slot) {
     }
     EyeSyncMsgSettings m;
     memcpy(&m, p, sizeof(m));
-    settings_receive({m.brightness, m.channel, m.auto_change, m.dance, m.revision});
+    settings_receive({m.brightness, m.channel, m.auto_change, m.dance, m.beat_overlay, m.revision});
     return;
   }
 

@@ -21,7 +21,7 @@ from PIL import Image, ImageDraw
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = ["sim/touch_shots.cpp", "eye_anim.cpp", "eye_gallery_bundles.cpp", "render_perf.cpp",
            "render_cores.cpp", "fx_eyes.cpp", "fx_aurora.cpp", "fx_show.cpp", "fx_touch.cpp",
-           "fx_music.cpp", "music.cpp", "line_canvas.cpp", "stage.cpp", "dance.cpp"]
+           "fx_music.cpp", "music.cpp", "line_canvas.cpp", "stage.cpp", "dance.cpp", "beat_overlay.cpp"]
 
 if len(sys.argv) < 2:
     sys.exit(__doc__)

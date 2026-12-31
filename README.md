@@ -125,6 +125,7 @@ Shows both displays at true scale in the cat head they are built into. It compil
 | `1` / `2` | Reset left / right board |
 | Mouse held still for 3 s | [Settings menu](#settings-menu) |
 | `o` | Demo on / off, see `BEAT-MODUS` in the [settings menu](#settings-menu) |
+| `c` | [Beat overlay](#beat-overlay) on the left eye, the right eye, off. Like `o` it can take some seconds |
 | `b` | Made-up music: a full break at once, as after 32 beats without a kick. It lasts until `d` or `k` |
 | `d` | Made-up music: a drop at once, as after 32 beats without a kick. It lights up only if the last one was 5 s ago, within 2 s nothing happens. The kick goes on after it |
 | `k` | Made-up music: kick off / on, from the next beat. After 14 beats or more without it, switching it on is a drop. The pauses that come by themselves stop |
@@ -182,12 +183,13 @@ Hidden: keep a finger still on one eye for **3 seconds**. The menu covers this e
 | `WLAN-KANAL` | 1 to 13, for the pair sync and the updates over WiFi. Both eyes change together about 1.5 seconds after the last tap |
 | `WECHSEL` | Shows another eye, picked at random, automatically: off, or after 15 s to 30 min (default 2 min). Every touch on either eye starts the time over, also turning a picture |
 | `BEAT-MODUS` | Whether the eyes [move to the music](#moving-to-the-music): `AN` (default), `AUS`, or `DEMO`: without any music, every style loops through beat (10 s), break (6 s) and drop. `bpm` works in any case |
+| `BEAT-ANZEIGE` | Shows [count, pauses and drops](#beat-overlay) on top of the eye: `AUS` (default), `LINKS` or `RECHTS` for the display that shows it |
 
 Below that is the status: the home network (signal, or on which channel it is instead), the signal of the other eye, and the frame rate of the eye before the menu was opened. While the menu is open, the board searches for the network on all channels every few seconds.
 
-Changes apply to both eyes. The channel is saved (NVS) and survives switching off and updates; brightness, `WECHSEL` and `BEAT-MODUS` begin every start with the defaults. Each change gets a higher revision number and the higher one wins, so an eye that restarts alone takes over the values of the other one. **If one eye missed a channel change** (`2. AUGE FEHLT`), open the menu there and set the same channel. A new channel also needs to match the router, otherwise updates over WiFi stop working. Do not change it in the first two minutes after an update, before the board has reached the network: it would go back to the old firmware.
+Changes apply to both eyes. The channel is saved (NVS) and survives switching off and updates; brightness, `WECHSEL`, `BEAT-MODUS` and `BEAT-ANZEIGE` begin every start with the defaults. Each change gets a higher revision number and the higher one wins, so an eye that restarts alone takes over the values of the other one. **If one eye missed a channel change** (`2. AUGE FEHLT`), open the menu there and set the same channel. A new channel also needs to match the router, otherwise updates over WiFi stop working. Do not change it in the first two minutes after an update, before the board has reached the network: it would go back to the old firmware.
 
-The defaults are in `config.h` (`DISPLAY_BRIGHTNESS`, `EYE_AUTO_CHANGE_S`, `EYE_SYNC_CHANNEL`). `EYE_SYNC_CHANNEL` only counts until a channel is chosen in the menu. The values to choose from are in `settings.cpp`, the layout in `menu.cpp`.
+The defaults are in `config.h` (`DISPLAY_BRIGHTNESS`, `EYE_AUTO_CHANGE_S`, `EYE_BEAT_OVERLAY`, `EYE_SYNC_CHANNEL`). `EYE_SYNC_CHANNEL` only counts until a channel is chosen in the menu. The values to choose from are in `settings.cpp`, the layout in `menu.cpp`.
 
 ## Eye gallery (runtime, default firmware)
 
@@ -252,6 +254,16 @@ Run `make -C sim show` to preview Plasma to Liquid Chrome in sequence, or `make 
 - **Below:** tempo, four bands from bass to highs, level of both microphones and their gain. `TOO LOUD` means that they clip.
 
 Every board listens for itself, all the time and also with other styles, so the two numbers can differ. The detection is `beat_detector.cpp` and `song_structure.cpp`, `music.cpp` runs it in the background; how good it is and how to test it: [tools/mic_test](tools/mic_test/README.md). `MUSIC_ENABLE 0` in `config.h` leaves the microphones off. The simulator invents music at 126 BPM.
+
+### Beat overlay
+
+For checking the beat detection while any other eye is shown. `BEAT-ANZEIGE` in the [settings menu](#settings-menu) puts a small box on one of the displays; serial `c` goes from off to left to right.
+
+- **Number:** the beat within the phrase, 1 to 32. Gray while the 1 is only a guess, `--` without music.
+- **`PAUSE`** with the number of beats since the kick went away; the bar is full after 32.
+- **`DROP`** for four seconds when the kick comes back after 14 beats or more, with the length of the pause. After a shorter one `KICK` for 1.5 seconds. Otherwise the tempo.
+
+It shows what the eyes move to, so on the right display it is what the left one heard, and in `DEMO` the demo. It also works with `BEAT-MODUS` on `AUS`, but not in a build with `MUSIC_DANCE 0`. `bpm` never has it. The threshold for a drop is that of the movements; `bpm` only writes `DROP` from 20 beats on.
 
 ### Moving to the music
 
@@ -405,7 +417,8 @@ es7210.cpp / es7210.h                    Microphone converter
 fx_music.cpp / fx_music.h                The style `bpm`
 dance.cpp / dance.h                      How the eyes move to beat, missing kick and drop (no Arduino)
 stage.cpp / stage.h                      Puts that on the display: lids, light, clock of the designs
-line_canvas.cpp / line_canvas.h          Text and shapes line by line, for the menu and `bpm`
+beat_overlay.cpp / beat_overlay.h        Count, pauses and drops on top of any eye
+line_canvas.cpp / line_canvas.h          Text and shapes line by line, for the menu, the overlay and `bpm`
 menu.cpp / menu.h                        Hidden settings menu
 settings.cpp / settings.h                Values of the menu, the same on both boards; saves the channel
 font5x7.h                                Font of the menu, `bpm` and the simulator
