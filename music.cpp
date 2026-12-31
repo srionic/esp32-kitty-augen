@@ -159,6 +159,8 @@ static const float kBeatMs = 60000 / 126.0f;
 __attribute__((weak)) uint32_t sim_music_skips(void) { return 0; }
 // 0 = the gaps above; the user switches the kick: 1 = on, 2 = off.
 __attribute__((weak)) uint32_t sim_music_kick(void) { return 0; }
+// So many drops the user asked for. Each comes at once, as if the kick had been gone for 32 beats.
+__attribute__((weak)) uint32_t sim_music_drops(void) { return 0; }
 
 // Beats since the start; every skip goes to two beats before the next change.
 static float beats_now(void) {
@@ -202,6 +204,13 @@ void music_get(MusicState* out) {
     for (const auto& gap : k_gaps) {
       if (place >= gap.from && place < gap.to) gone = place - gap.from + 1;
     }
+  }
+  static uint32_t drops = 0;
+  if (drops != sim_music_drops()) {
+    drops         = sim_music_drops();
+    back_ms       = ms;
+    back_after    = 32;
+    gone = missing = switched_gone = 0;
   }
   if (gone) {
     missing = gone;

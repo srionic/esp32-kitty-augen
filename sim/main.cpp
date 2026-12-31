@@ -306,6 +306,7 @@ static const struct { const char *key, *text; } kControls[] = {
     {"a", "ambient light (room, dusk, night)"},
     {"n", "serial 'n' to the board under the mouse"},
     {"1 2", "reset left / right board"},
+    {"d", "music: drop at once"},
     {"k", "music: kick off / on"},
     {"m", "music: next kick pause / drop by itself"},
     {"l", "radio link on / off"},
@@ -515,6 +516,11 @@ static void on_key(SDL_Keycode key, int hover_side) {
     case SDLK_k:
       s_shm->music_kick = s_shm->music_kick == 2 ? 1 : 2;
       printf("sim: kick %s\n", s_shm->music_kick == 2 ? "OFF" : "on");
+      break;
+    case SDLK_d:
+      s_shm->music_kick = 1;
+      s_shm->music_drops++;
+      printf("sim: drop\n");
       break;
     case SDLK_m:
       s_shm->music_kick = 0;

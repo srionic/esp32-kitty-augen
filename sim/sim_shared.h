@@ -35,6 +35,7 @@ struct SimShm {
   std::atomic<uint32_t> frame_us;   // simulated panel transfer time, 0 = uncapped
   std::atomic<uint32_t> music_skips;  // see sim_music_skips()
   std::atomic<uint32_t> music_kick;   // see sim_music_kick()
+  std::atomic<uint32_t> music_drops;  // see sim_music_drops()
   std::atomic<bool>     link_down;  // true = ESP-NOW packets are lost
 };
 
