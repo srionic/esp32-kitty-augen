@@ -134,6 +134,117 @@ static union {
   } laser;
 } s_mem;
 
+// Tables that belong to one design or two. Only one design is on show, so they share their memory
+// too: internal RAM is short, and without enough of it the WiFi stops answering. All of it is 0 when
+// a design begins, so what is not filled in every frame needs a flag that says whether it is ready.
+static constexpr int kDiscoRows = 20, kDiscoCols = 40, kMawStars = 3;
+struct GlitchTables {
+  uint16_t fiber[1024];
+  uint16_t bright[1024];  // 52 .. 256
+  bool     ready;
+  int16_t  shift[FX_SIZE];
+  uint8_t  split[FX_SIZE];
+  uint8_t  light[FX_SIZE];
+  uint8_t  mode[FX_SIZE];  // 1 = swapped channels, 2 = noise
+  uint32_t noise;
+};
+struct DiscoTables {
+  bool     ready;
+  int8_t   row[FX_SIZE];       // -1 = joint
+  int32_t  inv[FX_SIZE];       // 1 / width of the ball in this line, * 65536
+  int16_t  asin_[513];         // 0 .. 1024 = quarter turn
+  uint8_t  cols[kDiscoRows];
+  uint16_t color[kDiscoRows][kDiscoCols];
+  int32_t  rot;
+};
+struct TunnelTables {
+  int16_t shape[1024];  // distance factor per direction, * 16384
+  int32_t rot, twist, fly;
+  uint8_t hue;
+  bool    warp;  // the flight of a drop, s_mem.warp
+  int32_t core;  // its light in the depth, 0 .. 32
+  int32_t scale; // 512; less = longer frames
+};
+struct GrinTables {
+  int16_t  up[FX_SIZE], lo[FX_SIZE], cutU[FX_SIZE], cutL[FX_SIZE], bow[FX_SIZE];
+  uint8_t  side[FX_SIZE];  // light on the tooth: 0 = gap between teeth .. 32
+  uint16_t lip, fur, mouth;
+  int32_t  furLight, scroll;
+};
+struct KaleidoTables {
+  uint8_t wedge[1024];
+  bool    ready;
+  int32_t rot;
+};
+struct GlitterTables {
+  bool     ready;
+  uint8_t  flake[64][64];
+  uint8_t  shift[64];  // per row of flakes, so that they do not line up
+  uint16_t foil[256], grin[256];
+};
+struct VinylTables {
+  uint8_t  groove[1024];
+  bool     ready;
+  uint16_t sheen[1024];
+  uint16_t rim;
+  int32_t  sn, cs;
+  bool     quiet;        // no scratching by itself
+  bool     label_ready;  // s_mem.label: a copy of the logo, flash is slower
+};
+struct AcidTables {
+  uint16_t palette[1024];
+  bool     ready, stirred;  // stirred: the palette is that of a drop
+};
+struct TrippyTables {
+  bool     ready;                 // s_mem.sticker: logo_neon, top row first
+  float    away[32];              // step -> distance in pixels
+  Neon     neon[256];
+  int16_t  sn[256], cs[256];      // turn and size, by r / 4
+  int16_t  bend_x[2][FX_SIZE], bend_y[2][FX_SIZE];  // 1/16 pixels, straight and diagonal
+  uint8_t  hue_x[FX_SIZE], hue_y[FX_SIZE];
+  uint8_t  top[FX_SIZE], bottom[FX_SIZE];           // as in s_st
+  int16_t  lid[FX_SIZE];
+  uint8_t  shape[5][256];         // pupil_shape() * 128, by angle
+  uint16_t pupil[256];            // 65536 / radius, by angle
+  int32_t  px[2], py;             // 1/16 pixels
+  uint8_t  eye_hue;
+};
+struct MawTables {
+  float    upper[FX_SIZE], lower[FX_SIZE];  // the curves, by column of the logo, pixels from the top
+  // Per column of the display, 1/16 pixels: column of the logo, the opening, its center
+  // line, and where its edges are on the logo.
+  int16_t  u[FX_SIZE], up[FX_SIZE], lo[FX_SIZE], mid[FX_SIZE], from_up[FX_SIZE], from_lo[FX_SIZE];
+  int32_t  shrink;                          // logo pixels per pixel, * 1024
+  int32_t  lips;                            // depth of the shadow in the mouth, 0 = none
+  int32_t  sn, cs;
+  // Colored stars around the cat: small ones, one in each field of 32 x 32 pixels, and
+  // big ones in fields of 64 x 64.
+  struct Spark { uint8_t x, y, size; uint16_t color; } spark[2][8][8];
+  uint8_t  drift[2][8];
+  int32_t  star_x[kMawStars], star_y[kMawStars], star[kMawStars];
+  int32_t  in;                              // place in the round
+};
+static union {
+  GlitchTables  glitch;
+  TunnelTables  tunnel;
+  GrinTables    grin;
+  KaleidoTables kaleido;
+  AcidTables    acid;
+  struct {
+    DiscoTables ball;
+    MawTables   maw;      // FX_DISCO_GRIN has both
+  } disco;
+  struct {
+    GlitterTables glitter;  // the stickers and FX_CAT_TUNNEL
+    VinylTables   vinyl;    // the record has both
+  } foil;
+  struct {
+    bool         ready;     // color
+    uint16_t     color[8][256];
+    TrippyTables trippy;    // FX_KITTIES only has the colors
+  } neon;
+} s_own;
+
 struct Px {
   int32_t  x, y;
   uint16_t sx, sy;
@@ -640,16 +751,7 @@ static FxGaze gaze_at_hand(void) {
 // eyes: it uses their tables, the iris follows the pointed pupil and the lids
 // continue the outline painted on the head.
 
-static struct {
-  uint16_t fiber[1024];
-  uint16_t bright[1024];  // 52 .. 256
-  bool     ready;
-  int16_t  shift[FX_SIZE];
-  uint8_t  split[FX_SIZE];
-  uint8_t  light[FX_SIZE];
-  uint8_t  mode[FX_SIZE];  // 1 = swapped channels, 2 = noise
-  uint32_t noise;
-} s_gs;
+static GlitchTables& s_gs = s_own.glitch;
 
 static constexpr uint16_t kScanColor = 0xCFFF;  // bright line while blinking
 
@@ -953,16 +1055,7 @@ static void almond_column(int sx, int from, int to, uint16_t* out) {
 // Each mirror tile reflects one point of an imaginary club with moving spots. They sweep in step
 // with the phrase, and on the 1 of every bar the colored ones change their color.
 
-static constexpr int kDiscoRows = 20, kDiscoCols = 40;
-static struct {
-  bool     ready;
-  int8_t   row[FX_SIZE];       // -1 = joint
-  int32_t  inv[FX_SIZE];       // 1 / width of the ball in this line, * 65536
-  int16_t  asin_[513];         // 0 .. 1024 = quarter turn
-  uint8_t  cols[kDiscoRows];
-  uint16_t color[kDiscoRows][kDiscoCols];
-  int32_t  rot;
-} s_di;
+static DiscoTables& s_di = s_own.disco.ball;
 
 // rot: 4096 = one turn. fill: extra white light on every tile, 0 = as dark as the club. calm: the
 // club gets darker, and single tiles twinkle. flood: the same light on all tiles.
@@ -1258,14 +1351,7 @@ static void laser_column(int sx, int from, int to, uint16_t* out) {
 // Flight through colored frames, one per beat. Their shape changes on the 1 of every second bar:
 // triangle, square, circle, ...
 
-static struct {
-  int16_t shape[1024];  // distance factor per direction, * 16384
-  int32_t rot, twist, fly;
-  uint8_t hue;
-  bool    warp;  // the flight of a drop, s_mem.warp
-  int32_t core;  // its light in the depth, 0 .. 32
-  int32_t scale; // 512; less = longer frames
-} s_tu;
+static TunnelTables& s_tu = s_own.tunnel;
 
 static float polygon(int n, int i) {  // i: 0 .. 1023 around the circle
   if (n == 0) return 1;
@@ -1455,12 +1541,7 @@ static inline uint16_t hypno_px(const Px& p) {
 // A Cheshire cat mouth with fangs. The fur stripes fade away until only the grin
 // is left; in every fourth bar it laughs.
 
-static struct {
-  int16_t  up[FX_SIZE], lo[FX_SIZE], cutU[FX_SIZE], cutL[FX_SIZE], bow[FX_SIZE];
-  uint8_t  side[FX_SIZE];  // light on the tooth: 0 = gap between teeth .. 32
-  uint16_t lip, fur, mouth;
-  int32_t  furLight, scroll;
-} s_gr;
+static GrinTables& s_gr = s_own.grin;
 
 static void grin_begin(const FxFrame& f) {
   const float laugh = planned(f.song, 8000, 6000, 2000);
@@ -1734,11 +1815,7 @@ static inline uint16_t symbols_px(const Px& p) {
 // Only one of twelve mirrored wedges is computed, the rest are reflections. Every four bars the
 // pieces tumble into another pattern.
 
-static struct {
-  uint8_t wedge[1024];
-  bool    ready;
-  int32_t rot;
-} s_ka;
+static KaleidoTables& s_ka = s_own.kaleido;
 
 static void kaleido_begin(const FxFrame& f) {
   if (!s_ka.ready) {
@@ -1809,12 +1886,7 @@ static inline uint16_t kaleido_px(const Px& p) {
 // Used by the record and the sticker. Every flake has one of 256 random tilts,
 // which decides when it lights up.
 
-static struct {
-  bool     ready;
-  uint8_t  flake[64][64];
-  uint8_t  shift[64];  // per row of flakes, so that they do not line up
-  uint16_t foil[256], grin[256];
-} s_gt;
+static GlitterTables& s_gt = s_own.foil.glitter;
 
 // angle: of the foil towards the light, in turns
 static void glitter_begin(float angle, uint32_t t) {
@@ -1851,15 +1923,7 @@ static void glitter_begin(float angle, uint32_t t) {
 // tools/make_logo.py) on glitter foil. In every fourth bar someone scratches,
 // back and forth on each beat.
 
-static struct {
-  uint8_t  groove[1024];
-  bool     ready;
-  uint16_t sheen[1024];
-  uint16_t rim;
-  int32_t  sn, cs;
-  bool     quiet;        // no scratching by itself
-  bool     label_ready;  // s_mem.label: a copy of the logo, flash is slower
-} s_vi;
+static VinylTables& s_vi = s_own.foil.vinyl;
 
 enum LogoMaterial { LOGO_FOIL, LOGO_FUR, LOGO_EAR, LOGO_EYE, LOGO_GRIN };
 static constexpr uint16_t kLogoFur = 0xB29F, kLogoEar = 0xFA9E, kLogoEye = 0xF749;
@@ -1940,10 +2004,7 @@ static inline uint16_t vinyl_px(const Px& p) {
 // The flow is smooth, so it is computed at half resolution and interpolated;
 // the sharp color edges are applied afterwards, per pixel.
 
-static struct {
-  uint16_t palette[1024];
-  bool     ready, stirred;  // stirred: the palette is that of a drop
-} s_ac;
+static AcidTables& s_ac = s_own.acid;
 
 // glow: 0 = its own colors, dark, green and pink. 1 = neon that is about equally bright, for when
 // it gets stirred. hot: even brighter, yellow and cyan.
@@ -2255,27 +2316,13 @@ static inline uint16_t sticker_px(const Px& p) {
 
 enum NeonMaterial { NEON_BODY_LINE = LOGO_GRIN + 1, NEON_FACE_LINE, NEON_NOSE };
 
-static struct {
-  bool     ready;                 // s_mem.sticker: logo_neon, top row first
-  float    away[32];              // step -> distance in pixels
-  Neon     neon[256];
-  int16_t  sn[256], cs[256];      // turn and size, by r / 4
-  int16_t  bend_x[2][FX_SIZE], bend_y[2][FX_SIZE];  // 1/16 pixels, straight and diagonal
-  uint8_t  hue_x[FX_SIZE], hue_y[FX_SIZE];
-  uint8_t  top[FX_SIZE], bottom[FX_SIZE];           // as in s_st
-  int16_t  lid[FX_SIZE];
-  uint8_t  shape[5][256];         // pupil_shape() * 128, by angle
-  uint16_t pupil[256];            // 65536 / radius, by angle
-  int32_t  px[2], py;             // 1/16 pixels
-  uint8_t  eye_hue;
-} s_tr;
+static TrippyTables& s_tr = s_own.neon.trippy;
 
 // Neon colors, closer together than on a color wheel where that one turns brown when dark.
-static uint16_t s_neon_color[8][256];  // [tint][hue]
+static uint16_t (&s_neon_color)[8][256] = s_own.neon.color;  // [tint][hue]
 static void neon_colors(void) {
-  static bool done = false;
-  if (done) return;
-  done = true;
+  if (s_own.neon.ready) return;
+  s_own.neon.ready = true;
   static const uint8_t stop[8][3] = {{255, 20, 140}, {255, 0, 255}, {130, 20, 255}, {20, 90, 255},
                                      {0, 255, 255}, {0, 255, 110}, {190, 255, 0}, {255, 110, 10}};
   for (int i = 0; i < 256; i++) {
@@ -2773,22 +2820,7 @@ static void kitties_row(int sy, int from, int to, uint16_t* out) {
 
 static constexpr int   kMawMs   = 16000;  // one round: a phrase
 static constexpr float kMawHalf = 95;     // half width of the mouth on the logo, pixels
-static constexpr int   kMawStars = 3;
-static struct {
-  float    upper[FX_SIZE], lower[FX_SIZE];  // the curves, by column of the logo, pixels from the top
-  // Per column of the display, 1/16 pixels: column of the logo, the opening, its center
-  // line, and where its edges are on the logo.
-  int16_t  u[FX_SIZE], up[FX_SIZE], lo[FX_SIZE], mid[FX_SIZE], from_up[FX_SIZE], from_lo[FX_SIZE];
-  int32_t  shrink;                          // logo pixels per pixel, * 1024
-  int32_t  lips;                            // depth of the shadow in the mouth, 0 = none
-  int32_t  sn, cs;
-  // Colored stars around the cat: small ones, one in each field of 32 x 32 pixels, and
-  // big ones in fields of 64 x 64.
-  struct Spark { uint8_t x, y, size; uint16_t color; } spark[2][8][8];
-  uint8_t  drift[2][8];
-  int32_t  star_x[kMawStars], star_y[kMawStars], star[kMawStars];
-  int32_t  in;                              // place in the round
-} s_mw;
+static MawTables& s_mw = s_own.disco.maw;
 
 // How far the mouth is open at time t of a round: 0 = grin, 1 = only the ball. It pulls on the 1 and
 // 3 of bar 3 and on the 1 of bar 4. The ball is free from bar 5 on, and for the next phrase the
@@ -3948,9 +3980,10 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
   const bool firstFrame = s_first = fx != s_fx;
   if (firstFrame) {
     s_fx        = fx;
-    // s_mem belongs to someone else now.
+    // s_mem and s_own belong to someone else now.
     s_sy.loaded = s_sy.next = -1;
-    s_vi.label_ready = s_st.ready = s_tr.ready = s_ki.ready = s_la.running = false;
+    s_st.ready = s_ki.ready = s_la.running = false;
+    memset(&s_own, 0, sizeof(s_own));  // so nothing in it is ready
     s_sp.mode = SPIN_OFF;
   }
   bool remote;
