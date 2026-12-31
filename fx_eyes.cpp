@@ -73,6 +73,22 @@ struct Color {
   float r, g, b;  // 0 .. 1
 };
 
+// For FX_VORTEX.
+struct VoRing {
+  int32_t  off;       // turned by so much, 4096 = one pair of tiles
+  int16_t  gain;      // how sharp the edges between the sectors are
+  int16_t  depth;     // -16 .. 16: kind of the ring, in between at its edges
+  int16_t  smear;     // added to it: 16 = no rings any more, only arms
+  uint16_t light, dark;
+};
+// For FX_SCOPE.
+struct ScPoint {
+  int16_t from, to;   // the line within this column, 1/4 of a unit
+  int16_t thin;       // * 256: turns the distance in y into the one from the line
+};
+static constexpr int kVoRings = 512, kScTraces = 5, kScCols = 480;
+static constexpr int kHoRows = 88, kHoCols = 512;
+
 // Working memory of the active design.
 static union {
   Aurora   aurora;
@@ -93,7 +109,12 @@ static union {
   Spread::Node gaze[kGazeNodes];
   uint8_t  label[LOGO_SIZE][LOGO_SIZE];
   uint8_t  sticker[FX_SIZE][FX_SIZE];
-  uint8_t  heat[88][512];         // FX_HORIZON: [distance from the hole][angle]
+  uint8_t  heat[kHoRows][kHoCols];  // FX_HORIZON: [distance from the hole][angle]
+  VoRing   vortex[kVoRings];
+  struct {
+    ScPoint line[kScTraces][kScCols];
+    float   now[kScCols], echo[kScCols], y[kScCols];  // too large for the stack
+  } scope;
   struct {
     uint8_t tile[KIT_FACES][KIT_TILE][KIT_TILE];  // pictures of the cats, material * 32 + step
     KitNode node[KIT_NODES][KIT_NODES];           // where on them the pixels of a grid lie
@@ -3449,15 +3470,7 @@ static inline uint16_t equalizer_px(const Px& p) {
 //   last bar  winds up, and springs back on the 1
 //   drop      a fall: the tiles smear into a neon spiral until it slows down again
 
-static constexpr int kVoRings = 512;
 static struct {
-  struct Ring {
-    int32_t  off;       // turned by so much, 4096 = one pair of tiles
-    int16_t  gain;      // how sharp the edges between the sectors are
-    int16_t  depth;     // -16 .. 16: kind of the ring, in between at its edges
-    int16_t  smear;     // added to it: 16 = no rings any more, only arms
-    uint16_t light, dark;
-  } ring[kVoRings];
   Glide swing, turn, jolt, hue;
 } s_vo;
 
@@ -3475,7 +3488,7 @@ static void vortex_begin(const FxFrame& f) {
   const float hole   = 0.07f + 0.05f * b.kick + 0.05f * b.one;
   const float hue    = v.hue(there_and_back(arrive(8), 2) * 0.10f, 0.08f);
   for (int i = 0; i < kVoRings; i++) {
-    auto& o = v.ring[i];
+    auto& o = s_mem.vortex[i];
     const float r = (i + 0.5f) / kVoRings, z = r + 0.14f;
     const float at = 3.5f / z + travel;                      // in tiles
     const float px = 3.5f / (z * z) / HALF;                  // tiles per pixel
@@ -3494,7 +3507,7 @@ static void vortex_begin(const FxFrame& f) {
 }
 
 static inline uint16_t vortex_px(const Px& p) {
-  const auto&   o  = s_vo.ring[p.r >> 1];
+  const auto&   o  = s_mem.vortex[p.r >> 1];
   const int32_t ph = (p.a * 6 + o.off) & 4095;
   const int32_t a  = clampi(((ph < 2048 ? ph : 4096 - ph) - 1024) * o.gain >> 14, -16, 16);
   return mix(o.dark, o.light, 16 + clampi(a * (o.depth + o.smear) >> 4, -16, 16));
@@ -3511,7 +3524,7 @@ static inline uint16_t vortex_px(const Px& p) {
 //   no kick   the hole eats nearly all of the disk
 //   drop      it collapses and explodes: a white-hot core, a shock front, whirling neon
 
-static constexpr int kHoRows = 88, kHoCols = 512, kHoStep = 12;  // a row is 12/1024 of the radius
+static constexpr int kHoStep = 12;  // a row is 12/1024 of the radius
 static struct {
   int32_t  core;
   int16_t  bend[256];   // rows per unit of distance, * 65536
@@ -3710,12 +3723,7 @@ static inline uint16_t ping_px(const Px& p) {
 //   last bar  it trembles more and more
 //   drop      it bursts into five neon lines that fill the eye and find together again
 
-static constexpr int kScTraces = 5, kScCols = 480;
 static struct {
-  struct Point {
-    int16_t from, to;   // the line within this column, 1/4 of a unit
-    int16_t thin;       // * 256: turns the distance in y into the one from the line
-  } line[kScTraces][kScCols];
   uint16_t glow[kScTraces][64];
   int      count;
   int32_t  cs, sn;
@@ -3745,7 +3753,7 @@ static void scope_line(int n, const float* y) {
   float before = y[0];
   for (int i = 0; i < kScCols; i++) {
     const float at = y[i], slope = at - before;
-    auto& q = s_sc.line[n][i];
+    auto& q = s_mem.scope.line[n][i];
     q.from = (int16_t)(4 * min(at, before));
     q.to   = (int16_t)(4 * max(at, before));
     q.thin = (int16_t)(256 / sqrtf(1 + slope * slope));
@@ -3771,7 +3779,8 @@ static void scope_begin(const FxFrame& f) {
 
   const float slow = cycle(f.t, 2900), fast = cycle(f.t, 1300);
   const float wild = burst * (0.6f + 0.4f * expf(-3 * b.phase));
-  float line[kScCols], echo[kScCols];
+  float* const line = s_mem.scope.now;
+  float* const echo = s_mem.scope.echo;
   s.count = burst > 0 ? kScTraces : 2;
   for (int i = 0; i < kScCols; i++) {
     const float u = s_side * (i - (kScCols - 1) / 2.0f) / (kScCols / 2);
@@ -3783,7 +3792,7 @@ static void scope_begin(const FxFrame& f) {
   scope_line(0, line);
   scope_line(1, echo);
   if (burst > 0) {
-    float y[kScCols];
+    float* const y = s_mem.scope.y;
     for (int n = 0; n < kScTraces; n++) {
       // Two come from the pair above, all five spread out and flow back to the middle.
       const float place = 82 * (n == 0 ? 0 : n == 1 ? -1 : n == 2 ? 1 : n == 3 ? -2 : 2) * burst;
@@ -3821,7 +3830,7 @@ static inline uint16_t scope_px(const Px& p) {
   if (abs(p.r - 930) < 7 || low == 1 || (low < 10 && high % 40 < 2)) c = s.grid;
   int32_t best = 64, line = 0;
   for (int n = 0; n < s.count; n++) {
-    const auto&   q = s.line[n][x];
+    const auto&   q = s_mem.scope.line[n][x];
     const int32_t d = max(max(q.from - y, y - q.to), (int32_t)0) * q.thin >> 8;
     // Units / 0.75 as in s.glow.
     if (d / 3 < best) best = d / 3, line = n;
@@ -3830,7 +3839,7 @@ static inline uint16_t scope_px(const Px& p) {
   const uint16_t g = s.glow[line][best];
   // Light adds up.
   const uint32_t r = (c >> 11) + (g >> 11), gr = ((c >> 5) & 63) + ((g >> 5) & 63), bl = (c & 31) + (g & 31);
-  return (uint16_t)(min(r, 31u) << 11 | min(gr, 63u) << 5 | min(bl, 31u));
+  return (uint16_t)((r > 31 ? 31 : r) << 11 | (gr > 63 ? 63 : gr) << 5 | (bl > 31 ? 31 : bl));
 }
 
 // --- Lines -----------------------------------------------------------------
