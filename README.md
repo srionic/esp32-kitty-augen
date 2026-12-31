@@ -77,7 +77,7 @@ Set up once:
 2. Set the router's 2.4 GHz band to a fixed channel and choose the same one in the [settings menu](#settings-menu) (default: `EYE_SYNC_CHANNEL` in `config.h`, 11). ESP-NOW and the network share one radio, so they need the same channel.
 3. Flash both boards over USB once. This also changes the partitions.
 
-After that `./flash_ota.sh` updates both boards while they are switched on at home (30-45 s for both together, plus compiling); `./flash_ota.sh left` or `right` only one. No touch is needed. The boards show a bar during the transfer and then restart. They are `kitty-left.local` and `kitty-right.local`.
+After that `./flash_ota.sh` updates both boards while they are switched on at home (about a minute for both together, plus compiling); `./flash_ota.sh left` or `right` only one. No touch is needed. The boards show a bar during the transfer and then restart. They are `kitty-left.local` and `kitty-right.local`.
 
 - **Away from home** nothing changes. The boards listen for the network for a quarter of a second once a minute, only on their own channel, so the pair sync goes on. Back at home they connect by themselves within about a minute.
 - **An interrupted update** leaves the old firmware running.

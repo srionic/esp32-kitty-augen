@@ -46,9 +46,9 @@ Tasks:
 - [x] Cost in the firmware: 1 to 3 FPS and 7 KB of internal RAM, see
       [Performance](../README.md#performance). Built with `RENDER_PROFILE 1`, it prints a `music:`
       line with load and free RAM every 5 s
-- [ ] Try on a board: during an update over WiFi the eye stops listening (`music_pause()`), because
-      only 5 KB of internal RAM were left; the update took 63 s, and one of two failed. Also break
-      an update off: the eye has to listen again
+- [x] During an update over WiFi the eye stops listening (`music_pause()`): with it, one of two
+      updates failed and 5 KB of internal RAM were left. Since then four in a row worked, 6 KB
+      left at the lowest; after one that was broken off the eye listened again
 - [ ] Let it run for hours with WiFi and watch the free RAM: only 12 KB are left at the lowest
 
 Done when: at real volume the kick is detected reliably, and the frame rate hardly suffers.
