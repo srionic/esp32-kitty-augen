@@ -143,6 +143,7 @@ static void audio_task(void *) {
     }
     const BeatOutput &out = detector.process(mono, gain);
     const SongOutput &part = song.process(out);
+    if (part.stopped) detector.forget_tempo();
 
     if (out.beat) send_line("B %lu %.2f", (unsigned long)sample, out.bpm);
     if (out.kick) send_line("K %lu %.1f", (unsigned long)sample, out.kick_strength);

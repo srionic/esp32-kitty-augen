@@ -43,6 +43,10 @@ public:
   BeatDetector() { reset(); }
   void reset();
 
+  /** The music is off: whatever comes next has another tempo. Otherwise the old one goes on
+   *  for 15 s and more. Keeps the levels, so that the noise of the room does not look loud. */
+  void forget_tempo();
+
   /** One hop of mono samples (-1..1). gain_db is the microphone gain they were
    *  recorded with: a change of the gain must not look like a change of the music. */
   const BeatOutput &process(const float *samples, float gain_db);

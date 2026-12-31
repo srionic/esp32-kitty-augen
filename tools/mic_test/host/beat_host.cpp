@@ -51,6 +51,7 @@ int main(int argc, char **argv) {
     }
     const BeatOutput &o = detector.process(samples, gain);
     const SongOutput &s = song.process(o);
+    if (s.stopped) detector.forget_tempo();
     const long t = ++hop * BEAT_HOP;
     if (o.beat) {
       snprintf(text, sizeof(text), "B %ld %.2f", t, o.bpm);

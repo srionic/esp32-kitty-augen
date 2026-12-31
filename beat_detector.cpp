@@ -81,15 +81,20 @@ void BeatDetector::reset() {
   }
   memset(tempo_history_, 0, sizeof(tempo_history_));
   memset(grid_history_, 0, sizeof(grid_history_));
-  hops_ = 0;
   onset_top_ = 0;
   for (float &m : recent_mid_) m = 0;
   memset(places_, 0, sizeof(places_));
-  last_kick_ = 0;
+  memset(&out_, 0, sizeof(out_));
+  forget_tempo();
+}
+
+void BeatDetector::forget_tempo() {
+  hops_ = last_kick_ = 0;       // also empties the histories: only so many hops of them count
   period_ = next_beat_ = candidate_ = 0;
   candidate_count_ = weak_count_ = 0;
   tempo_hops_ = next_lag_ = 0;
-  memset(&out_, 0, sizeof(out_));
+  out_.locked = false;
+  out_.bpm = out_.confidence = out_.phase = 0;
 }
 
 // --- Every hop -------------------------------------------------------------
