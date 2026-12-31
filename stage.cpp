@@ -21,6 +21,8 @@ static constexpr uint32_t kDropMs    = 10000; // so long a drop is passed on
 static DancePose s_pose;
 static DanceCue  s_heard;          // for this frame, see stage_heard()
 static DanceCue  s_remote;
+static MusicState s_music;         // large, only one core uses it
+static float     s_levels[BAND_COUNT];
 static uint32_t  s_remote_ms = 0;  // when it came, millis()
 static bool      s_has_remote = false;
 
@@ -54,8 +56,8 @@ uint32_t stage_clock_ms(void) { return clock_at(eye_sync_clock_ms()); }
 // --- Music -------------------------------------------------------------------
 
 DanceCue stage_cue(uint32_t* ahead) {
-  static MusicState m;  // large, only one core comes here
-  music_get(&m);
+  const MusicState& m = s_music;
+  music_get(&s_music);
   const uint32_t clock = eye_sync_clock_ms(), offset = clock - millis();
   static float   period = 480;
   if (m.beat.bpm > 0) period = 60000 / m.beat.bpm;  // in a break the tempo may be lost
@@ -107,7 +109,8 @@ static bool real_eye(uint8_t fx) { return fx == FX_NONE || fx == FX_GLITCH_ALMON
 static bool own_light(uint8_t fx) {
   return fx == FX_DISCO || fx == FX_TUNNEL || fx == FX_HYPNO || fx == FX_KALEIDO || fx == FX_ACID ||
          fx == FX_STICKER || fx == FX_DISCO_GRIN || fx == FX_CAT_TUNNEL ||
-         fx == FX_PLASMA || fx == FX_STORM || fx == FX_SYMBOLS || fx == FX_NONE;
+         fx == FX_PLASMA || fx == FX_STORM || fx == FX_SYMBOLS || fx == FX_NONE ||
+         (fx >= FX_EQUALIZER && fx <= FX_SCOPE);
 }
 
 // These get a strobe at a drop: the whole display flashes white. It is the only thing that flashes
@@ -129,6 +132,20 @@ static bool has_strobe(uint8_t fx) { return fx == FX_STICKER || fx == FX_STICKER
 }
 
 #if MUSIC_DANCE
+// They rise at once and fall slowly. The demo makes them up, a kick and some highs.
+static void levels_tick(const DanceCue& cue, uint32_t now, bool demo) {
+  static uint32_t before = 0;
+  const float fall = expf(-(float)constrain((int32_t)(now - before), 0, 500) / 140);
+  before = now;
+  const float phase = constrain((int32_t)(now - cue.beat_ms) / max(cue.period_ms, 1.0f), 0.0f, 1.0f);
+  const float kick  = cue.gone ? 0 : expf(-5 * phase), hat = expf(-6 * fabsf(phase - 0.5f));
+  const float made[BAND_COUNT] = {kick, 0.3f + 0.4f * kick, 0.45f, 0.2f + 0.6f * hat};
+  for (int i = 0; i < BAND_COUNT; i++) {
+    const float level = !cue.playing ? 0 : demo ? made[i] : s_music.beat.level[i];
+    s_levels[i] = max(level, s_levels[i] * fall);
+  }
+}
+
 static constexpr uint32_t kCueLostMs = 1500;  // without news the right eye listens for itself
 static constexpr uint32_t kAwakeMs   = 6000;  // after a touch
 static constexpr uint32_t kLeadMs    = 25;    // a picture is on its way to the display so long
@@ -155,6 +172,9 @@ static float speed_of(uint8_t fx, const DancePose& pose) {
     case FX_CAT_TUNNEL:       // these have a rush of their own
     case FX_TUNNEL:           // two frames per second fly past
       return pose.speed(0.3f, 1);
+    case FX_VORTEX:           // two pairs of tiles per second fly past
+      return pose.speed(0.3f, 1.1f);
+    case FX_HORIZON:
     case FX_HYPNO:
     case FX_KALEIDO:
     case FX_PLASMA:
@@ -173,17 +193,17 @@ void stage_tick(const EyeRuntime* eye) {
   static const DancePose k_still;
   static Dance           s_dance;
   const uint32_t         now = eye_sync_clock_ms();
-  DanceCue               cue;
+  uint32_t               unused;
+  DanceCue               cue = stage_cue(&unused);
   if (g_eye_side == EYE_SIDE_RIGHT && s_has_remote && millis() - s_remote_ms < kCueLostMs) {
     cue = s_remote;
   } else {
-    uint32_t unused;
-    cue     = stage_cue(&unused);
     s_error = 0;
   }
   if (settings().dance == DANCE_DEMO) cue = dance_demo(now + kLeadMs);
   s_heard = cue;
   if (settings().dance == DANCE_OFF) cue = {};  // as if there was no music
+  levels_tick(cue, now, settings().dance == DANCE_DEMO);
   const uint32_t touched = eye_gallery_touch_ms();
   const DancePose& pose = s_dance.update(now + kLeadMs, cue, touched && millis() - touched < kAwakeMs);
   clock_tick(now, speed_of(eye->fx, pose));
@@ -196,6 +216,7 @@ void stage_tick(const EyeRuntime* eye) {
 
 const DancePose& stage_pose(void) { return s_pose; }
 const DanceCue&  stage_heard(void) { return s_heard; }
+const float*     stage_levels(void) { return s_levels; }
 
 bool stage_real_eye(uint8_t fx) { return real_eye(fx); }
 

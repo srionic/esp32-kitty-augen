@@ -25,6 +25,11 @@ enum FxId : uint8_t {
   FX_DISCO_GRIN,
   FX_CAT_TUNNEL,
   FX_KITTIES,
+  FX_EQUALIZER,
+  FX_VORTEX,
+  FX_HORIZON,
+  FX_PING_PONG,
+  FX_SCOPE,
   FX_AURORA,
   FX_PLASMA,
   FX_DMT,
@@ -53,6 +58,10 @@ struct FxFrame {
   float    calm = 0;       // 0 .. 1: no kick for long
   float    hit = 0;        // 0 .. 1: light of a drop
   float    drop_s = 1e9f;  // seconds since the drop
+  float    force = 1;      // 0 .. 1: how much of a drop it is; less than 1 after a short gap
+  float    count = -1;     // 0 .. 32: beats since the 1 of the phrase; -1 = no music
+  float    groove = 0;     // 0 .. 1: there is a kick to move to
+  float    level[4] = {};  // bass to highs, 0 .. 1, see stage_levels()
 };
 
 /** Prepare one frame. Call before the lines of that frame. */

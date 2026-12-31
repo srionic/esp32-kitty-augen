@@ -144,6 +144,9 @@ const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
   pose_.may_blink = calm_ < 0.2f && !(strength_ > 0.5f && drop_age_ < 1.5f);
   pose_.calm = 0.45f * calm_ + 0.55f * sleepy_;
 
+  pose_.count  = cue.playing ? pos : -1;
+  pose_.groove = groove_;
+
   // --- Movement
   const float punch = strength_ * smooth(0, 0.06f, drop_age_) * expf(-drop_age_ / 0.45f);
   pose_.zoom  = 1 + pulse * (0.010f * onbeat + 0.025f * onbar) + 0.35f * punch;

@@ -93,6 +93,7 @@ static union {
   Spread::Node gaze[kGazeNodes];
   uint8_t  label[LOGO_SIZE][LOGO_SIZE];
   uint8_t  sticker[FX_SIZE][FX_SIZE];
+  uint8_t  heat[88][512];         // FX_HORIZON: [distance from the hole][angle]
   struct {
     uint8_t tile[KIT_FACES][KIT_TILE][KIT_TILE];  // pictures of the cats, material * 32 + step
     KitNode node[KIT_NODES][KIT_NODES];           // where on them the pixels of a grid lie
@@ -3298,6 +3299,540 @@ static inline uint16_t dive_px(const Px& p) {
   return 0;
 }
 
+// --- Eyes that dance to the count ------------------------------------------
+// What they do comes from the place in the phrase of 32 beats, which both eyes know: a push on
+// every beat, a figure every 4, 8 or 16 beats, tension in the last bar, and a drop of their own.
+// Without music the count goes on by itself, quietly and without the pushes.
+
+static struct {
+  float dt;       // seconds since the picture before
+  float pos;      // 0 .. 32
+  float phase;    // of the beat, 0 .. 1
+  float on;       // 0 .. 1: there is a kick
+  float kick;     // 0 .. 1: jumps up on the beat and fades
+  float one;      // the same, only on the 1 of a bar, and longer
+  float tension;  // 0 .. 1: rises over the last bar of a phrase, let go on the 1
+  uint32_t real;
+} s_beat;
+
+static void beat_begin(const FxFrame& f) {
+  auto& b = s_beat;
+  const int32_t passed = (int32_t)(f.real - b.real);
+  b.dt    = s_first || passed < 0 || passed > 500 ? 0.03f : passed / 1000.0f;
+  b.real  = f.real;
+  b.pos   = f.count >= 0 ? min(f.count, 31.999f) : 32 * cycle(f.real, 32 * 640);
+  b.phase = b.pos - floorf(b.pos);
+  b.on    = f.groove;
+  const float bar = fmodf(b.pos, 4);
+  b.kick  = b.on * smooth(0, 0.07f, b.phase) * expf(-4.5f * b.phase) * (1 - smooth(0.8f, 1, b.phase));
+  b.one   = b.on * smooth(0, 0.07f, bar) * expf(-1.8f * bar);
+  b.tension = b.on * (b.pos >= 28 ? smooth(28, 31.9f, b.pos) : 1 - smooth(0, 0.4f, b.pos));
+}
+
+// Counts up by 1 every so many beats. It moves within half a beat and arrives on the beat.
+static float arrive(int beats) {
+  const float n = s_beat.pos / beats, whole = floorf(n);
+  return whole + smooth(beats - 0.5f, beats, (n - whole) * beats);
+}
+// There and back again within a phrase: 0 .. top .. 0, for steps that go up to 2 * top.
+static float there_and_back(float step, float top) { return step <= top ? step : 2 * top - step; }
+
+// Follows a value exactly, but glides where it jumps: when the count is corrected or the music
+// starts. Both eyes end up at the same place. most: by so much it may change within one picture.
+// lap: the value starts over after so much, 0 = never.
+struct Glide {
+  float last, off;
+  float operator()(float to, float most, float lap = 0) {
+    const auto near = [lap](float d) { return lap > 0 ? d - lap * roundf(d / lap) : d; };
+    if (s_first) last = to, off = 0;
+    off *= expf(-s_beat.dt / 0.25f);
+    if (fabsf(near(to + off - last)) > most) off = near(last - to);
+    return last = to + off;
+  }
+};
+
+// 1 for most of the sec seconds after the drop, then back to 0. Weaker and shorter after a small one.
+static float blaze(const FxFrame& f, float sec) {
+  sec *= 0.4f + 0.6f * f.force;
+  return f.drop_s >= sec ? 0 : f.force * smooth(0, 0.06f, f.drop_s) * (1 - smooth(0.6f * sec, sec, f.drop_s));
+}
+// drop_turn() with fewer turns after a small drop, but whole multiples of step.
+static float drop_steps(const FxFrame& f, int steps, float step, float sec) {
+  return drop_turn(f, max(1, (int)lroundf(steps * f.force)) * step, sec);
+}
+
+// --- Equalizer iris ----------------------------------------------------------
+// The spectrum as rings of LEDs around the pupil: bass on one side, highs on the other, mirrored.
+//   beat      the bass bars shoot up, and the push runs on to the highs
+//   4 beats   the iris turns on by a quarter, for 16 beats one way, then back
+//   8 beats   the next colors
+//   last bar  everything fills up
+//   drop      all LEDs burn in neon, in rings that race outwards
+
+static constexpr int kEqBars = 24, kEqLeds = 10;
+static struct {
+  int32_t  turn;
+  int32_t  lit[kEqBars];   // LEDs that are on
+  int32_t  cap[kEqBars];   // the highest one of the last moments, stays a bit longer
+  uint16_t led[kEqLeds], off[kEqLeds], top[kEqLeds];
+  uint16_t ring;
+  int32_t  ring_r;
+  float    peak[kEqBars];
+  Glide    angle, color;
+} s_eq;
+
+static void equalizer_begin(const FxFrame& f) {
+  static constexpr float kBurstS = 3.6f;
+  auto& e = s_eq;
+  beat_begin(f);
+  const auto& b = s_beat;
+  const float burst = blaze(f, kBurstS), hit = min(1.0f, 1.5f * f.hit);
+  e.turn = (int32_t)(4096 * s_side * (e.angle(there_and_back(arrive(4), 4) / 4, 0.2f) + drop_steps(f, 2, 1, kBurstS)));
+
+  for (int i = 0; i < kEqBars; i++) {
+    const float x = i / (kEqBars - 1.0f), at = 3 * x;
+    const int   band = min(2, (int)at);
+    const float level = f.level[band] + (f.level[band + 1] - f.level[band]) * (at - band);
+    // Neighbors differ, as in a real spectrum, and change with every half beat.
+    const uint32_t half = (uint32_t)(2 * b.pos);
+    const float rough = 0.55f + 0.45f * rnd(half * 53 + i);
+    const float wave  = 0.20f + 0.08f * fsin(x * 1.5f - cycle(f.t, 3700)) + 0.06f * fsin(x * 2.5f + cycle(f.t, 5300));
+    const float push  = (x - 1.15f * b.phase) / 0.13f;
+    float high = wave + 0.50f * level * rough + 0.55f * b.kick * expf(-5 * x) +
+                 0.28f * b.on * (1 - 0.6f * b.phase) * expf(-push * push) + 0.30f * b.tension;
+    high = max(high, burst * 1.1f);
+    // LEDs fall one after the other, they do not jump.
+    static float shown[kEqBars];
+    if (s_first) shown[i] = high, e.peak[i] = 0;
+    shown[i]  = max(high, shown[i] - 3.2f * b.dt);
+    e.peak[i] = max(min(shown[i], 1.0f), e.peak[i] - 0.45f * b.dt);
+    e.lit[i]  = clampi((int32_t)lroundf(shown[i] * kEqLeds), 1, kEqLeds);
+    e.cap[i]  = max(e.lit[i], (int32_t)lroundf(e.peak[i] * kEqLeds)) - 1;
+  }
+
+  // From the pupil to the rim.
+  static const struct { float from, to; } k_hues[] = {{0.40f, -0.04f}, {0.50f, 0.90f}, {0.17f, -0.14f}, {0.74f, 0.46f}};
+  const float pal = e.color(arrive(8), 0.5f, 4), whole = floorf(pal);
+  const auto &p = k_hues[(int)whole & 3], &q = k_hues[((int)whole + 1) & 3];
+  const float run = drop_steps(f, 5, 1, kBurstS);
+  for (int i = 0; i < kEqLeds; i++) {
+    const float x = i / (kEqLeds - 1.0f);
+    const Color own  = mix(hsv(p.from + (p.to - p.from) * x, 1, 1), hsv(q.from + (q.to - q.from) * x, 1, 1), pal - whole);
+    const Color fire = mix(neon_wheel(0.12f * i - run), {1, 1, 1}, hit);
+    e.led[i] = rgb(mix(own, fire, burst));
+    e.off[i] = rgb(mix({0.055f, 0.035f, 0.11f}, fire, burst));
+    e.top[i] = rgb(mix(mix(own, {1, 1, 1}, 0.65f), fire, burst));
+  }
+  e.ring   = rgb(mix(mix(hsv(p.from, 0.9f, 0.8f), {1, 1, 1}, 0.8f * b.kick), {1, 1, 1}, burst));
+  e.ring_r = 226 + (int32_t)(34 * b.kick);
+}
+
+static inline uint16_t equalizer_px(const Px& p) {
+  const auto& e = s_eq;
+  if (p.r < 294) {
+    const int32_t d = abs(p.r - e.ring_r);
+    return d < 26 ? dim(e.ring, 32 - d * 32 / 26) : 0;
+  }
+  const int32_t led = (p.r - 294) * kEqLeds, n = led / 730;  // 730 / 1024 of the radius
+  if (n >= kEqLeds || led - n * 730 < 190) return 0;
+  const int32_t from_top = abs(((p.a + e.turn + 1024) & 4095) - 2048) * kEqBars;  // 2048 per bar
+  if (abs((from_top & 2047) - 1024) > 780) return 0;
+  const int32_t bar = min(from_top >> 11, (int32_t)kEqBars - 1);
+  return n < e.lit[bar] ? e.led[n] : n == e.cap[bar] ? e.top[n] : e.off[n];
+}
+
+// --- Alice vortex --------------------------------------------------------------
+// Down the rabbit hole: an endless twisted chessboard. The two eyes twist against each other.
+//   beat      a jolt forwards, and the hole opens
+//   8 beats   the twist swings to one side and back
+//   16 beats  it turns one way, then the other
+//   last bar  winds up, and springs back on the 1
+//   drop      a fall: the tiles smear into a neon spiral until it slows down again
+
+static constexpr int kVoRings = 512;
+static struct {
+  struct Ring {
+    int32_t  off;       // turned by so much, 4096 = one pair of tiles
+    int16_t  gain;      // how sharp the edges between the sectors are
+    int16_t  depth;     // -16 .. 16: kind of the ring, in between at its edges
+    int16_t  smear;     // added to it: 16 = no rings any more, only arms
+    uint16_t light, dark;
+  } ring[kVoRings];
+  Glide swing, turn, jolt, hue;
+} s_vo;
+
+static void vortex_begin(const FxFrame& f) {
+  static constexpr float kFallS = 3.8f;
+  static constexpr int   kPairs = 6, kLap = 56;  // tiles; the colors repeat after as many
+  auto& v = s_vo;
+  beat_begin(f);
+  const auto& b = s_beat;
+  const float fall = blaze(f, kFallS), hit = min(1.0f, 1.5f * f.hit);
+  const float jolt   = v.jolt(0.7f * b.on * (smooth(0, 0.45f, b.phase) - b.phase), 0.5f);
+  const float travel = kLap * cycle(f.t, kLap * 270) + jolt + drop_turn(f, f.force < 0.7f ? 0 : kLap, kFallS);
+  const float swing  = v.swing(0.5f * fsin(b.pos / 8), 0.25f) + 0.25f * b.one + 0.8f * b.tension + 2.4f * fall;
+  const float around = v.turn(there_and_back(b.pos / 16, 1) / 3, 0.1f) + drop_steps(f, 2, 0.5f, kFallS);
+  const float hole   = 0.07f + 0.05f * b.kick + 0.05f * b.one;
+  const float hue    = v.hue(there_and_back(arrive(8), 2) * 0.10f, 0.08f);
+  for (int i = 0; i < kVoRings; i++) {
+    auto& o = v.ring[i];
+    const float r = (i + 0.5f) / kVoRings, z = r + 0.14f;
+    const float at = 3.5f / z + travel;                      // in tiles
+    const float px = 3.5f / (z * z) / HALF;                  // tiles per pixel
+    const float in = at / 2 - floorf(at / 2);
+    const float tri = (in < 0.5f ? in : 1 - in) * 4 - 1;     // -1 .. 1 .. -1
+    o.depth = (int16_t)(16 * (1 - fall) * min(1.0f, max(-1.0f, tri / max(1.5f * px, 0.05f))));
+    o.smear = (int16_t)(16 * fall);
+    const float twist = swing * (1.15f - r) + 0.55f / (r + 0.35f);  // radians
+    o.off  = (int32_t)(s_side * 4096 * kPairs * (twist / (2 * kPi) + around));
+    o.gain = (int16_t)min(4096.0f, r * 1024 * 2.6f);
+    const float fog = smooth(hole, hole + 0.55f - 0.35f * fall, r) * (0.92f + 0.08f * b.kick);
+    const Color own = hsv(0.86f + at / kLap + hue, 0.92f, 0.92f);
+    o.light = rgb(mix({0, 0, 0}, mix(mix(own, {1, 0.2f, 0.7f}, fall), {1, 1, 1}, hit), fog));
+    o.dark  = rgb(mix({0, 0, 0}, mix(mix({0.01f, 0.12f, 0.16f}, {0.05f, 0.52f, 1}, fall), {1, 1, 0}, hit), fog));
+  }
+}
+
+static inline uint16_t vortex_px(const Px& p) {
+  const auto&   o  = s_vo.ring[p.r >> 1];
+  const int32_t ph = (p.a * 6 + o.off) & 4095;
+  const int32_t a  = clampi(((ph < 2048 ? ph : 4096 - ph) - 1024) * o.gain >> 14, -16, 16);
+  return mix(o.dark, o.light, 16 + clampi(a * (o.depth + o.smear) >> 4, -16, 16));
+}
+
+// --- Event horizon ---------------------------------------------------------------
+// A black hole with a glowing disk. The picture is made as heat in polar coordinates, distance from
+// the edge of the hole by angle, and a palette turns the heat into color.
+//   beat      the hole swells, the streaks get longer
+//   4 beats   a wave of light runs out through the disk on the 1
+//   8 beats   the disk tilts around once
+//   16 beats  from gold to violet and back
+//   last bar  everything falls inwards, and flies out again on the 1
+//   no kick   the hole eats nearly all of the disk
+//   drop      it collapses and explodes: a white-hot core, a shock front, whirling neon
+
+static constexpr int kHoRows = 88, kHoCols = 512, kHoStep = 12;  // a row is 12/1024 of the radius
+static struct {
+  int32_t  core;
+  int16_t  bend[256];   // rows per unit of distance, * 65536
+  uint16_t color[256];
+  Glide    tilt, hue;
+} s_ho;
+
+static void heat_up(int row, int col, int32_t heat) {
+  uint8_t& h = s_mem.heat[row][col & (kHoCols - 1)];
+  h = (uint8_t)min((int32_t)255, h + heat);
+}
+
+static void horizon_begin(const FxFrame& f) {
+  static constexpr float kNovaS = 4;
+  auto& h = s_ho;
+  beat_begin(f);
+  const auto& b = s_beat;
+  const float nova = blaze(f, kNovaS), hit = min(1.0f, 1.4f * f.hit);
+  const float gone = f.drop_s < kNovaS ? f.force * smooth(0, 0.05f, f.drop_s) * (1 - smooth(1.4f, 3.4f, f.drop_s)) : 0;
+  const float core = (410 + 52 * b.kick + 36 * b.tension + 250 * f.calm) * (1 - gone);
+  h.core = (int32_t)core;
+
+  // The disk is an ellipse around the round hole, brighter where it comes towards us.
+  const float tilt = h.tilt(b.pos / 16, 0.1f, 0.5f), flat = (0.24f + 0.10f * b.one) * (1 - 0.7f * nova);
+  uint8_t beam[256];
+  for (int i = 0; i < 256; i++) {
+    const float c = fcos(2 * (i / 256.0f - s_side * tilt));
+    h.bend[i] = (int16_t)(65536.0f / kHoStep * (1 - flat * c));
+    beam[i]   = (uint8_t)(200 + 55 * (1 - nova) * fcos(i / 256.0f - s_side * tilt));
+  }
+
+  // The ring of light at the edge, then the glow of the disk, the wave of a bar, the front of the drop.
+  const float bar = fmodf(b.pos, 4), wave = bar < 2 ? 60 + 440 * bar : -1000;
+  const float wave_light = 95 * b.on * (1 - smooth(0.8f, 2, bar)), front = 1500 * f.drop_s;
+  const float thin = 1 - 0.6f * f.calm;
+  for (int row = 0; row < kHoRows; row++) {
+    const float d = (row + 0.5f) * kHoStep, w = (d - wave) / 34, s = (d - front) / 110;
+    float heat = 235 * expf(-d / 26) + (78 + 30 * b.kick) * expf(-d / (175 * thin));
+    heat += wave_light * expf(-w * w);
+    if (nova > 0) heat += nova * (120 * expf(-d / 420) + 190 * expf(-d / 150)) + (front < 1300 ? 200 * f.force * expf(-s * s) : 0);
+    const int32_t v = (int32_t)min(255.0f, heat);
+    for (int i = 0; i < kHoCols; i++) s_mem.heat[row][i] = (uint8_t)(v * beam[i >> 1] >> 8);
+  }
+
+  // Streaks: inside they are faster, a head with a tail that spirals outwards.
+  const float pull = 1 - 0.45f * b.tension;
+  for (int i = 0; i < 22; i++) {
+    const float orbit = 0.08f + 0.92f * ((i * 7 % 22) + 0.5f * rnd(i + 40)) / 22;
+    const float d     = (30 + 430 * orbit * (1 + 0.35f * nova)) * pull * thin;
+    const int   head  = (int)(kHoCols * (rnd(i + 70) + drop_steps(f, 6 - (int)(3 * orbit), 1, kNovaS))) + (turn(f.t, 2600 + (int)(5200 * orbit)) >> 3);
+    const int   length = (int)((70 + 90 * rnd(i + 11)) * (1 + 0.5f * b.kick) + 260 * nova);
+    const float light = (95 + 75 * rnd(i + 23)) * (1 + 0.35f * b.kick) * (1 - 0.45f * nova);
+    for (int j = 0; j < length; j++) {
+      const float   at   = (d + 0.12f * j) / kHoStep;
+      const int     row  = (int)at;
+      const float   tail = 1 - (float)j / length, part = at - row;
+      const int32_t heat = (int32_t)(light * tail * min(1.0f, j / 4.0f));
+      if (row + 2 >= kHoRows || row < 0) break;
+      const int col = s_side * (head - j);
+      heat_up(row, col, (int32_t)(heat * (1 - part)));
+      heat_up(row + 1, col, heat);
+      heat_up(row + 2, col, (int32_t)(heat * part));
+    }
+  }
+
+  // Black, deep, full color, hot, white.
+  static const Color k_gold[] = {{0, 0, 0}, {0.42f, 0.02f, 0.05f}, {1, 0.33f, 0}, {1, 0.80f, 0.30f}, {1, 1, 0.95f}};
+  static const Color k_violet[] = {{0, 0, 0}, {0.16f, 0, 0.45f}, {0.80f, 0.10f, 1}, {1, 0.60f, 0.95f}, {1, 1, 1}};
+  static const Color k_nova[] = {{0.10f, 0, 0.30f}, {0.10f, 0.25f, 1}, {1, 0.15f, 0.80f}, {1, 0.75f, 0.85f}, {1, 1, 1}};
+  const float violet = f.count < 0 ? 0 : there_and_back(arrive(16), 1), part = h.hue(violet, 0.5f);
+  for (int i = 0; i < 256; i++) {
+    const float at = i / 64.0f, in = at - (int)at;
+    const int   k = (int)at;
+    const auto  pick = [&](const Color* c) { return mix(c[k], c[min(k + 1, 4)], in); };
+    h.color[i] = rgb(mix(mix(mix(pick(k_gold), pick(k_violet), part), pick(k_nova), nova), {1, 1, 1}, hit * min(1.0f, 0.15f + 0.4f * at)));
+  }
+}
+
+static inline uint16_t horizon_px(const Px& p) {
+  const auto&   h = s_ho;
+  const int32_t d = p.r - h.core;
+  if (d < 0) return 0;
+  const int32_t row = d * h.bend[p.a >> 4] >> 16;
+  return h.color[row < kHoRows ? s_mem.heat[row][p.a >> 3] : 0];
+}
+
+// --- Ping pong -------------------------------------------------------------------
+// Light that jumps from eye to eye: both on the 1 of a bar, then left, right, left, in the next
+// bar right, left, right.
+//   8 beats   the next shape in the flash
+//   last bar  the ring closes in
+//   no music  a glowing ball goes to and fro between the eyes
+//   drop      both stay lit: neon rings race out of them, then the game starts again
+//
+// One flash per beat over both eyes together. The detector stops at 152 beats per minute and
+// kPingPauseMs holds in any case, so that is always less than three per second.
+
+static constexpr uint32_t kPingPauseMs = 350;
+static struct {
+  uint16_t glow[256];    // of the flash or of the rings, by the distance
+  uint16_t shape;        // color of rays and ring
+  int32_t  light;        // of the flash, 0 .. 32
+  int32_t  ring, wide;
+  int32_t  rays, turn;   // number, angle
+  uint16_t rest;         // the ring between the flashes
+  int32_t  rest_r;
+  int32_t  ball_x, ball; // place, light 0 .. 32
+  int      beat;         // the last one that was seen
+  int      lit;          // the beat of the latest flash
+  uint32_t lit_ms;
+} s_pi;
+
+// Does this eye flash on that beat of the phrase?
+static bool ping_mine(int beat) {
+  const int in = beat & 3, bar = beat >> 2;
+  return in == 0 || ((in + bar) & 1) == (s_side < 0 ? 1 : 0);
+}
+
+static void ping_begin(const FxFrame& f) {
+  static constexpr float kRallyS = 3.6f;
+  auto& g = s_pi;
+  beat_begin(f);
+  const auto& b = s_beat;
+  if (s_first) g.beat = -1, g.lit_ms = f.real - 10000;
+  const int beat = (int)b.pos;
+  // Both eyes count every flash, also those of the other one.
+  if (beat != g.beat && f.count >= 0 && b.on > 0.25f && b.phase < 0.4f && f.real - g.lit_ms >= kPingPauseMs) {
+    g.lit    = beat;
+    g.lit_ms = f.real;
+  }
+  g.beat = beat;
+  const float age = (f.real - g.lit_ms) / 1000.0f, left = max(0.0f, 1 - age / 0.24f);
+  const float rally = blaze(f, kRallyS), hit = min(1.0f, 1.5f * f.hit);
+  const float flash = ping_mine(g.lit) ? left * left * (3 - 2 * left) * (1 - rally) : 0;
+  const bool  both  = (g.lit & 3) == 0;
+  const Color pink = {1, 0.11f, 0.97f}, cyan = {0, 0.96f, 1}, white = {1, 1, 1};
+  const Color mine = s_side < 0 ? pink : cyan;
+
+  const float run = drop_steps(f, 9, 1, kRallyS);
+  for (int i = 0; i < 256; i++) {
+    const float r = i / 256.0f;
+    const Color lamp = mix(white, both ? mix(mine, white, 0.75f) : mine, smooth(0.05f, 0.45f, r));
+    Color c = mix({0, 0, 0}, lamp, flash * (1 - 0.85f * smooth(0.45f, 1, r)));
+    if (rally > 0) {
+      // Pink and azure are about equally bright, so the rings do not flicker.
+      const float wave = 0.5f + 0.5f * fsin(3.2f * sqrtf(r) - run);
+      const Color ring = mix({1, 0.2f, 0.7f}, {0.05f, 0.52f, 1}, smooth(0.25f, 0.75f, s_side < 0 ? wave : 1 - wave));
+      c = mix(c, mix(ring, white, max(hit, 1 - smooth(0.02f, 0.16f, r))), rally);
+    }
+    g.glow[i] = rgb(c);
+  }
+  static const uint8_t k_rays[] = {4, 8, 6, 12};
+  g.light = (int32_t)(32 * flash);
+  g.shape = 0xFFFF;
+  g.ring  = (int32_t)(1024 * (0.32f + 0.62f * smooth(0, 0.22f, age)));
+  g.wide  = 14 + (int32_t)(26 * flash);
+  g.rays  = k_rays[(g.lit >> 3) & 3];
+  g.turn  = s_side * (g.lit & 7) * 512;
+  // At rest.
+  const float idle = 1 - b.on;
+  g.rest   = rgb(mix({0, 0, 0}, mine, 0.16f + 0.10f * idle));
+  g.rest_r = (int32_t)(1024 * (0.86f - 0.45f * b.tension + 0.02f * fsin(cycle(f.t, 3000)) * idle));
+  // -1 .. 1 over both eyes; each one shows its half.
+  const float way = cycle(f.t, 3800), x = 1.72f * (fabsf(4 * way - 2) - 1);
+  g.ball_x = (int32_t)(240 * (x - s_side));
+  g.ball   = (int32_t)(32 * idle * (1 - rally));
+}
+
+static inline uint16_t ping_px(const Px& p) {
+  const auto&    g = s_pi;
+  const uint16_t c = g.glow[p.r >> 2];
+  if (g.light) {
+    const int32_t sector = 4096 / g.rays;
+    const int32_t off = abs(((p.a + g.turn + sector / 2) & 4095) % sector - sector / 2) * p.r >> 9;  // from the ray
+    const int32_t d = min(off - 2, abs(p.r - g.ring) - g.wide);
+    if (d < 12 && p.r < 1000) return d <= 0 ? mix(c, g.shape, g.light) : mix(c, g.shape, g.light * (12 - d) / 12);
+    return c;
+  }
+  if (g.ball) {
+    const int32_t dx = p.x - g.ball_x, d2 = dx * dx + p.y * p.y;
+    if (d2 < 72 * 72) {
+      const int32_t near = 32 - d2 * 32 / (72 * 72);
+      const uint32_t light = (uint32_t)(g.ball * (d2 < 30 * 30 ? 32 : near * near >> 6) >> 5);
+      return dim(d2 < 30 * 30 ? 0xFFFF : g.rest, light) | (d2 < 30 * 30 ? 0 : dim(rgb(255, 200, 255), light));
+    }
+  }
+  const int32_t d = abs(p.r - g.rest_r);
+  return d < 12 ? c | dim(g.rest, 32 - d * 32 / 12) : c;
+}
+
+// --- Oscilloscope -------------------------------------------------------------------
+// A line of phosphor through the eye, with an echo. The bands bend it.
+//   beat      it kicks out as far as it can, a wave that runs from the middle to both ends
+//   8 beats   the next figure: level, tilted, doubled and mirrored, tilted the other way
+//   16 beats  from green to cyan and back
+//   last bar  it trembles more and more
+//   drop      it bursts into five neon lines that fill the eye and find together again
+
+static constexpr int kScTraces = 5, kScCols = 480;
+static struct {
+  struct Point {
+    int16_t from, to;   // the line within this column, 1/4 of a unit
+    int16_t thin;       // * 256: turns the distance in y into the one from the line
+  } line[kScTraces][kScCols];
+  uint16_t glow[kScTraces][64];
+  int      count;
+  int32_t  cs, sn;
+  uint16_t grid, back;
+  Glide    tilt, twin, hue;
+} s_sc;
+
+// Height of the line, -1 .. 1, at u = -1 .. 1.
+static float scope_wave(const FxFrame& f, float u, float slow, float fast, float ago, float wild) {
+  const auto& b = s_beat;
+  const float win = 1 - u * u;
+  float y = (0.05f + 0.10f * f.level[0]) * fsin(0.7f * u + slow) + (0.02f + 0.11f * f.level[1]) * fsin(1.7f * u - fast) +
+            0.09f * f.level[2] * fsin(3.6f * u + 2 * slow) + 0.05f * f.level[3] * fsin(8.5f * u - 3 * fast) +
+            0.17f * b.tension * fsin(5.5f * u + 4 * fast) + 0.34f * wild * fsin(1.5f * u + fast);
+  const float phase = b.phase - ago;
+  if (b.on > 0.01f && phase > 0) {
+    const int   beat = (int)b.pos;
+    const float high = ((beat & 3) == 0 ? 1.5f : 1.1f) * (1 - 0.75f * wild) * b.on * smooth(0, 0.05f, phase) * expf(-3.6f * phase);
+    const float off  = (fabsf(u) - 0.75f * phase) / 0.24f;
+    y += high * (beat & 1 ? -1 : 1) * fcos(3.1f * u) * expf(-off * off);
+  }
+  y *= win;
+  return 1.1f * y / sqrtf(1 + y * y * 0.6f);  // stays on the display
+}
+
+static void scope_line(int n, const float* y) {
+  float before = y[0];
+  for (int i = 0; i < kScCols; i++) {
+    const float at = y[i], slope = at - before;
+    auto& q = s_sc.line[n][i];
+    q.from = (int16_t)(4 * min(at, before));
+    q.to   = (int16_t)(4 * max(at, before));
+    q.thin = (int16_t)(256 / sqrtf(1 + slope * slope));
+    before = at;
+  }
+}
+
+static void scope_begin(const FxFrame& f) {
+  static constexpr float kBurstS = 3.8f;
+  auto& s = s_sc;
+  beat_begin(f);
+  const auto& b = s_beat;
+  const float burst = blaze(f, kBurstS), hit = min(1.0f, 1.4f * f.hit);
+  static const float k_tilt[] = {0, 1, 0, -1}, k_twin[] = {0, 0, 1, 0};
+  const float step = arrive(8), part = step - floorf(step);
+  const int   now = (int)step & 3, next = (now + 1) & 3;
+  const bool  music = f.count >= 0;
+  const float tilt = s.tilt(music ? k_tilt[now] + (k_tilt[next] - k_tilt[now]) * part : 0, 0.5f) * 0.085f +
+                     drop_steps(f, 1, 0.5f, kBurstS);
+  const float twin = s.twin(music ? k_twin[now] + (k_twin[next] - k_twin[now]) * part : 0, 0.5f);
+  s.cs = (int32_t)(1024 * fcos(tilt * s_side));
+  s.sn = (int32_t)(1024 * fsin(tilt * s_side));
+
+  const float slow = cycle(f.t, 2900), fast = cycle(f.t, 1300);
+  const float wild = burst * (0.6f + 0.4f * expf(-3 * b.phase));
+  float line[kScCols], echo[kScCols];
+  s.count = burst > 0 ? kScTraces : 2;
+  for (int i = 0; i < kScCols; i++) {
+    const float u = s_side * (i - (kScCols - 1) / 2.0f) / (kScCols / 2);
+    line[i] = 200 * scope_wave(f, u, slow, fast, 0, wild);
+    // The second line is the echo of the first one, or its reflection.
+    const float late = 200 * scope_wave(f, u, slow - 0.05f, fast - 0.11f, 0.11f, wild);
+    echo[i] = late + (-line[i] - late) * twin;
+  }
+  scope_line(0, line);
+  scope_line(1, echo);
+  if (burst > 0) {
+    float y[kScCols];
+    for (int n = 0; n < kScTraces; n++) {
+      // Two come from the pair above, all five spread out and flow back to the middle.
+      const float place = 82 * (n == 0 ? 0 : n == 1 ? -1 : n == 2 ? 1 : n == 3 ? -2 : 2) * burst;
+      for (int i = 0; i < kScCols; i++) {
+        const float u = (i - (kScCols - 1) / 2.0f) / (kScCols / 2);
+        y[i] = (n == 1 ? echo[i] : n & 1 ? -line[i] : line[i]) + place * sqrtf(max(0.0f, 1 - u * u));
+      }
+      scope_line(n, y);
+    }
+  }
+
+  const float hue = 0.42f + 0.10f * s.hue(music ? there_and_back(arrive(16), 1) : 0, 0.5f);
+  for (int n = 0; n < kScTraces; n++) {
+    const float own  = n == 0 ? 1 : n == 1 ? 0.30f + 0.70f * max(twin, burst) : burst;
+    const Color tone = mix(hsv(hue, 1, 1), neon_wheel(n * 0.2f + cycle(f.real, 2000)), burst);
+    const float wide = 5 + 4 * b.kick + burst;           // half the line, in units
+    for (int i = 0; i < 64; i++) {
+      const float d     = i * 0.75f;                         // units
+      const float body  = 1 - smooth(wide * 0.55f, wide, d), halo = 0.38f * expf(-d / (11 + 6 * burst)) * (1 - i / 63.0f);
+      const float white = n == 1 && twin < 0.5f && burst < 0.5f ? 0 : 0.85f * (1 - 0.7f * burst) * (1 - smooth(0, wide * 0.6f, d));
+      s.glow[n][i] = rgb(mix({0, 0, 0}, mix(tone, {1, 1, 1}, white), own * max(body, halo)));
+    }
+  }
+  s.back = rgb(mix(mix({0, 0, 0}, {0.16f, 0.03f, 0.42f}, burst), {1, 0.95f, 1}, 0.9f * hit));
+  s.grid = rgb(mix(mix({0, 0, 0}, hsv(hue, 1, 1), 0.15f + 0.12f * b.one), {1, 1, 1}, 0.6f * max(hit, 0.3f * burst)));
+}
+
+static inline uint16_t scope_px(const Px& p) {
+  const auto&   s = s_sc;
+  const int32_t x = clampi(((p.x * s.cs + p.y * s.sn) >> 10) + kScCols / 2, 0, kScCols - 1);
+  const int32_t y = (p.y * s.cs - p.x * s.sn) >> 8;  // 1/4 units
+  uint16_t c = s.back;
+  // The rim, the cross and its marks.
+  const int32_t ax = abs(p.x), ay = abs(p.y), low = min(ax, ay), high = max(ax, ay);
+  if (abs(p.r - 930) < 7 || low == 1 || (low < 10 && high % 40 < 2)) c = s.grid;
+  int32_t best = 64, line = 0;
+  for (int n = 0; n < s.count; n++) {
+    const auto&   q = s.line[n][x];
+    const int32_t d = max(max(q.from - y, y - q.to), (int32_t)0) * q.thin >> 8;
+    // Units / 0.75 as in s.glow.
+    if (d / 3 < best) best = d / 3, line = n;
+  }
+  if (best >= 64) return c;
+  const uint16_t g = s.glow[line][best];
+  // Light adds up.
+  const uint32_t r = (c >> 11) + (g >> 11), gr = ((c >> 5) & 63) + ((g >> 5) & 63), bl = (c & 31) + (g & 31);
+  return (uint16_t)(min(r, 31u) << 11 | min(gr, 63u) << 5 | min(bl, 31u));
+}
+
 // --- Lines -----------------------------------------------------------------
 
 static uint8_t s_fx = FX_NONE;
@@ -3382,6 +3917,11 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
     case FX_DISCO_GRIN: maw_begin(f);  break;
     case FX_CAT_TUNNEL: dive_begin(f); break;
     case FX_KITTIES: kitties_begin(f); break;
+    case FX_EQUALIZER: equalizer_begin(f); break;
+    case FX_VORTEX:  vortex_begin(f);  break;
+    case FX_HORIZON: horizon_begin(f); break;
+    case FX_PING_PONG: ping_begin(f);  break;
+    case FX_SCOPE:   scope_begin(f);   break;
     case FX_PLASMA:
     case FX_DMT:
     case FX_STORM:
@@ -3452,8 +3992,13 @@ static const Design k_designs[] = {
     {maw_column, maw_row},
     FX_PIXEL(dive_px),
     {kitties_column, kitties_row},
+    FX_PIXEL(equalizer_px),
+    FX_PIXEL(vortex_px),
+    FX_PIXEL(horizon_px),
+    FX_PIXEL(ping_px),
+    FX_PIXEL(scope_px),
 };
-static_assert(sizeof(k_designs) / sizeof(k_designs[0]) == FX_KITTIES + 1, "one entry per FxId");
+static_assert(sizeof(k_designs) / sizeof(k_designs[0]) == FX_SCOPE + 1, "one entry per FxId");
 
 uint32_t fx_block_lines(uint8_t fx) {
   return fx == FX_AURORA || fx == FX_PLASMA || fx == FX_STORM ? RENDER_STRIP_LINES : 1;

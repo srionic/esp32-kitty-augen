@@ -45,6 +45,8 @@ struct DancePose {
   float flash = 0;        // 0 .. 1, the light of a drop
   float drop_s = 1e9f;    // seconds since the latest drop
   float swing = 1, rush = 0;  // for speed()
+  float count = -1;       // 0 .. 32: beats since the 1 of the phrase, goes on without a kick; -1 = no music
+  float groove = 0;       // 0 .. 1: there is a kick to move to
 
   /** Speed of the movement of the computed designs. slowest: when it is all calm. */
   float speed(float slowest, float fastest) const {
