@@ -289,8 +289,8 @@ static void burstColor(const float own[3], float turn, float out[3]) {
   }
 }
 
-// Returns the size of the pupil for this frame.
-static float startBurst(float age, float pupil) {
+// Returns the size of the pupil for this frame. force: 0 .. 1, see DancePose.
+static float startBurst(float age, float force, float pupil) {
   static constexpr float kBurstS = 3;
   s_burst.on = age < kBurstS && g_eye->iris && g_eye->full_disc && g_eye->iris_map_height <= 128;
   if (!s_burst.on) return pupil;
@@ -308,11 +308,11 @@ static float startBurst(float age, float pupil) {
       own[2] += (p & 31) / 31.0f;
     }
   }
-  const float fade  = smoothTo(0.03f, 0.12f, age) * (1 - smoothTo(1.4f, kBurstS, age));
+  const float fade  = force * smoothTo(0.03f, 0.12f, age) * (1 - smoothTo(1.4f, kBurstS, age));
   const float left  = 1 - age / kBurstS;
   const float way   = 1 - left * left * left;           // fast, then slower and slower
   const float front = rows * (1 - (age - 0.05f) / 0.35f);  // the rim is 0
-  s_burst.turn      = (uint32_t)(int32_t)(512 * 2 * way * (g_eye_side == EYE_SIDE_LEFT ? 1 : -1)) & 511;
+  s_burst.turn      = (uint32_t)(int32_t)(512 * (force < 0.75f ? 1 : 2) * way * (g_eye_side == EYE_SIDE_LEFT ? 1 : -1)) & 511;
   float a[3], b[3];
   burstColor(own, 0, a);
   // Green goes with turquoise and blue, yellow and red with pink.
@@ -331,8 +331,8 @@ static float startBurst(float age, float pupil) {
     s_burst.g[d]    = c(1, 63) << 5;
   }
   // The pupil snaps shut, then it bursts wide open.
-  const float shut = smoothTo(0, 0.05f, age) * (1 - smoothTo(0.07f, 0.2f, age));
-  const float wide = smoothTo(0.07f, 0.2f, age) * (1 - smoothTo(0.9f, kBurstS, age));
+  const float shut = force * smoothTo(0, 0.05f, age) * (1 - smoothTo(0.07f, 0.2f, age));
+  const float wide = force * smoothTo(0.07f, 0.2f, age) * (1 - smoothTo(0.9f, kBurstS, age));
   pupil += (g_eye->iris_min - 4 - pupil) * shut;
   return pupil + (g_eye->iris_max + 2 - pupil) * wide;
 }
@@ -711,6 +711,7 @@ static void frame(uint16_t iScale) {
     f.calm   = dance.calm;
     f.hit    = dance.flash;
     f.drop_s = dance.drop_s;
+    f.force  = dance.force;
     f.count  = dance.count;
     f.groove = dance.groove;
     memcpy(f.level, stage_levels(), sizeof f.level);
@@ -749,7 +750,7 @@ static void frame(uint16_t iScale) {
     iScale = iScale + (int32_t)(((gaze.pupil < 0 ? narrow : wide) - (int32_t)iScale) * min(1.0f, fabsf(gaze.pupil)));
   }
 
-  iScale = (uint16_t)lroundf(startBurst(dance.drop_s, iScale));
+  iScale = (uint16_t)lroundf(startBurst(dance.drop_s, dance.force, iScale));
 
   static uint8_t uThreshold = 128;
   uint8_t        lThreshold, n;

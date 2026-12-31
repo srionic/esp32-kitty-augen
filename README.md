@@ -275,8 +275,8 @@ All eyes except `bpm` follow what the microphones hear (`dance.cpp`). Without mu
 | The 1 of every bar | A stronger pulse, computed designs move on faster for a moment, and the gaze goes to its next place, where it stays for the bar |
 | Bars 4 and 8 of the phrase | A step on each of the four beats: once around; left, right, middle, eyes shut. They open on the 1. Every second phrase is mirrored |
 | No kick | The pulse stops after three beats. Then everything gets slower and darker, a little at first, a lot from 16 beats on. A touch ends that for six seconds |
-| Kick back after 6 to 13 beats | Back to normal, with a small push |
-| **Drop:** kick back after 14 beats or more | Lights up once, zooms in and moves strongly, each style in its own way; strong pulses for eight beats |
+| Kick back after 3 to 13 beats | A small drop: the same as below, but less of it, the more the longer the kick was missing (20 % after 3 beats, 50 % after 8, 80 % after 13) |
+| **Drop:** kick back after 14 beats or more | Lights up once, zooms in and moves strongly, each style in its own way; strong pulses for eight beats. This is the most there is |
 
 **Real eyes** (photorealistic, `glitch_almond`, `dragon_awakening`) also look sleepy without a kick: the lids sink to about two thirds, they never close, not even to blink. The other styles have no lids.
 
@@ -316,6 +316,8 @@ Five styles know where they are in the phrase of 32 beats (`FxFrame::count`), so
 | `ping_pong` | One flash | Both eyes on the 1, then left, right, left; in the next bar right, left, right | Next shape | | Both stay lit, neon rings race out of them |
 | `scope` | A wave kicks out from the middle | Strongest on the 1 | Level, tilted, doubled and mirrored, tilted the other way | Green, then cyan | Bursts into five neon lines that find together again |
 
+After a small drop they do less of the same; in `alice_vortex` the tiles then stay and only glow in neon.
+
 In the last bar of a phrase all of them build up tension and let go on the 1. `make -C sim beats` starts the simulator in the demo, on `scope`; `←` shows the others.
 
 `ping_pong` is the one style that gets brighter on the beat. That is one flash per beat for both eyes together, at most 2.5 per second at 152 BPM, the fastest tempo that is recognized, and never two within 350 ms.
@@ -324,13 +326,15 @@ The level of the bands (`stage_levels()`) comes from each eye's own microphones:
 
 All others, and most of these too, get their own colors as neon at the drop: brighter, and white where there is no more room (`stage_line()`).
 
+**Small drops** (`Dance::force_of()`, `FxFrame::force`) turn less far, light up less and swell less. `disco` and `tunnel` show all of their neon, but not for as long, because half the neon would flicker. `acid`, `disco_grin` and `sticker` do not whirl around several times: the first two swing out and back, the sticker turns once and has no strobe. A small one within five seconds after another drop only gives the zoom and the stronger pulses. A gap below three beats is not noticed.
+
 Until the 1 of the phrase is known (about a minute), the gaze only goes from side to side, bar by bar.
 
 **The left eye leads.** It sends the beat, the missing kick, the drop and the clock of the designs (`EYE_SYNC_TYPE_MUSIC`), so both eyes do the same. If the right eye hears nothing from it for 1.5 s, it uses its own microphones.
 
-**Flash limit:** a drop lights up once, and not again within five seconds. Some designs would flash too often if they sped up at a drop, so `speed_of()` in `stage.cpp` holds them back. `make -C sim check-dance` renders every eye through eight drops, counts the changes of light and fails above three flashes per second. Run it after every change to a design or to the choreography; it takes about two minutes.
+**Flash limit:** a drop, small or not, lights up once, and not again within five seconds. Some designs would flash too often if they sped up at a drop, so `speed_of()` in `stage.cpp` holds them back. `make -C sim check-dance` renders every eye through eight drops and seven small ones each after 4 and 8 beats, counts the changes of light and fails above three flashes per second. Run it after every change to a design or to the choreography; it takes about three minutes.
 
-`BEAT-MODUS` in the [settings menu](#settings-menu) switches all this off and on, `EYE_MUSIC_DANCE` in `config.h` sets how it starts. **Demo without music:** set `BEAT-MODUS` to `DEMO`, send `d` over serial, or run `make -C sim demo`. `MUSIC_DANCE 0` leaves the code out. In the simulator, `b` starts a full break and `d` makes a drop, both at once, `k` switches the kick off and on, `m` skips to the next pause or drop. Not yet tried on a board.
+`BEAT-MODUS` in the [settings menu](#settings-menu) switches all this off and on, `EYE_MUSIC_DANCE` in `config.h` sets how it starts. **Demo without music:** set `BEAT-MODUS` to `DEMO`, send `d` over serial, or run `make -C sim demo`. `MUSIC_DANCE 0` leaves the code out. In the simulator, `b` starts a full break and `d` makes a drop, both at once, `k` switches the kick off and on, `m` skips to the next pause (4, 8 or 32 beats) or its end. Not yet tried on a board.
 
 ### Computed eyes
 

@@ -58,13 +58,20 @@ DanceCue dance_demo(uint32_t t) {
   return cue;
 }
 
+float Dance::force_of(int beats) {
+  if (beats < FILL_BEATS) return 0;
+  if (beats >= DROP_BEATS) return 1;
+  return 0.2f + 0.6f * (beats - FILL_BEATS) / (DROP_BEATS - 1 - FILL_BEATS);
+}
+
 const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
   // The clock may jump when the boards find each other.
   const int32_t passed = (int32_t)(t - t_);
   const float   dt     = !started_ || passed < 0 || passed > 1000 ? 0.03f : passed / 1000.0f;
   t_ = t;
 
-  // --- Drop
+  // --- Drop, or a small one after a short gap
+  push_age_ += dt;
   // Both boards hear the same one at slightly different times; that is no second drop.
   if (cue.drop && (!dropped_ || abs((int32_t)(cue.drop_ms - drop_ms_)) > 2000)) {
     const int32_t age = (int32_t)(t - cue.drop_ms);
@@ -72,15 +79,19 @@ const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
     dropped_  = true;
     drop_ms_  = cue.drop_ms;
     // A little for a fill, a lot after a break.
-    const bool big = cue.drop >= DROP_BEATS;
-    strength_ = late || cue.drop < 6 ? 0 : big ? 0.75f + 0.25f * smooth(16, 32, cue.drop) : 0.25f;
+    const float force = late ? 0 : force_of(cue.drop);
+    strength_ = force * (0.75f + 0.25f * smooth(16, 32, cue.drop));
     drop_age_ = age > 0 ? age / 1000.0f : 0;
-    if (big && !late && (!flashed_ || t - flash_ms_ >= FLASH_PAUSE_MS)) {
-      flashed_  = true;
-      flash_ms_ = t;
-      lit_      = true;
-    } else {
-      lit_ = false;
+    // The designs are still busy with the last one for some seconds. Only a real drop cuts in.
+    if (force >= 1 || (force > 0 && push_age_ * 1000 >= FLASH_PAUSE_MS)) {
+      force_    = force;
+      push_age_ = drop_age_;
+      lit_      = !flashed_ || t - flash_ms_ >= FLASH_PAUSE_MS;
+      if (lit_) {
+        flashed_  = true;
+        flash_ms_ = t;
+        light_    = strength_;
+      }
     }
   } else {
     if (!cue.drop) dropped_ = false;
@@ -104,7 +115,7 @@ const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
   const bool  back      = drop_age_ < 1 && !cue.gone;
   const float calm_to   = awake ? 0 : smooth(2, 12, gone);
   const float sleepy_to  = awake ? 0 : smooth(SLEEPY_BEATS - 1, SLEEPY_BEATS + 4, gone);
-  const float wake_s    = back ? (strength_ > 0.5f ? 0.05f : 0.2f) : 1.0f;
+  const float wake_s    = back ? 0.2f - 0.15f * (strength_ > 0 ? force_of(cue.drop) : 0) : 1.0f;
   glide(calm_, calm_to, dt, calm_to > calm_ ? 0.5f : wake_s);
   glide(sleepy_, sleepy_to, dt, sleepy_to > sleepy_ ? 0.4f : wake_s);
   const bool on = cue.playing && !cue.gone;
@@ -123,7 +134,7 @@ const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
   const Look  to   = look_at(beat + 1, cue.known, cue.phrase + (beat == 31));
   const float way  = smooth(0.65f, 1, phase);
   const float sway = 0.05f * sinf(PI2 / 4 * pos);
-  const float hold = strength_ > 0.5f ? 1 - smooth(1.2f, 2, drop_age_) : 0;  // stares at the drop
+  const float hold = force_ * (1 - smooth(1.2f, 2, push_age_));  // stares at the drop
   const float x    = (from.x + (to.x - from.x) * way + sway) * groove_ * (1 - hold);
   const float y    = (from.y + (to.y - from.y) * way) * groove_ * (1 - hold);
   glide(pose_.x, x, dt, on ? 0.04f : 0.4f);
@@ -132,7 +143,7 @@ const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
   glide(pose_.follow, cue.playing ? 1 : 0, dt, 0.8f);
 
   // --- Pupil, lids, light
-  const float wide  = strength_ > 0.5f ? 1 - smooth(1, 3, drop_age_) : 0;
+  const float wide  = force_ * (1 - smooth(1, 3, push_age_));
   const float pupil = 0.4f + pulse * (0.07f * onbeat + 0.28f * onbar) - 0.2f * calm_ + 0.6f * wide;
   glide(pose_.pupil, clamp(pupil, 0, 1), dt, 0.03f);
   // Closes the eyes for the last beat of a phrase and opens them on the 1.
@@ -141,7 +152,7 @@ const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
   pose_.blink = 1 - smooth(0.7f, 1, groove_) * shut;
   pose_.lids  = 1 - 0.15f * calm_ - (0.23f - 0.06f * breath) * sleepy_;
   // Some designs blink on their own clock, which is slow now: they would stay shut for seconds.
-  pose_.may_blink = calm_ < 0.2f && !(strength_ > 0.5f && drop_age_ < 1.5f);
+  pose_.may_blink = calm_ < 0.2f && !(force_ > 0 && push_age_ < 1.5f);
   pose_.calm = 0.45f * calm_ + 0.55f * sleepy_;
 
   pose_.count  = cue.playing ? pos : -1;
@@ -152,20 +163,21 @@ const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
   pose_.zoom  = 1 + pulse * (0.010f * onbeat + 0.025f * onbar) + 0.35f * punch;
   pose_.swing = 1 + 0.35f * groove_ * onbar;
   pose_.rush  = 1.8f * strength_ * expf(-drop_age_ / 1.2f);
-  pose_.drop_s = strength_ > 0.5f ? drop_age_ : 1e9f;
+  pose_.drop_s = force_ > 0 ? push_age_ : 1e9f;
+  pose_.force  = force_;
 
   // --- Lights up once
   pose_.flash = 0;
   if (lit_) {
     const float age = (int32_t)(t - flash_ms_) / 1000.0f;
-    pose_.flash = strength_ * smooth(0, 0.05f, age) * expf(-age / 0.4f) * (1 - smooth(0.6f, 1.1f, age));
+    pose_.flash = light_ * smooth(0, 0.05f, age) * expf(-age / 0.4f) * (1 - smooth(0.6f, 1.1f, age));
     if (age > 2 || age < 0) lit_ = false;
   }
 
   // Back to exactly nothing without music.
   if (!cue.playing && pose_.follow < 0.01f && groove_ < 0.01f && calm_ < 0.01f && sleepy_ < 0.01f &&
       drop_age_ > 8) {
-    groove_ = calm_ = sleepy_ = strength_ = 0;
+    groove_ = calm_ = sleepy_ = strength_ = force_ = 0;
     pose_ = DancePose();
   }
   return pose_;

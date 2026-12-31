@@ -5,12 +5,13 @@
 //            on all four beats in every fourth bar
 //   no kick  calm: a little at first, a lot from 16 beats on. Real eyes look sleepy but never
 //            close, everything else gets slower and darker
-//   back     wakes up; after 16 beats or more that is the drop: it lights up once and moves
-//            strongly for some beats. How, is up to every design (FxFrame::hit, drop_s)
+//   back     wakes up, lights up once and moves strongly for some beats: the more, the longer
+//            the kick was missing. After 14 beats or more that is the drop, with all there is.
+//            How, is up to every design (FxFrame::hit, drop_s, force)
 //
 // Safety (photosensitive epilepsy, see README.md): beats change size, pupil and gaze, never
-// the brightness. Only a drop lights up, and at most once in FLASH_PAUSE_MS. The one exception is
-// FX_PING_PONG, with a limit of its own.
+// the brightness. Only a kick that comes back lights up, and at most once in FLASH_PAUSE_MS. The
+// one exception is FX_PING_PONG, with a limit of its own.
 #pragma once
 
 #include <stdint.h>
@@ -44,7 +45,8 @@ struct DancePose {
   float calm = 0;         // 0 .. 1: slower and darker
   float zoom = 1;         // 1 or more
   float flash = 0;        // 0 .. 1, the light of a drop
-  float drop_s = 1e9f;    // seconds since the latest drop
+  float drop_s = 1e9f;    // seconds since the latest drop, also a small one
+  float force = 0;        // 0 .. 1, how much of a drop that is; 1 = after a real break
   float swing = 1, rush = 0;  // for speed()
   float count = -1;       // 0 .. 32: beats since the 1 of the phrase, goes on without a kick; -1 = no music
   float groove = 0;       // 0 .. 1: there is a kick to move to
@@ -62,6 +64,11 @@ public:
   static constexpr int      SLEEPY_BEATS = 16;  // from here on the eyes get sleepy
   // From here on it is a drop when the kick comes back; the length is sometimes 1 or 2 too short.
   static constexpr int      DROP_BEATS = SLEEPY_BEATS - 2;
+  // After a shorter gap it is a small one. SongStructure does not notice gaps below 3 beats.
+  static constexpr int      FILL_BEATS = 3;
+
+  /** 0 .. 1: how strong the eyes react to a kick that was missing for so many beats. */
+  static float force_of(int beats);
 
   /** Once per frame. t: shared clock. awake: somebody touches the display. */
   const DancePose& update(uint32_t t, const DanceCue& cue, bool awake);
@@ -70,7 +77,10 @@ private:
   DancePose pose_;
   uint32_t  t_ = 0, drop_ms_ = 0, flash_ms_ = 0;
   bool      started_ = false, dropped_ = false, flashed_ = false, lit_ = false;
-  float     strength_ = 0;                 // of the latest drop
+  float     strength_ = 0;                 // of the kick that came back last
   float     drop_age_ = 1e9f;              // seconds since then
+  float     force_ = 0;                    // of the drop that the designs show
+  float     push_age_ = 1e9f;              // seconds since then
+  float     light_ = 0;                    // how bright it lights up
   float     groove_ = 0, calm_ = 0, sleepy_ = 0;
 };
