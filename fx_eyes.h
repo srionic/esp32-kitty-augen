@@ -53,6 +53,7 @@ struct FxFrame {
   float    calm = 0;       // 0 .. 1: no kick for long
   float    hit = 0;        // 0 .. 1: light of a drop
   float    drop_s = 1e9f;  // seconds since the drop
+  float    force = 1;      // 0 .. 1: how much of a drop it is; less than 1 after a short gap
 };
 
 /** Prepare one frame. Call before the lines of that frame. */

@@ -218,9 +218,17 @@ static float drop_turn(const FxFrame& f, float turns, float sec) {
   const float left = 1 - f.drop_s / sec;
   return turns * (1 - left * left * left);
 }
+// The turns for a small drop: fewer, but always whole units, or it would jump. unit: after so many
+// turns the picture looks the same.
+static float drop_part(const FxFrame& f, float turns, float unit = 1) {
+  return f.force >= 1 ? turns : unit * max(1.0f, roundf(turns * f.force / unit));
+}
+// How long a small drop takes instead of sec seconds. For designs that cover themselves in neon while
+// they race: with half the neon they would flicker, so they show all of it, but not for as long.
+static float drop_time(const FxFrame& f, float sec) { return sec * (0.5f + 0.5f * f.force); }
 // Swells and goes away again within sec seconds after the drop, 0 .. 1.
 static float drop_swell(const FxFrame& f, float sec) {
-  return f.drop_s >= sec ? 0 : smooth(0, 0.3f, f.drop_s / sec) * (1 - smooth(0.4f, 1, f.drop_s / sec));
+  return f.drop_s >= sec ? 0 : f.force * smooth(0, 0.3f, f.drop_s / sec) * (1 - smooth(0.4f, 1, f.drop_s / sec));
 }
 
 // --- Turning by touch ------------------------------------------------------
@@ -778,7 +786,7 @@ static void almond_begin(const FxFrame& frame) {
   // The depth of its edge makes the pupil; the colors start there.
   // At a drop it snaps shut and bursts open, and neon colors shoot out of it.
   const float age   = f.drop_s;
-  const float blast = age < 2.6f ? smooth(0, 0.06f, age) * (1 - smooth(1.1f, 2.6f, age)) : 0;
+  const float blast = age < 2.6f ? f.force * smooth(0, 0.06f, age) * (1 - smooth(1.1f, 2.6f, age)) : 0;
   const float open  = blast * smooth(0.08f, 0.22f, age), snap = blast * (1 - smooth(0.08f, 0.22f, age));
   const float pupil = (0.08f + 0.22f * f.pupil / 1024) * (1 - 0.9f * snap) + 0.12f * open;
   for (int i = 0; i < 128; i++) {
@@ -1034,8 +1042,9 @@ static void disco_begin(const FxFrame& f) {
       roll = fabsf(roll) < back ? 0 : roll - copysignf(back, roll);
     }
   }
-  const int32_t push  = (int32_t)(4096 * drop_turn(f, 4, 6));
-  const float   party = f.drop_s < 5 ? smooth(0.05f, 0.3f, f.drop_s) * (1 - smooth(2.5f, 5, f.drop_s)) : 0;
+  const int32_t push  = (int32_t)(4096 * drop_turn(f, drop_part(f, 4), drop_time(f, 6)));
+  const float   white = drop_time(f, 5);  // seconds
+  const float   party = f.drop_s < white ? smooth(0.05f, 0.3f, f.drop_s) * (1 - smooth(white / 2, white, f.drop_s)) : 0;
   disco_light(f.real, (turn(f.t, 15000) + push) * -s_side - (int32_t)(roll * 4096) * s_side, 0, f.calm,
               1.3f * f.hit, s_hand.active ? &s_hand : nullptr, party);
 }
@@ -1106,8 +1115,9 @@ static void laser_paint(int i, float to, float fade, float glow, const Color& c)
 static constexpr float kPushTurns = 4.5f, kPushS = 3;  // half turns: the same beams
 
 static void laser_begin(const FxFrame& f) {
+  const float turns  = drop_part(f, kPushTurns, 0.5f);
   const float left   = f.drop_s < kPushS ? 1 - f.drop_s / kPushS : 0;
-  const float speed  = 3 * kPushTurns / kPushS * left * left;  // turns per second, of drop_turn()
+  const float speed  = 3 * turns / kPushS * left * left;  // turns per second, of drop_turn()
   const float blur   = smooth(0.05f, 0.3f, speed) * smooth(0, 0.1f, f.drop_s);
   if (!s_la.ready) {
     s_la.ready = true;
@@ -1128,7 +1138,7 @@ static void laser_begin(const FxFrame& f) {
 
   const float own  = fsin(cycle(f.t, 6100)) * (0.35f + 0.65f * wander(f.t, 4000, 3)) / kBeams;
   const float fan  = own + (1.0f / kBeams - own) * blur;
-  const float base = -spin_angle(f.t, laser_own, true, 6) + s_side * drop_turn(f, kPushTurns, kPushS);
+  const float base = -spin_angle(f.t, laser_own, true, 6) + s_side * drop_turn(f, turns, kPushS);
   for (int i = 0; i < kBeams; i++) {
     const float a = base + s_side * fan * 0.5f * (i - kBeams / 2);
     s_la.sn[i]    = (int32_t)lroundf(sinf(a * 2 * kPi) * 16384);
@@ -1217,13 +1227,15 @@ static float polygon(int n, int i) {  // i: 0 .. 1023 around the circle
 // then from orange to magenta on blue. They get longer and their edges fray from the speed. Frame
 // and gap are always about equally bright, so that it does not flicker.
 static void tunnel_warp(const FxFrame& f) {
-  static constexpr float kWarpS = 3, kFrames = 24;  // a multiple of 8: then it looks as before
-  s_tu.warp  = f.drop_s < kWarpS;
+  static constexpr float kFrames = 24;  // a multiple of 8: then it looks as before
+  const float sec = drop_time(f, 3);
+  s_tu.warp  = f.drop_s < sec;
   s_tu.scale = 512;
   if (!s_tu.warp) return;
-  const float left  = 1 - f.drop_s / kWarpS;
-  const float blaze = smooth(0, 0.06f, f.drop_s) * (1 - smooth(0.72f * kWarpS, kWarpS, f.drop_s));
-  s_tu.fly += (int32_t)(1024 * drop_turn(f, kFrames, kWarpS));
+  const float frames = drop_part(f, kFrames, 8);
+  const float left  = 1 - f.drop_s / sec;
+  const float blaze = smooth(0, 0.06f, f.drop_s) * (1 - smooth(0.72f * sec, sec, f.drop_s));
+  s_tu.fly += (int32_t)(1024 * drop_turn(f, frames, sec));
   s_tu.core = (int32_t)(32 * blaze);
   s_tu.scale = (int32_t)(512 * (1 - 0.45f * blaze));
   const float hot = min(1.0f, 1.6f * f.hit);
@@ -1238,7 +1250,7 @@ static void tunnel_warp(const FxFrame& f) {
     w.sharp[i] = mix(own, mix(gap, frame, light), blaze);
   }
   // As far as it moves within one picture.
-  const int   half = min(255, (int)(64 * 0.008f * 3 * kFrames / kWarpS * left * left));
+  const int   half = min(255, (int)(64 * 0.008f * 3 * frames / sec * left * left));
   const float part = 1.0f / (2 * half + 1);
   Color sum = {0, 0, 0};
   for (int i = -half; i <= half; i++) {
@@ -1338,9 +1350,10 @@ static struct {
 static void hypno_begin(const FxFrame& f) {
   static constexpr float kPush = 16, kPushS = 5;  // half turns
   const float left = f.drop_s < kPushS ? 1 - f.drop_s / kPushS : 0;
-  const float fast = smooth(0.3f, 1.2f, 3 * kPush / kPushS * left * left);
+  const float push = drop_part(f, kPush);
+  const float fast = smooth(0.3f, 1.2f, 3 * push / kPushS * left * left);
   const float hit  = min(1.0f, 1.3f * f.hit);
-  s_hy.phase = (int32_t)(4096 * (cycle(f.t, 1500) + 2.6f * fsin(cycle(f.t, 21000)) + drop_turn(f, kPush, kPushS)));
+  s_hy.phase = (int32_t)(4096 * (cycle(f.t, 1500) + 2.6f * fsin(cycle(f.t, 21000)) + drop_turn(f, push, kPushS)));
   s_hy.wave  = turn(f.t, 2300);
   const float h = cycle(f.t, 26000);
   for (int i = 0; i <= 128; i++) {
@@ -1614,9 +1627,9 @@ static void symbols_begin(const FxFrame& f) {
   float pulse = 0.86f + 0.06f * fsin(cycle(f.t, 1600));
   float wide  = max(0.03f, fabsf(fcos(flip * 0.5f))), tall = 1;
   // At the drop it jumps at us, white, and sends out a shock wave of neon rings.
-  const float age = f.drop_s, jump = age < 0.7f ? smooth(0, 0.1f, age) * (1 - smooth(0.15f, 0.7f, age)) : 0;
+  const float age = f.drop_s, jump = age < 0.7f ? f.force * smooth(0, 0.1f, age) * (1 - smooth(0.15f, 0.7f, age)) : 0;
   // Then it springs back and leaves room for the rings.
-  const float back = age < 3 ? smooth(0.2f, 0.7f, age) * (1 - smooth(1.4f, 3, age)) : 0;
+  const float back = age < 3 ? f.force * smooth(0.2f, 0.7f, age) * (1 - smooth(1.4f, 3, age)) : 0;
   pulse *= 1 + 0.4f * jump - 0.3f * back;
   if (s_coin.state == s_coin.FREE) wide += (1 - wide) * min(1.0f, 2 * max(jump, back));  // never edge-on now
   if (s_hand.active) pulse *= 1 - 0.09f * s_hand.jelly;  // gives way under the finger
@@ -1636,8 +1649,8 @@ static void symbols_begin(const FxFrame& f) {
   // Rings running outwards. Behind the front of the wave the gaps glow as well, all equally bright:
   // so fast, black ones would flicker.
   static constexpr float kWaveS = 3.2f, kFrontS = 0.45f;
-  const int32_t ripple = turn(f.t, 1800) * 40 / 4096 + (int32_t)(40 * drop_turn(f, 9, kWaveS)) % 40;
-  const float   glow   = age < kWaveS ? 1 - smooth(1.4f, kWaveS, age) : 0;
+  const int32_t ripple = turn(f.t, 1800) * 40 / 4096 + (int32_t)(40 * drop_turn(f, drop_part(f, 9), kWaveS)) % 40;
+  const float   glow   = age < kWaveS ? (0.5f + 0.5f * f.force) * (1 - smooth(1.4f, kWaveS, age)) : 0;
   const float   front  = 150 * age / kFrontS, hue = cycle(f.t, 5000);
   s_sy.beyond = (int32_t)(400 * glow);
   for (int d = 3; d < 128; d++) {
@@ -1685,13 +1698,13 @@ static void kaleido_begin(const FxFrame& f) {
   // At the drop all of it glows in neon, also what is dark otherwise, and it gets a hard push: it
   // whirls, the pieces tumble through all patterns, and it rolls out.
   static constexpr float kBurstS = 3.4f;
-  const float blaze = f.drop_s < kBurstS ? smooth(0, 0.06f, f.drop_s) * (1 - smooth(1.7f, kBurstS, f.drop_s)) : 0;
+  const float blaze = f.drop_s < kBurstS ? f.force * smooth(0, 0.06f, f.drop_s) * (1 - smooth(1.7f, kBurstS, f.drop_s)) : 0;
   const float burst = drop_swell(f, kBurstS);
-  s_ka.rot = s_side * (turn(f.t, 29000) + (int32_t)(4096 * drop_turn(f, 3, kBurstS)));
+  s_ka.rot = s_side * (turn(f.t, 29000) + (int32_t)(4096 * drop_turn(f, drop_part(f, 3, 1 / 6.0f), kBurstS)));
 
   float ox = 0.42f + 0.13f * fsin(cycle(f.t, 17000)) + 0.08f * burst;
   float oy = 0.24f + 0.09f * fsin(cycle(f.t, 11300));
-  float fold = cycle(f.t, 53000) + drop_turn(f, 1, kBurstS), wide = 0.68f * (1 - 0.45f * burst), ring = -1, glow = 0;
+  float fold = cycle(f.t, 53000) + (f.force < 1 ? 0 : drop_turn(f, 1, kBurstS)), wide = 0.68f * (1 - 0.45f * burst), ring = -1, glow = 0;
   if (s_hand.active) {
     // Like the real thing: turning it makes the pieces fall into another pattern. The
     // finger also moves the mirrors, two fingers zoom, and tapping sends out a ring.
@@ -1705,7 +1718,7 @@ static void kaleido_begin(const FxFrame& f) {
     glow = 0.8f * s_hand.ringPower * smooth(1.3f, 0.9f, ring);
   }
   const float cs = fcos(fold), sn = fsin(fold);
-  const float flow = cycle(f.t, 2600) + drop_turn(f, 3, kBurstS), hue = cycle(f.t, 14000);
+  const float flow = cycle(f.t, 2600) + drop_turn(f, drop_part(f, 3), kBurstS), hue = cycle(f.t, 14000);
   uint16_t palette[256];
   for (int i = 0; i < 256; i++) {
     Color c = hsv(hue + i / 256.0f, 0.92f, 1);
@@ -1828,7 +1841,7 @@ static void vinyl_begin(const FxFrame& f) {
     angle += env * 0.17f * fsin(scratch * 6);
     s_sp.shown = angle;
   }
-  angle += drop_turn(f, 2, 3.5f);
+  angle += drop_turn(f, drop_part(f, 2), 3.5f);
   glitter_begin(angle, f.t);
   s_vi.sn = (int32_t)(fsin(angle) * 16384);  // clockwise
   s_vi.cs = (int32_t)(fcos(angle) * 16384);
@@ -1898,7 +1911,7 @@ static void acid_begin(const FxFrame& f) {
     s_ac.ready   = true;
     s_ac.stirred = stirred;
     if (stirred) {
-      acid_colors(smooth(0, 0.06f, f.drop_s) * (1 - smooth(0.6f * kStirS, kStirS, f.drop_s)), min(1.0f, 1.6f * f.hit));
+      acid_colors(f.force * smooth(0, 0.06f, f.drop_s) * (1 - smooth(0.6f * kStirS, kStirS, f.drop_s)), min(1.0f, 1.6f * f.hit));
     } else acid_colors(0, 0);
   }
   // Integers: 65536 = 1.0, table angles have 1024 steps per turn.
@@ -1919,8 +1932,10 @@ static void acid_begin(const FxFrame& f) {
   const int32_t press = (int32_t)(620 * s_hand.jelly * (0.35f + s_hand.charge + s_hand.burst));
   // At the drop somebody stirs it hard: the middle whirls first and the rim follows, so that
   // everything winds up to a spiral. In the end all of it has made the same whole turns.
+  // A small one only winds up the middle a little, and it runs back.
   if (stirred) for (int i = 0; i < (int)(sizeof(s_mem.acid.stir) / sizeof(*s_mem.acid.stir)); i++) {
-    const float a = s_side * drop_turn(f, 4, 1.6f + (kStirS - 1.6f) * sqrtf(i * 32.0f / (HALF * HALF * 1.08f)));
+    const float r = sqrtf(i * 32.0f / (HALF * HALF * 1.08f));
+    const float a = s_side * (f.force < 1 ? 0.8f * drop_swell(f, 3) * (1 - r) : drop_turn(f, 4, 1.6f + (kStirS - 1.6f) * r));
     s_mem.acid.stir[i][0] = (int16_t)(16383 * fcos(a));
     s_mem.acid.stir[i][1] = (int16_t)(16383 * fsin(a));
   }
@@ -2094,9 +2109,10 @@ static void sticker_eyes(const FxFrame& f, float open_left, float open_right, fl
 static void sticker_begin(const FxFrame& f, bool black) {
   sticker_prepare();
   const StickerPose pose  = sticker_pose(f.t);
-  // At a drop it gets a hard push, under the strobe of stage.cpp.
+  // At a drop it gets a hard push, under the strobe of stage.cpp. A small one has no strobe
+  // to hide the flicker, so it only turns once, the faster the stronger.
   const float       turns = -spin_angle(f.t, sticker_own, true, 2, sticker_next_stop) -
-                            s_side * drop_turn(f, 4, 4);
+                            s_side * (f.force < 1 ? drop_turn(f, 1, 4 - 1.2f * f.force) : drop_turn(f, 4, 4));
   s_st.sn = (int32_t)lroundf(sinf(turns * 2 * kPi) * 16384);  // the table would jerk
   s_st.cs = (int32_t)lroundf(cosf(turns * 2 * kPi) * 16384);
   glitter_begin(turns + cycle(f.t, 5200), f.t);
@@ -2787,20 +2803,22 @@ static void maw_begin(const FxFrame& f) {
   }
   const int32_t in    = f.t % kMawMs;
   // At a drop the cat tears its mouth open at once, however far it was, and the ball goes off in it.
-  const float   torn  = f.drop_s < 4.6f ? smooth(0, 0.16f, f.drop_s) * (1 - smooth(3.4f, 4.6f, f.drop_s)) : 0;
+  const float   torn  = f.drop_s < 4.6f ? f.force * smooth(0, 0.16f, f.drop_s) * (1 - smooth(3.4f, 4.6f, f.drop_s)) : 0;
   const float   own   = maw_open(in), open = own + (1 - own) * torn, wide = clamp01(open);
-  const float   jerk  = max(maw_jerk(in), f.drop_s < 0.3f ? 1 - f.drop_s / 0.3f : 0);
+  const float   jerk  = max(maw_jerk(in), f.drop_s < 0.3f ? f.force * (1 - f.drop_s / 0.3f) : 0);
   const float   ball  = smooth(0.6f, 1, open);
 
-  // At a drop all of it gets a hard push, too, as if somebody had scratched it.
-  const float angle = (-spin_angle(f.t, maw_own, true, 2) - s_side * drop_turn(f, 3, 4)) * 2 * kPi;
+  // At a drop all of it gets a hard push, too, as if somebody had scratched it. A small one only
+  // jerks it to the side: with the mouth half open, the cat spinning around would flicker.
+  const float push  = f.force < 1 ? 0.2f * drop_swell(f, 1.6f) : drop_turn(f, 3, 4);
+  const float angle = (-spin_angle(f.t, maw_own, true, 2) - s_side * push) * 2 * kPi;
   s_mw.sn = (int32_t)lroundf(sinf(angle) * 16384);
   s_mw.cs = (int32_t)lroundf(cosf(angle) * 16384);
 
   // The ball sways behind the grin and turns twice while it is free.
-  const float spin = 2 * smooth(5000, 20000, in) + 0.02f * fsin(cycle(f.t, 6000)) + drop_turn(f, 1, 16);
+  const float spin = 2 * smooth(5000, 20000, in) + 0.02f * fsin(cycle(f.t, 6000)) + (f.force < 1 ? 0 : drop_turn(f, 1, 16));
   // It stays bright while it whirls, or its spots of light going around would flicker.
-  const float whirl = f.drop_s < 2.5f ? smooth(0, 0.05f, f.drop_s) * (1 - smooth(0.8f, 2.5f, f.drop_s)) : 0;
+  const float whirl = f.drop_s < 2.5f ? f.force * smooth(0, 0.05f, f.drop_s) * (1 - smooth(0.8f, 2.5f, f.drop_s)) : 0;
   const float flood = max(1.3f * f.hit, 0.8f * whirl);
   disco_light(f.t, (int32_t)(spin * 4096) * -s_side, 0.05f + 0.55f * (1 - ball), 0, flood);
 
@@ -3154,7 +3172,8 @@ static void dive_begin(const FxFrame& f) {
   // A drop is hyperspeed: through some more cats in a rush. Their hues slide over to those of the
   // cats that would be there without it, so that nothing jumps at the end.
   const uint32_t own  = f.t / kDiveMs;
-  const float    rush = drop_turn(f, kRush, kRushS), at = cycle(f.t, kDiveMs) + rush;
+  const int      cats = (int)drop_part(f, kRush);
+  const float    rush = drop_turn(f, cats, kRushS), at = cycle(f.t, kDiveMs) + rush;
   const uint32_t n    = own + (uint32_t)at;
   const float    in   = at - (int)at;
   const float    slid = f.drop_s < kRushS ? smooth(0, 1, f.drop_s / kRushS) : 1;
@@ -3166,7 +3185,7 @@ static void dive_begin(const FxFrame& f) {
 
   // While it rushes, cats, irises and rings are neon that is about equally bright: else the dark
   // pupils flying past would flicker.
-  const float glow = f.drop_s < kRushS ? smooth(0, 0.06f, f.drop_s) * (1 - smooth(0.75f * kRushS, kRushS, f.drop_s)) : 0;
+  const float glow = f.drop_s < kRushS ? (0.5f + 0.5f * f.force) * smooth(0, 0.06f, f.drop_s) * (1 - smooth(0.75f * kRushS, kRushS, f.drop_s)) : 0;
   const float hot  = glow * min(1.0f, 1.6f * f.hit);
   s_dv.rush = (int32_t)(32 * glow);
   if (glow > 0 || s_dv.tinted) dive_shade(glow, hot);
@@ -3190,7 +3209,7 @@ static void dive_begin(const FxFrame& f) {
   for (int i = 0; i < 3; i++, size /= kDiveStep) {
     DiveCat& c = s_dv.cat[i];
     float hue = dive_hue(n + i);
-    if (slid < 1) hue += (dive_hue(n + i + 6 * kRush - kRush) - hue) * slid;
+    if (slid < 1) hue += (dive_hue(n + i + 6 * cats - cats) - hue) * slid;
     dive_cat(c, size, hue, glow, hot, fx, fy, sn, cs);
     const float px = 2 * (fx + (ex - fx) * size), py = -2 * (fy + (ey - fy) * size);
     c.cx = (int32_t)lroundf(px * cs - py * sn);
@@ -3204,7 +3223,7 @@ static void dive_begin(const FxFrame& f) {
   }
 
   s_dv.roll = (int32_t)(turns * 4096);
-  s_dv.ring = turn(f.t, 2600) + (int32_t)(4096 * drop_turn(f, 5, kRushS));
+  s_dv.ring = turn(f.t, 2600) + (int32_t)(4096 * drop_turn(f, drop_part(f, 5), kRushS));
 }
 
 // Rings that fly outwards behind the cat. x, y: position on the logo, 1/256 pixels.
