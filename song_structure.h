@@ -38,8 +38,10 @@ struct SongTuning {
   float back_confirm   = 2;      // kicks before it counts as back, off the 8-beat grid
   float back_strong    = 0.9f;   // of the usual kick: such a one needs no second
   float full_depth     = 32;     // beats
-  float volume_step    = 2;      // dB that all bands fall when the volume is turned down,
-  float volume_spread  = 3;      // and how much they may differ in that
+  float volume_step    = 2;      // dB that the bands fall when the volume is turned down,
+  float volume_spread  = 3;      // how much they may differ in that,
+  float volume_shape   = 0.85f;  // and how much the bass still has to look like the usual kick
+  float volume_noise   = -101;   // dB: highs below this are noise and do not count for it
   float silent_below   = 30;     // dB below the usual loudness
   float hint_after     = 20;     // beats; the end of so long a gap is a hint for the 1
   float back_weight    = 40;     // how strong a hint, in dB of level change
@@ -74,6 +76,7 @@ private:
   void judge_beat();
   void learn_kick(const float *shape, float kick);
   bool turned_down();
+  float volume_fall(int earlier) const;
   void judge_change();
   void hint(long beat, float weight);
   void place_grid();
@@ -91,6 +94,7 @@ private:
   float    kicks_[KICKS];             // strength of the last kicks
   int      kick_count_;
   float    usual_;                    // their median
+  float    likeness_;                 // of the last beat with the usual shape, whatever its strength
   float    shape_[SHAPE];             // usual course of the bass over one beat, without its mean
   int      gone_, back_, played_;     // beats in a row without / with kick, kicks so far
   long     gone_since_;

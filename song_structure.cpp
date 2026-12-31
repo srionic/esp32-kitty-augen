@@ -10,6 +10,8 @@ static const float JUDGE_AT   = 0.35f;
 static const float FREE_RUN_S = 90;       // count on this long without a kick
 static const int   SILENT_BEATS = 8;     // then the music is off
 static const int   BEFORE = 4;           // beats to compare the volume with
+static const int   RECHECK = 16;         // beats into a gap in which it may still turn out to be the volume
+static const int   FADE   = 8;           // the same so many beats earlier, if it was turned down slowly
 static const int   PATIENCE   = 8;        // beats before a new tempo or place is believed
 
 static float amplitude(float db) { return powf(10.0f, db / 20); }
@@ -25,7 +27,7 @@ void SongStructure::reset() {
   memset(places_, 0, sizeof(places_));
   memset(&out_, 0, sizeof(out_));
   hops_ = 0;
-  period_ = clock_ = usual_ = loud_db_ = 0;
+  period_ = clock_ = usual_ = likeness_ = loud_db_ = 0;
   other_tempo_ = other_place_ = 0;
   judged_ = true;
   beat_ = gone_since_ = -1;
@@ -115,14 +117,18 @@ void SongStructure::judge_beat() {
     shape[k] = sqrtf(power / (to - from));
     mean += shape[k] / SHAPE;
   }
-  float norm = 0, level = 0;
-  for (float &s : shape) s -= mean;
+  float norm = 0, own = 0, level = 0;
+  for (float &s : shape) {
+    s -= mean;
+    own += s * s;
+  }
   for (float s : shape_) norm += s * s;
   for (int shift = -1; shift <= 1 && norm > 0; shift++) {     // the clock may be a little off
     float same = 0;
     for (int k = 0; k < SHAPE; k++) same += shape[k] * shape_[(k + shift + SHAPE) % SHAPE];
     level = fmaxf(level, same / norm);
   }
+  likeness_ = own > 0 ? level * sqrtf(norm / own) : 0;
   float kick = 0, bass = 0;
   for (int i = 0; i < whole; i++) {
     const int at = (hops_ - 1 - i) % HOPS;
@@ -181,7 +187,13 @@ void SongStructure::judge_beat() {
     }
     return;
   }
-  if (back_ == 0) return;
+  if (back_ == 0) {
+    // At the first look it may have been unclear that only the volume went down.
+    if (silent_ || beat_ - gone_since_ > RECHECK || !turned_down()) return;
+    out_.gone = false;
+    out_.back = true;
+    return;
+  }
   const long first = beat_ - back_ + 1;               // the first kick after the gap
   const bool on_grid = out_.count_known && ((first - one_) % 8 + 8) % 8 == 0;
   if (back_ < (on_grid || level > tuning.back_strong ? 1 : tuning.back_confirm)) return;
@@ -213,30 +225,45 @@ void SongStructure::learn_kick(const float *shape, float kick) {
   usual_ = n ? sorted[n / 2] : 0;
 }
 
-// Somebody turned the volume down: all bands fell by the same amount. Without a kick it is
-// mostly the bass that falls. The usual values move along, so the kick is there again.
+// Somebody turned the volume down: the bands fell by the same amount and the bass still hits in
+// the usual way. Without a kick it is mostly the bass that falls. The highs are the first to
+// vanish in the noise. The usual values move along, so the kick is there again.
 bool SongStructure::turned_down() {
-  if (gone_since_ < BEFORE) return false;
-  float least = 100, most = -100, sum = 0;
-  for (int b = 0; b < BAND_COUNT; b++) {
-    float before = 0, after = 0;
-    int   beats = 0;
-    for (int i = 1; i <= BEFORE; i++) before += db_[(gone_since_ - i) % BEATS][b] / BEFORE;
-    for (long i = gone_since_; i <= beat_ - 2; i++, beats++) after += db_[i % BEATS][b];
-    if (!beats) return false;
-    const float fall = before - after / beats;
-    least = fminf(least, fall);
-    most = fmaxf(most, fall);
-    sum += fall / (int)BAND_COUNT;
-  }
-  if (least < tuning.volume_step || most - least > tuning.volume_spread) return false;
-  const float factor = amplitude(-sum);
+  if (likeness_ < tuning.volume_shape) return false;
+  float fall = volume_fall(0);
+  if (fall <= 0) fall = volume_fall(FADE);
+  if (fall <= 0) return false;
+  const float factor = amplitude(-fall);
   for (float &k : kicks_) k *= factor;
   usual_ *= factor;
   for (float &l : levels_) l = 1;
-  loud_db_ -= sum;
+  loud_db_ -= fall;
   gone_ = 0;
   return true;
+}
+
+// By how many dB all bands fell compared with the beats so long before the first weak one;
+// 0 if they did not fall alike.
+float SongStructure::volume_fall(int earlier) const {
+  const long from = gone_since_ - earlier;
+  if (from < BEFORE) return 0;
+  float least = 100, most = -100, sum = 0;
+  int   bands = 0;
+  for (int b = 0; b < BAND_COUNT; b++) {
+    float before = 0, after = 0;
+    int   beats = 0;
+    for (int i = 1; i <= BEFORE; i++) before += db_[(from - i) % BEATS][b] / BEFORE;
+    for (long i = gone_since_; i <= beat_ - 2; i++, beats++) after += db_[i % BEATS][b];
+    if (!beats) return 0;
+    after /= beats;
+    if (b == BAND_HIGH && after < tuning.volume_noise) continue;
+    const float fall = before - after;
+    least = fminf(least, fall);
+    most = fmaxf(most, fall);
+    sum += fall;
+    bands++;
+  }
+  return least < tuning.volume_step || most - least > tuning.volume_spread ? 0 : sum / bands;
 }
 
 // --- Where is the 1? ---------------------------------------------------------
