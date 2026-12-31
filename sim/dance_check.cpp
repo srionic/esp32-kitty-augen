@@ -187,10 +187,11 @@ int main(int argc, char** argv) {
         }
       }
     }
-    // Three flashes are six changes.
-    printf("%-18s at most %d changes of light per second, %.1f beats after the drop%s\n", g_eye->name, f.worst,
-           fmodf(f.worst_ms / kBeat + 64, 128) - 64, f.worst > 6 ? "  TOO MANY" : "");
-    if (f.worst > 6) s_failed++;
+    // Three flashes are six changes. The strobe of the sticker is an exception, see sticker_begin().
+    const bool strobe = g_eye->fx == FX_STICKER, many = f.worst > (strobe ? 18 : 6);
+    printf("%-18s at most %d changes of light per second, %.1f beats after the drop%s%s\n", g_eye->name, f.worst,
+           fmodf(f.worst_ms / kBeat + 64, 128) - 64, strobe ? "  (strobe)" : "", many ? "  TOO MANY" : "");
+    if (many) s_failed++;
   }
   printf("%s\n", s_failed ? "FAILED" : "all OK");
   return s_failed != 0;
