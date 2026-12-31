@@ -236,7 +236,7 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 | 6 | Liquid Chrome (`liquid_chrome`) | 320×320 | Twelve drops split and merge, reflecting a studio of orange and blue lights. Wipe through the metal. |
 | 7 | Aurora (`aurora`) | 466×466 | Mirrored ribbons turn into petals and a cat pupil. Turn the rim to spin them. |
 
-On designs that react to the finger, change the eye with a quick, straight horizontal swipe across the middle. To interact along the same path, pause briefly before dragging, move slowly or use two fingers. The other eye mirrors the gesture unless you touch it too. Holding one finger still for three seconds opens the settings menu.
+On designs that react to the finger, change the eye with a short, straight stroke to the side: one finger, at least 4.5 mm, lifted within 0.6 seconds, up to about 34 degrees off the horizontal. Only the top and bottom centimeter of the display do not count. To interact along the same path, stay on the glass longer, go back and forth or use two fingers. The other eye mirrors the gesture unless you touch it too. Holding one finger still for three seconds opens the settings menu.
 
 Run `make -C sim show` to preview Plasma to Liquid Chrome in sequence, or `make -C sim aurora` to skip to Aurora. The simulator uses a preset frame rate. Read the serial `FPS=` line on a board to measure actual performance.
 
@@ -358,7 +358,7 @@ There is no pressure sensor, so "resting" means time: effects are at their full 
 
 `trippy` does not spin: the finger pulls its middle into a swirl and melts it, and when it is let go it swings back and forth like jelly until it rests.
 
-- **Changing the eye** on these designs takes a quick swipe to the side through the middle third of the display: at least 6 mm, in one go, lifted within half a second. The eye changes when the finger lifts; until then the picture rests as long as it may become a swipe. Everything else turns the picture: moving along the upper or lower edge, going back and forth, staying on the glass, resting first. The limits are the `kSwipe...` constants in `eye_gallery.cpp`.
+- **Changing the eye** on these designs takes the same swipe, but through the middle third of the display. The eye changes when the finger lifts; until then the picture rests as long as it may become a swipe. Everything else turns the picture: moving along the upper or lower edge, going back and forth, staying on the glass. The limits are the `kSwipe...` constants in `eye_gallery.cpp`.
 - **Where it is:** the gesture in `touch_poll_once()` and `spin_turns()` in `eye_gallery.cpp`, the movement in `spin_target()` in `fx_eyes.cpp`. `spin_boost()` gives fast flicks more speed than the finger had; the constants 3.5 and 0.9 in `spin_target()` set how long the momentum lasts: slow turns roll on for about 5 seconds, and rather onwards to the upright position than back.
 - **To make another design turn:** name it in `fx_can_spin()`, move its own movement into a function of the clock and take the angle from `spin_angle()`; or use `wobble()` to let it swing.
 
