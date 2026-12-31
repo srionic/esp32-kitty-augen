@@ -1932,6 +1932,7 @@ static struct {
   int32_t sn, cs;
   uint8_t root[64];       // sqrt * 16
   uint16_t fur, ear;   // colors of the cat
+  int32_t  line;       // how black its lines are, 32 = black
 } s_st;
 
 // Everything about stop number n is random, but the same on both displays.
@@ -2042,29 +2043,45 @@ static void sticker_eyes(const FxFrame& f, float open_left, float open_right, fl
   }
 }
 
+// A drop is a strobe: three flashes, and in each of them the cat turns a good part of the way, so
+// that it stands somewhere else after every one. Turning that fast in plain view, or flashing more
+// often, would be beyond three flashes per second, see README.md.
+static constexpr float kStrobeS = 0.5f, kStrobeTurn = 0.55f;
+static constexpr int   kStrobes = 3;
+
+// flash: 0 .. 1. Returns turns, whole ones after all.
+static float sticker_strobe(const FxFrame& f, float* flash) {
+  *flash = 0;
+  if (f.drop_s > 10) return 0;
+  const int   n   = (int)(f.drop_s / kStrobeS);
+  const float age = f.drop_s - n * kStrobeS, full = 0.10f;
+  float turns = drop_turn(f, 2 - kStrobes * kStrobeTurn, 3);
+  if (n >= kStrobes) return f.drop_s < 3 ? turns + kStrobes * kStrobeTurn : 0;
+  *flash = smooth(0, 0.03f, age) * (1 - smooth(full, full + 0.15f, age));
+  return turns + (n + smooth(0.02f, full + 0.02f, age)) * kStrobeTurn;
+}
+
 static void sticker_begin(const FxFrame& f, bool black) {
   sticker_prepare();
   const StickerPose pose  = sticker_pose(f.t);
+  float             flash;
+  const float       strobe = sticker_strobe(f, &flash);
   const float       turns = -spin_angle(f.t, sticker_own, true, 2, sticker_next_stop) -
-                            s_side * (drop_turn(f, 1, 1.5f) + drop_turn(f, 1, 7));
+                            s_side * (strobe + drop_turn(f, 1, 7));
   s_st.sn = (int32_t)lroundf(sinf(turns * 2 * kPi) * 16384);  // the table would jerk
   s_st.cs = (int32_t)lroundf(cosf(turns * 2 * kPi) * 16384);
   glitter_begin(turns + cycle(f.t, 5200), f.t);
   s_st.fur = kLogoFur;
   s_st.ear = kLogoEar;
   if (black) memset(s_gt.foil, 0, sizeof(s_gt.foil));
-  else if (f.drop_s < 3) {
-    // The fast turn is in neon, first white, cyan and yellow. Cat and foil are about equally
-    // bright then, or it would flicker.
-    const int32_t part = (int32_t)(32 * smooth(0, 0.06f, f.drop_s) * (1 - smooth(1.6f, 3, f.drop_s)));
-    const float   hot  = min(1.0f, 1.6f * f.hit);
-    const uint16_t foil = rgb(mix({0, 0.6f, 1}, {0, 1, 1}, hot)), grin = rgb(mix({1, 0.5f, 0}, {1, 1, 0}, hot));
-    s_st.fur = mix(kLogoFur, rgb(mix({1, 0.3f, 1}, {1, 1, 1}, hot)), part);
-    s_st.ear = mix(kLogoEar, rgb(mix({1, 0.36f, 0.5f}, {1, 0.8f, 1}, hot)), part);
-    for (int i = 0; i < 256; i++) {  // the flakes still glitter
-      s_gt.foil[i] = mix(s_gt.foil[i], foil, part * 27 >> 5);
-      s_gt.grin[i] = mix(s_gt.grin[i], grin, part * 27 >> 5);
-    }
+  s_st.line = 32;
+  if (flash > 0) {
+    const int32_t white = (int32_t)(32 * flash);
+    for (auto& foil : s_gt.foil) foil = mix(foil, 0xFFFF, white);
+    for (auto& grin : s_gt.grin) grin = mix(grin, 0xFFFF, white);
+    s_st.fur  = mix(kLogoFur, 0xFFFF, white);
+    s_st.ear  = mix(kLogoEar, 0xFFFF, white);
+    s_st.line = 32 - white * 30 / 32;
   }
 
   // Both eyes blink together, but wink one at a time.
@@ -2128,7 +2145,7 @@ static inline uint16_t sticker_px(const Px& p) {
       c = (t >> 5) == LOGO_GRIN ? s_gt.grin[flake] : s_gt.foil[flake];
     }
   }
-  c = dim(c, 32 - (t & 31));
+  c = dim(c, 32 - ((t & 31) * s_st.line >> 5));
   if (s_st.star) {
     int32_t dx = p.sx - s_st.star_x, dy = p.sy - s_st.star_y;
     dx = dx < 0 ? -dx : dx;

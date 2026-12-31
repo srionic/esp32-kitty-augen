@@ -276,7 +276,7 @@ What a style does by itself, made from its own shapes (`FxFrame::calm`, `hit`, `
 | `tunnel` | Slower, darker | Hyperspeed: frames and gaps glow in neon and race past for three seconds |
 | `hypno` | Slower, darker | The spiral blazes in white and yellow and spins fast, pink and blue, until it has rolled out |
 | `vinyl` | The record almost stops | Two extra turns |
-| `sticker` | Slower, darker | One fast turn in neon, and a slow one |
+| `sticker` | Slower, darker | A white strobe, three flashes in one and a half seconds; the cat jumps on by half a turn in each, then rolls out |
 | `disco_grin` | Slower, darker | The cat tears its mouth open at once, and the ball in it lights up |
 | `cat_tunnel` | Slower, darker | Hyperspeed through three neon cats |
 | `acid` | Slower, darker | Stirred hard: everything winds up to a neon spiral, then calms down |
