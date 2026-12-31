@@ -269,7 +269,7 @@ There is no pressure sensor, so "resting" means time: effects are at their full 
 
 | Design | Moving | Resting, then lifting | Tapping |
 |---|---|---|---|
-| `cheshire_almond`, `amber_almond`, `emerald_almond`, `ember_almond` | The pupil follows the finger, the other eye squints at it across the nose | Pupils become slits, then open wide | Blinks |
+| `cheshire_almond`, `amber_almond`, `emerald_almond`, `ember_almond`, `glitch_almond` | The pupil follows the finger, the other eye squints at it across the nose | Pupils become slits, then open wide | Blinks |
 | `liquid_chrome` | Drags the metal along like a liquid, with vortices. Two fingers pull it apart | Draws all drops together, then they splash away | |
 | `acid` | Wipes through the colors like through a liquid | Sinks in and makes rings | |
 | `storm` | Pushes the clouds. Sparks hang on to the finger and become more and more | They grow twice as fast, then lightning strikes from all sides and jumps to the other eye | A bolt strikes the finger |
