@@ -16,6 +16,7 @@
 #include "eye_side.h"
 #include "eye_sync.h"
 #include "menu.h"
+#include "music.h"
 #include "wifi_secrets.h"
 
 // Listening time of one search. The router announces itself about every 102 ms.
@@ -106,6 +107,7 @@ void wifi_ota_init(void) {
   ArduinoOTA.setPassword(WIFI_OTA_PASSWORD);
   ArduinoOTA.onStart([]() {
     Serial.println("wifi_ota: update started");
+    music_pause(true);  // before the connection: internal RAM is short
     s_shown_percent = 0;
     display_fillScreen(0x0000);
   });
@@ -119,6 +121,7 @@ void wifi_ota_init(void) {
   ArduinoOTA.onEnd([]() { Serial.println("wifi_ota: update complete, restarting"); });
   ArduinoOTA.onError([](ota_error_t error) {
     Serial.printf("wifi_ota: update failed, error %d\n", (int)error);
+    music_pause(false);
   });
   enter(State::WAITING);
 }

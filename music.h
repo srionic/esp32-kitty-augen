@@ -28,5 +28,8 @@ void music_begin(void);
 /** Sets the gain. Call once per frame, on the core that also talks to the touch chip. */
 void music_tick(void);
 
+/** Stops listening and frees internal RAM for a WiFi update, or starts again. */
+void music_pause(bool pause);
+
 /** What was heard until now. */
 void music_get(MusicState* out);
