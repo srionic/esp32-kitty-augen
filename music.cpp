@@ -161,6 +161,8 @@ __attribute__((weak)) uint32_t sim_music_skips(void) { return 0; }
 __attribute__((weak)) uint32_t sim_music_kick(void) { return 0; }
 // So many drops the user asked for. Each comes at once, as if the kick had been gone for 32 beats.
 __attribute__((weak)) uint32_t sim_music_drops(void) { return 0; }
+// The same for breaks that have already lasted for 32 beats. Needs sim_music_kick() == 2.
+__attribute__((weak)) uint32_t sim_music_breaks(void) { return 0; }
 
 // Beats since the start; every skip goes to two beats before the next change.
 static float beats_now(void) {
@@ -205,7 +207,11 @@ void music_get(MusicState* out) {
       if (place >= gap.from && place < gap.to) gone = place - gap.from + 1;
     }
   }
-  static uint32_t drops = 0;
+  static uint32_t drops = 0, breaks = 0;
+  if (breaks != sim_music_breaks()) {
+    breaks = sim_music_breaks();
+    gone = missing = switched_gone = max((uint32_t)32, gone);
+  }
   if (drops != sim_music_drops()) {
     drops         = sim_music_drops();
     back_ms       = ms;

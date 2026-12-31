@@ -227,11 +227,12 @@ WifiStatus wifi_ota_status(void) {
 
 // --- Music -----------------------------------------------------------------
 // music.cpp makes something up; the user can go to the next gap in it
-// or switch the kick off and on, or have a drop at once.
+// or switch the kick off and on, or have a drop or a full break at once.
 
 uint32_t sim_music_skips(void) { return s_shm->music_skips; }
 uint32_t sim_music_kick(void) { return s_shm->music_kick; }
 uint32_t sim_music_drops(void) { return s_shm->music_drops; }
+uint32_t sim_music_breaks(void) { return s_shm->music_breaks; }
 
 // --- Settings memory -------------------------------------------------------
 
