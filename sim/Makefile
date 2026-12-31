@@ -1,8 +1,9 @@
 # Two-eye desktop simulator. `make -C sim run`, needs SDL2 (brew install sdl2).
+# make SIM_BPM=150 makes up faster music (default 126).
 # make SAN=1 builds with address/UB sanitizers (separate build directory).
 
 ROOT  := ..
-BUILD := build$(if $(SAN),-san)
+BUILD := build$(if $(SAN),-san)$(if $(SIM_BPM),-$(SIM_BPM))
 BIN   := $(BUILD)/eyesim
 
 ifeq ($(shell command -v sdl2-config),)
@@ -12,6 +13,9 @@ endif
 # -funsigned-char: plain char is unsigned on the ESP32 toolchain.
 CXXFLAGS := -std=gnu++17 -O2 -g -Wall -funsigned-char -MMD -MP \
             -Ishim -I. -I$(ROOT) $(shell sdl2-config --cflags)
+ifdef SIM_BPM
+CXXFLAGS += -DSIM_BPM=$(SIM_BPM)
+endif
 LDLIBS   := $(shell sdl2-config --libs)
 ifdef SAN
 CXXFLAGS += -fsanitize=address,undefined -fno-sanitize-recover=undefined
@@ -56,6 +60,6 @@ check-dance: $(BUILD)/dance_check.o $(addprefix $(BUILD)/fw/,beat_overlay.o danc
 	$(BUILD)/dance_check $(ARGS)
 
 clean:
-	rm -rf build build-san
+	rm -rf build build-*
 
 -include $(OBJS:.o=.d) $(BUILD)/show_check.d $(BUILD)/dance_check.d

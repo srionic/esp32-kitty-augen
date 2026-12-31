@@ -193,6 +193,21 @@ static float event(uint32_t t, uint32_t slot_ms, uint32_t length_ms, uint32_t sa
   return in >= start && in < start + length_ms ? (float)(in - start) / length_ms : -1;
 }
 
+// For FxFrame::song: 0, and 1 from the last way_ms before each multiple of every_ms on. So it arrives
+// exactly there, on the 1 of a bar.
+static float landing(uint32_t song, uint32_t every_ms, uint32_t way_ms) {
+  return smooth(every_ms - way_ms, every_ms, song % every_ms);
+}
+// Turns, in steps: 1 / steps at every multiple of every_ms, begun way_ms before.
+static float stepped(uint32_t song, uint32_t every_ms, uint32_t way_ms, uint32_t steps) {
+  return (song / every_ms % steps + landing(song, every_ms, way_ms)) / steps;
+}
+// An event of a fixed length that begins `from` after each multiple of every_ms: 0 .. 1, otherwise -1.
+static float planned(uint32_t song, uint32_t every_ms, uint32_t from, uint32_t length_ms) {
+  const uint32_t in = song % every_ms;
+  return in >= from && in < from + length_ms ? (float)(in - from) / length_ms : -1;
+}
+
 // Neon colors that are all equally bright: azure, violet, magenta, pink, orange and back again.
 static Color neon(float turns) {
   static const Color kNeon[] = {{0, 0.6f, 1}, {0.65f, 0.42f, 1}, {1, 0.3f, 1}, {1, 0.36f, 0.5f}, {1, 0.42f, 0},
@@ -584,7 +599,8 @@ static FxGaze gaze_at_hand(void) {
 
 // --- Glitch cat ------------------------------------------------------------
 // A neon cat eye on a bad video connection. Mostly calm; in bursts, bands of it
-// jump sideways and the color channels drift apart. It has the shape of the almond
+// jump sideways and the color channels drift apart: on the 1 of every second bar, and as a
+// longer one through the last two beats of a phrase. It has the shape of the almond
 // eyes: it uses their tables, the iris follows the pointed pupil and the lids
 // continue the outline painted on the head.
 
@@ -617,10 +633,10 @@ struct GlitchSize {
 };
 
 // blast: 0 .. 1, a drop tears the whole picture to pieces. real: a clock that does not speed up.
-static void glitch_bands(uint32_t t, const GlitchSize& size, float blast, uint32_t real) {
+static void glitch_bands(uint32_t t, uint32_t song, const GlitchSize& size, float blast, uint32_t real) {
   s_gs.noise = t / 40;
-  const float burst = event(t, 3200, 750, 11);
-  const uint32_t step = blast > 0 ? real / 155 : t / 85;
+  const float burst = max(planned(song, 4000, 0, 500), planned(song, 16000, 15000, 1000));
+  const uint32_t step = blast > 0 ? real / 155 : song / 125;  // four per beat
   int      sy     = 0;
   uint32_t band   = 0;
   while (sy < FX_SIZE) {
@@ -646,7 +662,7 @@ static void glitch_bands(uint32_t t, const GlitchSize& size, float blast, uint32
       s_gs.split[sy] = (uint8_t)split;
       s_gs.mode[sy]  = (uint8_t)mode;
       // Scan lines, and a soft bright bar that slowly rolls down.
-      const float bar = fabsf(cycle(t, 5200) * 1.4f - 0.2f - sy / (float)FX_SIZE);
+      const float bar = fabsf(cycle(t, 4000) * 1.4f - 0.2f - sy / (float)FX_SIZE);
       const float light = (sy % 4 < 2 ? 200 : 140) + 55 * (1 - smooth(0, 0.09f, bar));
       s_gs.light[sy]  = (uint8_t)(light + (255 - light) * blast);
     }
@@ -795,7 +811,7 @@ static void almond_begin(const FxFrame& frame) {
     }
   }
 
-  glitch_bands(f.t, {7, 16, 9, 86}, blast, f.real);
+  glitch_bands(f.t, f.song, {7, 16, 9, 86}, blast, f.real);
 }
 
 // The lids jump along with the bands of the picture.
@@ -898,7 +914,8 @@ static void almond_column(int sx, int from, int to, uint16_t* out) {
 }
 
 // --- Disco ball ------------------------------------------------------------
-// Each mirror tile reflects one point of an imaginary club with moving spots.
+// Each mirror tile reflects one point of an imaginary club with moving spots. They sweep in step
+// with the phrase, and on the 1 of every bar the colored ones change their color.
 
 static constexpr int kDiscoRows = 20, kDiscoCols = 40;
 static struct {
@@ -915,7 +932,7 @@ static struct {
 // club gets darker, and single tiles twinkle. flood: the same light on all tiles.
 // hand: the finger is a white spotlight, and tapping sends a ring of colors around the ball.
 // party: how much of the ball is white with neon dots instead.
-static void disco_light(uint32_t t, int32_t rot, float fill, float calm = 0, float flood = 0,
+static void disco_light(uint32_t t, uint32_t song, int32_t rot, float fill, float calm = 0, float flood = 0,
                         const Hand* hand = nullptr, float party = 0) {
   if (!s_di.ready) {
     s_di.ready = true;
@@ -938,13 +955,13 @@ static void disco_light(uint32_t t, int32_t rot, float fill, float calm = 0, flo
   float dir[kSpots + 1][3];
   int   spots = kSpots;
   for (int i = 0; i < kSpots; i++) {
-    const float az = fsin(cycle(t, 7000 + 1700 * i) + i * 0.37f) * 0.36f;
-    const float el = fsin(cycle(t, 9100 + 1300 * i) + i * 0.61f) * 0.23f;
+    const float az = fsin(cycle(song, i & 1 ? 16000 : 8000) + i * 0.37f) * 0.36f;
+    const float el = fsin(cycle(song, i & 2 ? 8000 : 16000) + i * 0.61f) * 0.23f;
     dir[i][0]      = fsin(az) * fcos(el);
     dir[i][1]      = fsin(el);
     dir[i][2]      = fcos(az) * fcos(el);
     spot[i]        = i % 4 == 0 ? Color{1.6f, 1.6f, 1.6f}
-                            : hsv(i * 0.381f + cycle(t, 31000), 0.85f, 1.8f);
+                            : hsv(i * 0.381f + stepped(song, 2000, 150, 8) * 3, 0.85f, 1.8f);
   }
   float fx = 0, fy = 0, fz = 1, ring = -1, glow = 0;
   if (hand) {
@@ -1036,7 +1053,7 @@ static void disco_begin(const FxFrame& f) {
   }
   const int32_t push  = (int32_t)(4096 * drop_turn(f, 4, 6));
   const float   party = f.drop_s < 5 ? smooth(0.05f, 0.3f, f.drop_s) * (1 - smooth(2.5f, 5, f.drop_s)) : 0;
-  disco_light(f.real, (turn(f.t, 15000) + push) * -s_side - (int32_t)(roll * 4096) * s_side, 0, f.calm,
+  disco_light(f.real, f.song, (turn(f.t, 16000) + push) * -s_side - (int32_t)(roll * 4096) * s_side, 0, f.calm,
               1.3f * f.hit, s_hand.active ? &s_hand : nullptr, party);
 }
 
@@ -1055,7 +1072,8 @@ static inline uint16_t disco_tile(int32_t x, int sy) {
 static inline uint16_t disco_px(const Px& p) { return disco_tile(p.x, p.sy); }
 
 // --- Laser -----------------------------------------------------------------
-// A fan of beams that opens, closes and turns. Where all meet it gets white. The beams
+// A fan of beams that opens on the 1 of every bar and closes until the next one, to alternating
+// sides, and turns. Where all meet it gets white. With the bars the colors move on. The beams
 // leave light behind that fades, so whatever moves gets smeared. Can be turned by touch.
 
 static constexpr int   kBeams      = 5;
@@ -1080,7 +1098,7 @@ static inline uint32_t light_pack(uint32_t r, uint32_t g, uint32_t b) {
 }
 
 static float laser_own(uint32_t t) {
-  return -s_side * (cycle(t, 19000) + 0.14f * fsin(cycle(t, 3700)));
+  return -s_side * (cycle(t, 19000) + 0.14f * fsin(cycle(t, 4000)));
 }
 
 // Leaves light where beam i has been since the latest frame.
@@ -1126,14 +1144,17 @@ static void laser_begin(const FxFrame& f) {
     for (uint16_t& c : left) c = (uint16_t)(c * keep >> 16);
   }
 
-  const float own  = fsin(cycle(f.t, 6100)) * (0.35f + 0.65f * wander(f.t, 4000, 3)) / kBeams;
+  static const float kFan[8] = {0.6f, -1, 0.75f, -0.5f, 0.6f, -1, 0.4f, -0.9f};  // bars of a phrase
+  const uint32_t bar = f.song % 2000;
+  const float own  = kFan[f.song / 2000 % 8] * smooth(0, 450, bar) * (1 - landing(f.song, 2000, 700)) *
+                     (0.9f + 0.1f * fsin(bar / 1000.0f)) / kBeams;
   const float fan  = own + (1.0f / kBeams - own) * blur;
   const float base = -spin_angle(f.t, laser_own, true, 6) + s_side * drop_turn(f, kPushTurns, kPushS);
   for (int i = 0; i < kBeams; i++) {
     const float a = base + s_side * fan * 0.5f * (i - kBeams / 2);
     s_la.sn[i]    = (int32_t)lroundf(sinf(a * 2 * kPi) * 16384);
     s_la.cs[i]    = (int32_t)lroundf(cosf(a * 2 * kPi) * 16384);
-    Color c = hsv(i / (float)kBeams + cycle(f.t, 27000), 0.95f, kLaserLight);
+    Color c = hsv(i / (float)kBeams + stepped(f.song, 2000, 200, 8), 0.95f, kLaserLight);
     if (blur > 0) c = mix(c, hsv(0.24f + 0.065f * i, 1, kLaserLight), blur);  // from lime to cyan
     const float   lit = 1 - 0.92f * blur;
     const int32_t red = (int32_t)(c.r * lit), green = (int32_t)(c.g * lit), blue = (int32_t)(c.b * lit);
@@ -1196,7 +1217,8 @@ static void laser_column(int sx, int from, int to, uint16_t* out) {
 }
 
 // --- Tunnel ----------------------------------------------------------------
-// Flight through colored frames whose shape changes: triangle, square, circle, ...
+// Flight through colored frames, one per beat. Their shape changes on the 1 of every second bar:
+// triangle, square, circle, ...
 
 static struct {
   int16_t shape[1024];  // distance factor per direction, * 16384
@@ -1265,16 +1287,16 @@ static void tunnel_warp(const FxFrame& f) {
 
 static void tunnel_begin(const FxFrame& f) {
   static const uint8_t shapes[] = {4, 0, 3, 6, 5, 0};
-  const uint32_t n = f.t / 5000;
+  const uint32_t n = f.song / 4000;
   const int   from = shapes[n % sizeof(shapes)], to = shapes[(n + 1) % sizeof(shapes)];
-  const float m    = smooth(0.55f, 1, cycle(f.t, 5000));
+  const float m    = landing(f.song, 4000, 1500);
   for (int i = 0; i < 1024; i++) {
     s_tu.shape[i] = (int16_t)(16383 * (polygon(from, i) * (1 - m) + polygon(to, i) * m));
   }
   s_tu.rot   = s_side * turn(f.t, 13000);
-  s_tu.twist = (int32_t)(s_side * 330 * fsin(cycle(f.t, 17000)));
+  s_tu.twist = (int32_t)(s_side * 330 * fsin(cycle(f.song, 16000)));
   // The colors repeat after 8 frames, so the clock may wrap there.
-  s_tu.fly = (int32_t)((uint64_t)(f.t % 4400) * 8192 / 4400);
+  s_tu.fly = (int32_t)((uint64_t)(f.t % 4000) * 8192 / 4000);
   s_tu.hue = (uint8_t)(turn(f.t, 21000) >> 4);
   tunnel_warp(f);
 
@@ -1288,7 +1310,7 @@ static void tunnel_begin(const FxFrame& f) {
   }
   if (s_hand.down) late = min(2.4f, late + s_hand.dt * smooth(0, 1, s_hand.pull));
   else late *= expf(-s_hand.dt / 0.7f);
-  s_tu.fly += (int32_t)((1 - late / 4.4f) * 8192);
+  s_tu.fly += (int32_t)((1 - late / 4) * 8192);
   s_tu.twist += (int32_t)(-s_side * 2600 * soft_limit(1.2f * s_hand.coil));
   s_tu.rot += (int32_t)(s_side * 4096 * s_hand.wind);
   const float far  = sqrtf(s_hand.x * s_hand.x + s_hand.y * s_hand.y);
@@ -1320,7 +1342,8 @@ static inline uint16_t tunnel_px(const Px& p) {
 }
 
 // --- Hypno spiral ----------------------------------------------------------
-// Both eyes turn against each other, slow down and change direction.
+// Both eyes turn against each other, slow down and change direction: for two of eight bars it runs
+// backwards. The change is on the 1 of a bar.
 
 static struct {
   int32_t  phase, wave;
@@ -1340,15 +1363,15 @@ static void hypno_begin(const FxFrame& f) {
   const float left = f.drop_s < kPushS ? 1 - f.drop_s / kPushS : 0;
   const float fast = smooth(0.3f, 1.2f, 3 * kPush / kPushS * left * left);
   const float hit  = min(1.0f, 1.3f * f.hit);
-  s_hy.phase = (int32_t)(4096 * (cycle(f.t, 1500) + 2.6f * fsin(cycle(f.t, 21000)) + drop_turn(f, kPush, kPushS)));
-  s_hy.wave  = turn(f.t, 2300);
+  s_hy.phase = (int32_t)(4096 * (cycle(f.t, 2000) + 1.8f * fsin(cycle(f.t, 16000)) + drop_turn(f, kPush, kPushS)));
+  s_hy.wave  = turn(f.t, 2000);
   const float h = cycle(f.t, 26000);
   for (int i = 0; i <= 128; i++) {
     const Color own = hsv(h + i * 0.0022f, 0.97f, 1);
     s_hy.arm[i] = rgb(mix(mix(own, {1, 0.2f, 0.7f}, fast), {1, 1, 1}, hit));
   }
   s_hy.dark = rgb(mix(mix(hsv(h + 0.5f, 1, 0.13f), {0.05f, 0.52f, 1}, fast), {1, 1, 0}, hit));
-  s_hy.core = 60 + (int32_t)(18 * fsin(cycle(f.t, 1150)) + 260 * f.hit);
+  s_hy.core = 60 + (int32_t)(18 * fsin(cycle(f.t, 1000)) + 260 * f.hit);
 
   // Going around winds the spiral up or opens it until it runs the other way. The finger
   // presses a dent that the arms bend around, and tapping sends out a ring.
@@ -1389,7 +1412,7 @@ static inline uint16_t hypno_px(const Px& p) {
 
 // --- Grin ------------------------------------------------------------------
 // A Cheshire cat mouth with fangs. The fur stripes fade away until only the grin
-// is left; now and then it laughs.
+// is left; in every fourth bar it laughs.
 
 static struct {
   int16_t  up[FX_SIZE], lo[FX_SIZE], cutU[FX_SIZE], cutL[FX_SIZE], bow[FX_SIZE];
@@ -1399,8 +1422,8 @@ static struct {
 } s_gr;
 
 static void grin_begin(const FxFrame& f) {
-  const float laugh = event(f.t, 8000, 2000, 71);
-  float       open  = 0.10f + 0.10f * fsin(cycle(f.t, 3400));
+  const float laugh = planned(f.song, 8000, 6000, 2000);
+  float       open  = 0.10f + 0.10f * fsin(cycle(f.t, 4000));
   float       gape  = 0;
   if (laugh >= 0) {
     const float env = smooth(0, 0.12f, laugh) * (1 - smooth(0.85f, 1, laugh));
@@ -1587,13 +1610,14 @@ static void coin_step(uint32_t flips, float flip) {
 
 static void symbols_begin(const FxFrame& f) {
   static const uint16_t colors[] = {0xF80B, 0x1F1F, 0xFBC1, 0xFF20};
-  const uint32_t slot = 3200;
-  const float    in   = cycle(f.t, slot);
-  // One flip per slot: the picture changes while it is edge-on.
+  const uint32_t slot = 4000;
+  const float    in   = cycle(f.song, slot);
+  // One flip per slot, every two bars; the new symbol lands on the 1. The picture changes while
+  // it is edge-on.
   const float flip = smooth(0.80f, 1, in);
-  int         n    = (int)((f.t / slot + (flip >= 0.5f ? 1 : 0)) % 4);
+  int         n    = (int)((f.song / slot + (flip >= 0.5f ? 1 : 0)) % 4);
   int         next = (n + 1) % 4, columns = 4;  // a few per frame, so that no frame is slow
-  coin_step(f.t / slot, flip);
+  coin_step(f.song / slot, flip);
   if (s_coin.state != s_coin.FREE) {
     const int side = (int)floorf(s_coin.at + 0.5f);
     if (s_coin.state == s_coin.MOVING) {
@@ -1611,7 +1635,7 @@ static void symbols_begin(const FxFrame& f) {
     s_sy.loaded = n;
   }
   if (next != n) symbols_prepare(next, columns);
-  float pulse = 0.86f + 0.06f * fsin(cycle(f.t, 1600));
+  float pulse = 0.86f + 0.06f * fsin(cycle(f.t, 2000));
   float wide  = max(0.03f, fabsf(fcos(flip * 0.5f))), tall = 1;
   // At the drop it jumps at us, white, and sends out a shock wave of neon rings.
   const float age = f.drop_s, jump = age < 0.7f ? smooth(0, 0.1f, age) * (1 - smooth(0.15f, 0.7f, age)) : 0;
@@ -1627,7 +1651,7 @@ static void symbols_begin(const FxFrame& f) {
       wide = 1;
     }
     if (s_coin.toss < 1.2f) pulse *= 1 + 0.22f * fsin(s_coin.toss / 2.4f);  // towards us and back
-  } else if (s_coin.state == s_coin.LANDED && f.t / slot != s_coin.slot) {
+  } else if (s_coin.state == s_coin.LANDED && f.song / slot != s_coin.slot) {
     wide = 1;  // it landed in the middle of a flip, which is left out
   }
   s_sy.ix     = (int32_t)(1024 / (pulse * wide));
@@ -1636,7 +1660,7 @@ static void symbols_begin(const FxFrame& f) {
   // Rings running outwards. Behind the front of the wave the gaps glow as well, all equally bright:
   // so fast, black ones would flicker.
   static constexpr float kWaveS = 3.2f, kFrontS = 0.45f;
-  const int32_t ripple = turn(f.t, 1800) * 40 / 4096 + (int32_t)(40 * drop_turn(f, 9, kWaveS)) % 40;
+  const int32_t ripple = turn(f.t, 2000) * 40 / 4096 + (int32_t)(40 * drop_turn(f, 9, kWaveS)) % 40;
   const float   glow   = age < kWaveS ? 1 - smooth(1.4f, kWaveS, age) : 0;
   const float   front  = 150 * age / kFrontS, hue = cycle(f.t, 5000);
   s_sy.beyond = (int32_t)(400 * glow);
@@ -1666,7 +1690,8 @@ static inline uint16_t symbols_px(const Px& p) {
 }
 
 // --- Kaleidoscope ----------------------------------------------------------
-// Only one of twelve mirrored wedges is computed, the rest are reflections.
+// Only one of twelve mirrored wedges is computed, the rest are reflections. Every four bars the
+// pieces tumble into another pattern.
 
 static struct {
   uint8_t wedge[1024];
@@ -1691,7 +1716,7 @@ static void kaleido_begin(const FxFrame& f) {
 
   float ox = 0.42f + 0.13f * fsin(cycle(f.t, 17000)) + 0.08f * burst;
   float oy = 0.24f + 0.09f * fsin(cycle(f.t, 11300));
-  float fold = cycle(f.t, 53000) + drop_turn(f, 1, kBurstS), wide = 0.68f * (1 - 0.45f * burst), ring = -1, glow = 0;
+  float fold = cycle(f.t, 53000) + stepped(f.song, 8000, 700, 8) + drop_turn(f, 1, kBurstS), wide = 0.68f * (1 - 0.45f * burst), ring = -1, glow = 0;
   if (s_hand.active) {
     // Like the real thing: turning it makes the pieces fall into another pattern. The
     // finger also moves the mirrors, two fingers zoom, and tapping sends out a ring.
@@ -1705,7 +1730,7 @@ static void kaleido_begin(const FxFrame& f) {
     glow = 0.8f * s_hand.ringPower * smooth(1.3f, 0.9f, ring);
   }
   const float cs = fcos(fold), sn = fsin(fold);
-  const float flow = cycle(f.t, 2600) + drop_turn(f, 3, kBurstS), hue = cycle(f.t, 14000);
+  const float flow = cycle(f.t, 2000) + drop_turn(f, 3, kBurstS), hue = cycle(f.t, 14000);
   uint16_t palette[256];
   for (int i = 0; i < 256; i++) {
     Color c = hsv(hue + i / 256.0f, 0.92f, 1);
@@ -1781,8 +1806,9 @@ static void glitter_begin(float angle, uint32_t t) {
 }
 
 // --- Vinyl record ----------------------------------------------------------
-// Turns at 33 rpm and can be scratched. The label is the Grinsekatze sticker: the logo (data/logo.h, made by
-// tools/make_logo.py) on glitter foil. Every few seconds someone scratches.
+// Turns once per bar (30 rpm without music) and can be scratched. The label is the Grinsekatze sticker: the logo (data/logo.h, made by
+// tools/make_logo.py) on glitter foil. In every fourth bar someone scratches,
+// back and forth on each beat.
 
 static struct {
   uint8_t  groove[1024];
@@ -1799,7 +1825,7 @@ static constexpr uint16_t kLogoFur = 0xB29F, kLogoEar = 0xFA9E, kLogoEye = 0xF74
 static constexpr int kLogoHalf = LOGO_SIZE / 2;
 static constexpr int kLabelR   = kLogoHalf * 1024 / FX_SIZE;  // as Px::r
 
-static float vinyl_own(uint32_t t) { return cycle(t, 1800); }
+static float vinyl_own(uint32_t t) { return cycle(t, 2000); }
 
 static void vinyl_begin(const FxFrame& f) {
   if (!s_vi.ready) {
@@ -1819,13 +1845,13 @@ static void vinyl_begin(const FxFrame& f) {
   // 20 s per turn: finding back to the clock is only a slightly wrong speed.
   float angle = spin_angle(f.t, vinyl_own, false, 20);
 
-  const float scratch = event(f.t, 9000, 2600, 23);
+  const float scratch = planned(f.song, 8000, 6000, 2000);
   // Not while the record is turned by hand, and not from the middle of a scratch.
   if (s_sp.mode != SPIN_OFF) s_vi.quiet = true;
   else if (scratch < 0) s_vi.quiet = false;
   if (scratch >= 0 && !s_vi.quiet) {
     const float env = smooth(0, 0.15f, scratch) * (1 - smooth(0.8f, 1, scratch));
-    angle += env * 0.17f * fsin(scratch * 6);
+    angle += env * 0.17f * fsin(scratch * 4);
     s_sp.shown = angle;
   }
   angle += drop_turn(f, 2, 3.5f);
@@ -1985,7 +2011,7 @@ static struct {
 
 // Everything about stop number n is random, but the same on both displays.
 static uint32_t sticker_stop_time(uint32_t n) {
-  return n * 5400 + (n ? (uint32_t)(rnd(n * 8 + 1) * 2400) : 0);
+  return n * 6000 + (rnd(n * 8 + 1) < 0.5f ? 0 : 2000);  // on the 1 of a bar
 }
 static float sticker_stop_angle(uint32_t n) {  // turns
   const float kind = rnd(n * 8 + 2);
@@ -2015,11 +2041,11 @@ struct StickerPose {
   bool  other;    // which one winks
 };
 static StickerPose sticker_pose(uint32_t t) {
-  uint32_t n = t / 5400;
-  if (t < sticker_stop_time(n)) n--;
-  const uint32_t in   = t - sticker_stop_time(n);
-  const uint32_t len  = sticker_stop_time(n + 1) - sticker_stop_time(n);  // 3.0 .. 7.8 s
-  const uint32_t rest = 1400;
+  uint32_t n = t / 6000;
+  if (n && t < sticker_stop_time(n)) n--;
+  const uint32_t in   = max((int32_t)0, (int32_t)(t - sticker_stop_time(n)));  // the first may come later
+  const uint32_t len  = sticker_stop_time(n + 1) - sticker_stop_time(n);  // 2, 3 or 4 bars
+  const uint32_t rest = 1500;  // starts with beat 4
   float          dir  = rnd(n * 8 + 4) < 0.5f ? -1 : 1;
 
   float way = sticker_part(sticker_stop_angle(n), sticker_stop_angle(n + 1), dir);
@@ -2047,7 +2073,7 @@ static StickerPose sticker_pose(uint32_t t) {
 static float sticker_own(uint32_t t) { return sticker_pose(t).turns; }
 
 static uint32_t sticker_next_stop(uint32_t t) {
-  uint32_t n = t / 5400;
+  uint32_t n = t / 6000;
   while (sticker_stop_time(n) < t) n++;
   return sticker_stop_time(n);
 }
@@ -2099,7 +2125,7 @@ static void sticker_begin(const FxFrame& f, bool black) {
                             s_side * drop_turn(f, 4, 4);
   s_st.sn = (int32_t)lroundf(sinf(turns * 2 * kPi) * 16384);  // the table would jerk
   s_st.cs = (int32_t)lroundf(cosf(turns * 2 * kPi) * 16384);
-  glitter_begin(turns + cycle(f.t, 5200), f.t);
+  glitter_begin(turns + cycle(f.t, 4000), f.t);
   if (black) memset(s_gt.foil, 0, sizeof(s_gt.foil));
 
   // Both eyes blink together, but wink one at a time.
@@ -2108,10 +2134,10 @@ static void sticker_begin(const FxFrame& f, bool black) {
   sticker_eyes(f, winks == 0 ? wink : 1, winks == 1 ? wink : 1, 0.75f + 0.55f * f.pupil / 1024);
 
   s_st.star = 0;
-  const float flare = event(f.t, 2600, 700, 57);
+  const float flare = planned(f.t, 2000, 0, 700);  // on every 1
   if (flare >= 0) {
     // Somewhere on the glitter: try random places until one fits.
-    for (uint32_t n = f.t / 2600 * 16, i = 0; i < 16; i++) {
+    for (uint32_t n = f.t / 2000 * 16, i = 0; i < 16; i++) {
       const uint32_t h = hash32(n + i);
       const int x = 25 + h % 190, y = 25 + (h >> 12) % 190, m = s_mem.sticker[y][x];
       if ((m != LOGO_GRIN * 32 && (m != LOGO_FOIL * 32 || black)) ||  // not on a line
@@ -2258,9 +2284,10 @@ static void trippy_begin(const FxFrame& f) {
 
   // Shape: sways, twists around the middle and ripples; the displays mirror each other.
   const float sway  = 0.035f * fsin(cycle(t, 7300)) + 0.02f * fsin(cycle(t, 11900));
-  // Every 12 s something bigger happens, in turn: a twist, or only the grin is left.
-  const bool  fades = t / 12000 & 1;
-  const float big   = event(t, 12000, 6000, 71);
+  // Something bigger in the second half of every four bars, over on the 1, in turn: a twist, or
+  // only the grin is left.
+  const bool  fades = f.song / 8000 & 1;
+  const float big   = planned(f.song, 8000, 4000, 4000);
   const float twist = fades ? -1 : big, gone = fades ? big : -1;
   // Winds up to one turn in the middle and back; the edge hardly moves.
   const float swell = drop_swell(f, 2.5f);
@@ -2268,8 +2295,8 @@ static void trippy_begin(const FxFrame& f) {
   const float curl  = 0.05f * fsin(cycle(t, 9700));
   const Wobble push = wobble(t);
   const float melt  = 0.25f + 0.75f * wander(t, 4700, 301) + 1.5f * push.energy + 1.5f * swell;
-  const float breath = 1 + 0.035f * fsin(cycle(t, 4300));
-  const float wave  = cycle(t, 2900);
+  const float breath = 1 + 0.035f * fsin(cycle(t, 4000));
+  const float wave  = cycle(t, 4000);
   for (int i = 0; i < 256; i++) {
     const float r = i / 255.0f, in = (1 - r) * (1 - r);
     float a = (sway + curl * (1 - 2 * r) + wind * in) * -s_side - push.swing * (1.1f * in + 0.10f);
@@ -2295,7 +2322,7 @@ static void trippy_begin(const FxFrame& f) {
   // Colors. Everything runs through the color wheel, the parts at a distance to each other.
   const float hue  = cycle(t, 12000) + 0.3f * push.energy;
   const float body = gone < 0 ? 1 : 1 - smooth(0.05f, 0.35f, gone) * (1 - smooth(0.7f, 1, gone));
-  const float run  = cycle(t, 1900);
+  const float run  = cycle(t, 2000);
   for (int i = 0; i < 256; i++) {
     const float d = s_tr.away[i & 31];
     float h = hue, tint = 0, light = 0;
@@ -2342,10 +2369,10 @@ static void trippy_begin(const FxFrame& f) {
                     (uint8_t)clampi((int)(light * 32 + 0.5f), 0, 32)};
   }
 
-  // Pupils: one shape melts into the next.
-  const uint32_t shape_ms = 3400, n = t / shape_ms;
+  // Pupils: one shape melts into the next, which is there on the 1 of every second bar.
+  const uint32_t shape_ms = 4000, n = f.song / shape_ms;
   const int   from = (int)(n % 5), to = (int)((n + 1) % 5);
-  const float part = smooth(0.55f, 1, cycle(t, shape_ms));
+  const float part = landing(f.song, shape_ms, 1500);
   const float size = 8.2f * (0.88f + 0.24f * f.pupil / 1024) * 16;
   for (int i = 0; i < 256; i++) {
     s_tr.pupil[i] = (uint16_t)(65536 * 128 / (size * (s_tr.shape[from][i] * (1 - part) + s_tr.shape[to][i] * part)));
@@ -2357,7 +2384,7 @@ static void trippy_begin(const FxFrame& f) {
   s_tr.px[0]   = (int32_t)((ex + gx) * 16);
   s_tr.px[1]   = (int32_t)((mirror + gx) * 16);
   s_tr.py      = (int32_t)((ey + gy) * 16);
-  s_tr.eye_hue = (uint8_t)(int)((cycle(t, 2300) + hue) * 256);
+  s_tr.eye_hue = (uint8_t)(int)((cycle(t, 2000) + hue) * 256);
 
   for (int sx = 0; sx < FX_SIZE; sx++) {
     if (s_tr.top[sx] == 255) continue;
@@ -2554,10 +2581,10 @@ static void kitties_begin(const FxFrame& f) {
   const float drag   = 0.13f * soft_limit(s_ki.speed);
   const float energy = fabsf(soft_limit(s_ki.speed / 2));
 
-  // Every 14 s something bigger, in turn: a swirl, or the cats fade ring by ring until
-  // only their eyes and grins are left.
-  const bool  fades = t / 14000 & 1;
-  const float big   = event(t, 14000, 7000, 83);
+  // Something bigger in the second half of every phrase, over on the 1, in turn: a swirl, or the
+  // cats fade ring by ring until only their eyes and grins are left.
+  const bool  fades = f.song / 16000 & 1;
+  const float big   = planned(f.song, 16000, 8000, 8000);
   const float wind  = fades || big < 0 ? 0 : smooth(0, 0.5f, big) * (1 - smooth(0.5f, 1, big));
 
   // The pupil: two arcs that meet in pointed tips. Half its height and width, units of Px.
@@ -2567,9 +2594,8 @@ static void kitties_begin(const FxFrame& f) {
   const float cx = -(f.gazeX - 512) * 26.0f / 512 - 6 * s_side, cy = (f.gazeY - 512) * 24.0f / 512;
   s_ki.pupil = (int32_t)(KIT_EDGE * 65536);
 
-  // Outward one ring in 0.6 s, sometimes a bit faster or slower.
-  const float breath = 0.33f * fsin(cycle(t, 9100));
-  s_ki.flow = (uint16_t)(int32_t)(cycle(t, 600 * KIT_N) * 65536 + (breath + 0.5f * energy) * 65536 / KIT_N);
+  // Outward one ring per beat.
+  s_ki.flow = (uint16_t)(int32_t)(cycle(t, 500 * KIT_N) * 65536 + 0.5f * energy * 65536 / KIT_N);
 
   const float melt = 3 + 5 * wander(t, 4900, 401) + 5 * energy;
   const float w0 = cycle(t, 5300), w1 = cycle(t, 6700), w2 = cycle(t, 4100), w3 = cycle(t, 7900);
@@ -2603,7 +2629,7 @@ static void kitties_begin(const FxFrame& f) {
   const int   first = (uint16_t)(s_ki.pupil - s_ki.flow) * KIT_N >> 16;
   const float into  = ((uint16_t)(s_ki.pupil - s_ki.flow) * KIT_N & 0xFFFF) / 65536.0f;
   const float hue   = cycle(t, 15000) + 0.15f * energy;
-  const float dance = fsin(cycle(t, 1700));
+  const float dance = fsin(cycle(t, 2000));  // leans over to beats 2 and 4
   for (int k = 0; k < KIT_RINGS; k++) {
     const int   ring = (first + k) % KIT_N;
     const float out  = k - into;  // rings away from the pupil
@@ -2629,7 +2655,7 @@ static void kitties_begin(const FxFrame& f) {
       const uint32_t kind = hash32(id + 5000) % 12;
       c.look = kind == 0 ? KIT_HEARTS : kind == 1 ? KIT_CROSSED : KIT_OPEN;
       // Now and then one winks or smiles; when the big eye blinks, all close their eyes.
-      const uint32_t slot = t / 1300 + id * 7;
+      const uint32_t slot = t / 1000 + id * 7;
       if (rnd(slot * 193 + id) < 0.16f) c.look = hash32(slot + id) & 1 ? KIT_WINK : KIT_HAPPY;
       if (open < 0.7f) c.look = KIT_HAPPY;
     }
@@ -2701,7 +2727,7 @@ static void kitties_row(int sy, int from, int to, uint16_t* out) {
 // The picture is bent column by column. Two curves along the lips cut the logo in three:
 // what is above and below moves away, and the ball appears between them.
 
-static constexpr int   kMawMs   = 24000;  // one round
+static constexpr int   kMawMs   = 16000;  // one round: a phrase
 static constexpr float kMawHalf = 95;     // half width of the mouth on the logo, pixels
 static constexpr int   kMawStars = 3;
 static struct {
@@ -2717,14 +2743,17 @@ static struct {
   struct Spark { uint8_t x, y, size; uint16_t color; } spark[2][8][8];
   uint8_t  drift[2][8];
   int32_t  star_x[kMawStars], star_y[kMawStars], star[kMawStars];
+  int32_t  in;                              // place in the round
 } s_mw;
 
-// How far the mouth is open at time t of a round: 0 = grin, 1 = only the ball.
+// How far the mouth is open at time t of a round: 0 = grin, 1 = only the ball. It pulls on the 1 and
+// 3 of bar 3 and on the 1 of bar 4. The ball is free from bar 5 on, and for the next phrase the
+// mouth is shut.
 static float maw_open(int32_t t) {
   static const struct { uint16_t ms; float open; } keys[] = {
-      {0, 0},        {5000, 0},     {5350, 0.17f}, {6100, 0.11f}, {6450, 0.36f}, {7250, 0.29f},
-      {7600, 0.57f}, {8500, 0.49f}, {9300, 1},     {17500, 1},    {18900, -0.05f}, {19300, 0.03f},
-      {19700, 0},    {kMawMs, 0}};
+      {0, 0},        {4000, 0},     {4350, 0.17f}, {5000, 0.11f}, {5350, 0.36f}, {6000, 0.29f},
+      {6350, 0.57f}, {7200, 0.49f}, {8000, 1},     {14000, 1},    {15000, -0.05f}, {15300, 0.03f},
+      {15600, 0},    {kMawMs, 0}};
   t = (t + kMawMs) % kMawMs;
   int i = 1;
   while (t >= keys[i].ms) i++;
@@ -2734,9 +2763,9 @@ static float maw_open(int32_t t) {
 // How hard it pulls at the moment, 0 .. 1.
 static float maw_jerk(int32_t t) { return clamp01((maw_open(t + 60) - maw_open(t - 60)) * 9); }
 
-// Turns of the head, > 0: clockwise. Rocks as if to music and trembles while it pulls.
+// Turns of the head, > 0: clockwise. Rocks to the music and trembles while it pulls.
 static float maw_own(uint32_t t) {
-  const int32_t in = t % kMawMs;
+  const int32_t in = s_mw.in;
   return s_side * (0.016f * fsin(cycle(t, 2000)) * (1 - smooth(0.6f, 1, maw_open(in))) +
                    0.005f * maw_jerk(in) * fsin(cycle(t, 90)));
 }
@@ -2785,7 +2814,7 @@ static void maw_begin(const FxFrame& f) {
     sticker_prepare();
     maw_prepare();
   }
-  const int32_t in    = f.t % kMawMs;
+  const int32_t in    = s_mw.in = f.song % kMawMs;
   // At a drop the cat tears its mouth open at once, however far it was, and the ball goes off in it.
   const float   torn  = f.drop_s < 4.6f ? smooth(0, 0.16f, f.drop_s) * (1 - smooth(3.4f, 4.6f, f.drop_s)) : 0;
   const float   own   = maw_open(in), open = own + (1 - own) * torn, wide = clamp01(open);
@@ -2798,11 +2827,11 @@ static void maw_begin(const FxFrame& f) {
   s_mw.cs = (int32_t)lroundf(cosf(angle) * 16384);
 
   // The ball sways behind the grin and turns twice while it is free.
-  const float spin = 2 * smooth(5000, 20000, in) + 0.02f * fsin(cycle(f.t, 6000)) + drop_turn(f, 1, 16);
+  const float spin = 2 * smooth(4000, 15500, in) + 0.02f * fsin(cycle(f.t, 6000)) + drop_turn(f, 1, 16);
   // It stays bright while it whirls, or its spots of light going around would flicker.
   const float whirl = f.drop_s < 2.5f ? smooth(0, 0.05f, f.drop_s) * (1 - smooth(0.8f, 2.5f, f.drop_s)) : 0;
   const float flood = max(1.3f * f.hit, 0.8f * whirl);
-  disco_light(f.t, (int32_t)(spin * 4096) * -s_side, 0.05f + 0.55f * (1 - ball), 0, flood);
+  disco_light(f.t, f.song, (int32_t)(spin * 4096) * -s_side, 0.05f + 0.55f * (1 - ball), 0, flood);
 
   const float half = kMawHalf + 37 * open;  // the mouth gets wider than the glass
   const float zoom = half / kMawHalf, axis = LOGO_MIRROR / 2;
@@ -2824,9 +2853,9 @@ static void maw_begin(const FxFrame& f) {
     s_mw.from_lo[sx] = (int16_t)(b * 16);
   }
 
-  // Squeezes its eyes at every jerk; winks when all is over, one eye on each display.
+  // Squeezes its eyes at every jerk; winks on beat 3 when all is over, one eye on each display.
   const float squint = 1 - 0.6f * jerk;
-  const float wink   = 1 - smooth(20600, 20750, in) * (1 - smooth(21250, 21450, in));
+  const float wink   = 1 - smooth(950, 1100, in) * (1 - smooth(1600, 1800, in));
   sticker_eyes(f, squint * (s_side < 0 ? wink : 1), squint * (s_side < 0 ? 1 : wink),
                0.75f + 0.55f * f.pupil / 1024 + 0.6f * wide);
 
@@ -2935,7 +2964,7 @@ static void maw_row(int sy, int from, int to, uint16_t* out) {
 // All cats are the logo at scales that differ by kDiveStep, around one fixed point: once
 // the next cat is as large as the first one was, it takes its place and nothing jumps.
 
-static constexpr uint32_t kDiveMs   = 7000;  // from one cat to the next
+static constexpr uint32_t kDiveMs   = 8000;  // from one cat to the next: four bars
 static constexpr float    kDiveStep = 13;    // size of a cat / size of the one in its pupil
 // Largest circle that fits into the left eye, in pixels of the logo. The pupil fills it, and at kDiveStep it covers the display: kDiveR * kDiveStep > HALF.
 static constexpr float kDiveX = 71.0f, kDiveY = 112.5f, kDiveR = 9.8f;
@@ -3153,8 +3182,8 @@ static void dive_begin(const FxFrame& f) {
   dive_iris();
   // A drop is hyperspeed: through some more cats in a rush. Their hues slide over to those of the
   // cats that would be there without it, so that nothing jumps at the end.
-  const uint32_t own  = f.t / kDiveMs;
-  const float    rush = drop_turn(f, kRush, kRushS), at = cycle(f.t, kDiveMs) + rush;
+  const uint32_t own  = f.song / kDiveMs;
+  const float    rush = drop_turn(f, kRush, kRushS), at = cycle(f.song, kDiveMs) + rush;
   const uint32_t n    = own + (uint32_t)at;
   const float    in   = at - (int)at;
   const float    slid = f.drop_s < kRushS ? smooth(0, 1, f.drop_s / kRushS) : 1;
@@ -3162,7 +3191,7 @@ static void dive_begin(const FxFrame& f) {
   const float scale = expf(logf(kDiveStep) * in);
   const float turns = -spin_angle(f.t, dive_own, true, 2);
   const float sn = sinf(turns * 2 * kPi), cs = cosf(turns * 2 * kPi);
-  glitter_begin(turns + cycle(f.t, 5200), f.t);  // the grins, like the sticker
+  glitter_begin(turns + cycle(f.t, 4000), f.t);  // the grins, like the sticker
 
   // While it rushes, cats, irises and rings are neon that is about equally bright: else the dark
   // pupils flying past would flicker.
@@ -3204,7 +3233,7 @@ static void dive_begin(const FxFrame& f) {
   }
 
   s_dv.roll = (int32_t)(turns * 4096);
-  s_dv.ring = turn(f.t, 2600) + (int32_t)(4096 * drop_turn(f, 5, kRushS));
+  s_dv.ring = turn(f.t, 2000) + (int32_t)(4096 * drop_turn(f, 5, kRushS));
 }
 
 // Rings that fly outwards behind the cat. x, y: position on the logo, 1/256 pixels.
@@ -3391,7 +3420,7 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
       break;
     }
     case FX_AURORA:
-      s_mem.aurora.begin(f.t, f.column, s_side, spin_angle(f.t, aurora_own, true, 3), s_sin);
+      s_mem.aurora.begin(f.t, f.song, f.column, s_side, spin_angle(f.t, aurora_own, true, 3), s_sin);
       break;
     case FX_MUSIC: fx_music_begin(); break;
   }

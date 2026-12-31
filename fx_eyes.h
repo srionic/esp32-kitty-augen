@@ -42,7 +42,8 @@ enum FxId : uint8_t {
 #define FX_MUSIC_SIZE 466
 
 struct FxFrame {
-  uint32_t t;             // stage_clock_ms()
+  uint32_t t;             // stage_clock_ms(); what repeats after 500, 1000 or 2000 ms is on the
+                          // beat. For what happens every 8 beats or more, take song
   int16_t  gazeX, gazeY;  // 0 .. 1023, as in eye_anim_frame_gaze()
   int32_t  pupil;         // 0 (narrow) .. 1024 (wide)
   int32_t  open;          // eyelids: 256 = open, 0 = closed
@@ -53,6 +54,7 @@ struct FxFrame {
   float    calm = 0;       // 0 .. 1: no kick for long
   float    hit = 0;        // 0 .. 1: light of a drop
   float    drop_s = 1e9f;  // seconds since the drop
+  uint32_t song = 0;       // musical time: 500 ms per beat, a phrase of 32 beats begins every 16 s
 };
 
 /** Prepare one frame. Call before the lines of that frame. */

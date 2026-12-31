@@ -18,7 +18,10 @@ static void check(bool ok, const char* what, float value) {
   printf("FAILED: %s (%.3f)\n", what, value);
 }
 
-static const float kBeat = 60000 / 126.0f;
+#ifndef SIM_BPM
+#define SIM_BPM 126
+#endif
+static const float kBeat = 60000.0f / SIM_BPM;
 
 // --- The choreography ----------------------------------------------------------
 // 16 bars with a gap of so many beats after beat 32, at 40 pictures per second.
@@ -96,6 +99,52 @@ static void check_choreography() {
   check(p.follow == 0 && p.zoom == 1 && p.speed(0, 9) == 1 && p.lids == 1 && p.calm == 0, "neutral without music", p.follow);
 }
 
+// The musical time: on the beat, never backwards, in step again soon after a break and after the 1
+// has turned out to be somewhere else, and the same on a board that only gets the cues.
+static int apart(uint32_t a, uint32_t b, uint32_t span = SONG_PHRASE_MS) {
+  const int d = (int)((a % span + span - b % span) % span);
+  return min(d, (int)span - d);
+}
+static void check_song() {
+  for (float bpm : {92.0f, 126.0f, 152.0f}) {
+    const float period = 60000 / bpm;
+    Dance    left, right;
+    uint32_t song = 0, before = 0, other = 0;
+    int      worst = 0, eyes = 0, hurry = 0;
+    for (uint32_t t = 0; t < 512 * period; t += 25) {
+      const int beat = (int)(t / period);
+      // Silence, music, from beat 100 on another 1, a break from 200 to 232, silence from 400 on.
+      const int count = (beat < 100 ? beat : beat + 11) % 32;
+      DanceCue  cue   = {};
+      cue.playing     = beat >= 16 && beat < 400;
+      cue.count       = count + 1;
+      cue.period_ms   = period;
+      cue.beat_ms     = (uint32_t)ceilf(beat * period);
+      cue.gone        = beat >= 203 && beat < 232;
+      cue.gone_beats  = cue.gone ? beat - 199 : 0;
+      if (beat >= 232 && beat < 250) { cue.drop = 32; cue.drop_ms = (uint32_t)(232 * period); }
+      if (!cue.playing) {
+        cue.period_ms = SONG_BEAT_MS;
+        cue.count     = song % SONG_PHRASE_MS / SONG_BEAT_MS + 1;
+        cue.phrase    = song / SONG_PHRASE_MS;
+        cue.beat_ms   = t - 25 - song % SONG_BEAT_MS;
+      } else {
+        cue.phrase = dance_phrase(cue, t - 25, song);
+      }
+      before = song;
+      song   = left.update(t, cue, false).song;
+      if (t > 8000) other = right.update(t, cue, false).song;  // was switched on later
+      if (t) hurry = max(hurry, (int)(song - before));
+      const bool settled = (beat > 45 && beat < 100) || (beat > 145 && beat < 200) || (beat > 262 && beat < 400);
+      if (settled) worst = max(worst, apart(song, (uint32_t)((count + t / period - beat) * SONG_BEAT_MS)));
+      if (settled) eyes = max(eyes, abs((int)(song % SONG_WRAP_MS - other % SONG_WRAP_MS)));
+    }
+    check(worst < 40, "the musical time is on the beat, ms off", worst);
+    check(eyes < 10, "both eyes have the same musical time, ms apart", eyes);
+    check(hurry >= 0 && hurry < 100, "the musical time never jumps", hurry);
+  }
+}
+
 // --- Light of the pictures -------------------------------------------------------
 // A flash is a pair of opposite changes of at least 10 % of full light, where the darker side is
 // below 80 %, over at least a quarter of the picture (WCAG 2.3.1). Measured on 8 x 8 fields: how
@@ -149,6 +198,7 @@ static void measure(Flicker& f, uint32_t ms) {
 
 int main(int argc, char** argv) {
   check_choreography();
+  check_song();
   printf("choreography %s\n", s_failed ? "FAILED" : "OK");
   static const struct { float beat; const char* name; } k_moments[] = {
       {68.1f, "beat1"}, {70.5f, "beat3"}, {106, "calm10"}, {122, "sleepy"},
@@ -168,6 +218,7 @@ int main(int argc, char** argv) {
     Flicker  f;
     uint32_t step = 0;
     size_t   shot = 0;
+    int      off = 0, off_song = 0;  // of the two clocks, ms
     for (int pass = 0; pass < 8; pass++, round++) {
       const uint32_t from = (uint32_t)((round * 128 + (pass ? 118 : 64)) * kBeat);
       const uint32_t to   = (uint32_t)((round * 128 + 142) * kBeat);
@@ -177,6 +228,11 @@ int main(int argc, char** argv) {
         frame((g_eye->iris_min + g_eye->iris_max) / 2);
         if (ms - from > 1000) measure(f, ms);
         const float beat = ms / kBeat - round * 128;
+        if ((pass && beat > 138) || (beat > 82 && beat < 92)) {  // some time after a gap
+          const float song = ms / kBeat * SONG_BEAT_MS;
+          off      = max(off, apart(stage_clock_ms(), (uint32_t)song, SONG_BAR_MS));
+          off_song = max(off_song, apart(stage_song_ms(), (uint32_t)song));
+        }
         if (argc > 1 && shot < sizeof(k_moments) / sizeof(k_moments[0]) && beat >= k_moments[shot].beat) {
           char path[512];
           snprintf(path, sizeof path, "%s/%s_%s.raw", argv[1], g_eye->name, k_moments[shot++].name);
@@ -189,8 +245,10 @@ int main(int argc, char** argv) {
     }
     // Three flashes are six changes. The strobe of the sticker is an exception, see has_strobe() in stage.cpp.
     const bool strobe = g_eye->fx == FX_STICKER, many = f.worst > (strobe ? 22 : 6);
-    printf("%-18s at most %d changes of light per second, %.1f beats after the drop%s%s\n", g_eye->name, f.worst,
-           fmodf(f.worst_ms / kBeat + 64, 128) - 64, strobe ? "  (strobe)" : "", many ? "  TOO MANY" : "");
+    if (g_eye->fx) check(off < 100, "the clock of the design is in step with the bars, ms off", off);
+    check(off_song < 60, "the musical time in the pictures, ms off", off_song);
+    printf("%-18s at most %d changes of light per second, %.1f beats after the drop; clocks %d and %d ms off%s%s\n",
+           g_eye->name, f.worst, fmodf(f.worst_ms / kBeat + 64, 128) - 64, off, off_song, strobe ? "  (strobe)" : "", many ? "  TOO MANY" : "");
     if (many) s_failed++;
   }
   printf("%s\n", s_failed ? "FAILED" : "all OK");

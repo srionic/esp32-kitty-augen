@@ -17,7 +17,7 @@ static bool checkContacts(const EyeRuntime& eye) {
   const uint8_t fx = eye.fx;
   const FxContacts pair{2, {{42, 74}, {208, 178}}};
   auto draw = [&](uint32_t t) {
-    fx_begin_frame(fx, {t, 512, 512, 512, 256, &eye, false, t});
+    fx_begin_frame(fx, {t, 512, 512, 512, 256, &eye, false, t, 0, 0, 1e9f, t});
     uint32_t hash = 0;
     for (int y = 0; y < FX_SHOW_SIZE; y++) {
       fx_render_line(false, y, frame[y], y & 1);
@@ -26,7 +26,7 @@ static bool checkContacts(const EyeRuntime& eye) {
     return hash;
   };
   // Time starts over for the second side, so drop what the first one left.
-  fx_begin_frame(FX_CHROME, {0, 512, 512, 512, 256, &eye, false, 0});
+  fx_begin_frame(FX_CHROME, {0, 512, 512, 512, 256, &eye, false, 0, 0, 0, 1e9f, 0});
   fx_set_contacts(fx, {}, false, 0);
   fx_set_contacts(fx, {}, true, 0);
   const uint32_t base = draw(5230), released = draw(9000), rest = draw(16000);
@@ -53,7 +53,7 @@ static bool checkContacts(const EyeRuntime& eye) {
   // The lens closes, but the tunnel must retain the extra distance.
   if (after == rest) return false;
   auto flight = [&](uint32_t interval, uint32_t delay) {
-    fx_begin_frame(FX_CHROME, {20000, 512, 512, 512, 256, &eye, false, 20000});
+    fx_begin_frame(FX_CHROME, {20000, 512, 512, 512, 256, &eye, false, 20000, 0, 0, 1e9f, 20000});
     draw(20010);
     fx_set_contacts(fx, {1, {{235, 83}}, 20100}, false, 20100 + delay);
     for (uint32_t t = 20100 + delay; t < 23900; t += interval) draw(t);
@@ -76,11 +76,11 @@ static bool checkContacts(const EyeRuntime& eye) {
 
   // The left eye restarts and takes the shared clock back with it, while a
   // finger holds the right eye or just after it let go. The lens must close
-  // all the same. An untouched tunnel looks identical every 773.8 s, the
+  // all the same. An untouched tunnel looks identical every 30952 s, the
   // common multiple of its cycles; one that hangs only recovers by then.
-  const uint32_t lap = 773800;
+  const uint32_t lap = 30952000;
   for (bool held : {false, true}) {
-    fx_begin_frame(FX_CHROME, {lap, 512, 512, 512, 256, &eye, false, lap});
+    fx_begin_frame(FX_CHROME, {lap, 512, 512, 512, 256, &eye, false, lap, 0, 0, 1e9f, lap});
     draw(lap + 20000);
     fx_set_contacts(fx, {1, {{235, 83}}, lap + 20100}, false, lap + 20100);
     for (uint32_t t = 20100; t < 24000; t += 40) draw(lap + t);
@@ -107,7 +107,7 @@ static bool checkContacts(const EyeRuntime& eye) {
 // One short pulse should give a full blink, even across a clock wrap.
 static bool checkDragonBlink(const EyeRuntime& eye) {
   auto litPixels = [&](uint32_t ms, int open) {
-    const FxFrame f{0xffffff80u + ms, 512, 512, 512, open, &eye, false, 0xffffff80u + ms};
+    const FxFrame f{0xffffff80u + ms, 512, 512, 512, open, &eye, false, 0xffffff80u + ms, 0, 0, 1e9f, ms};
     fx_begin_frame(FX_DRAGON, f);
     int lit = 0;
     for (int y = 0; y < FX_DRAGON_SIZE; y++) {
@@ -128,7 +128,7 @@ static bool checkDragonBlink(const EyeRuntime& eye) {
 // or the two displays would drift apart. Also checks that they do something at all.
 static bool checkRest(const EyeRuntime& eye) {
   auto draw = [&](uint32_t t) {
-    fx_begin_frame(eye.fx, {t, 512, 512, 512, 256, &eye, false, t});
+    fx_begin_frame(eye.fx, {t, 512, 512, 512, 256, &eye, false, t, 0, 0, 1e9f, t});
     uint32_t hash = 0;
     for (int x = 0; x < eye.screen_w; x++) {
       fx_render_line(true, x, frame[x], x & 1);
@@ -138,7 +138,7 @@ static bool checkRest(const EyeRuntime& eye) {
   };
   uint32_t plain[2], touched[2];
   for (bool touch : {false, true}) {
-    fx_begin_frame(FX_LASER, {0, 512, 512, 512, 256, &eye, false, 0});
+    fx_begin_frame(FX_LASER, {0, 512, 512, 512, 256, &eye, false, 0, 0, 0, 1e9f, 0});
     fx_set_contacts(eye.fx, {}, true, 0);
     for (uint32_t t = 50000; t <= 80000; t += 40) {
       const float    a  = t * 0.006f;
@@ -167,9 +167,9 @@ int main() {
         size != (eye.fx == FX_DRAGON ? FX_DRAGON_SIZE : FX_SHOW_SIZE)) return 1;
     for (int side = 0; side < 2; side++) {
       g_eye_side = side;
-      for (uint32_t t : {0u, 119u, 240u, 471u, 2369u, 2370u, 4900u, 6300u, 6699u, 0xffffffffu}) {
+      for (uint32_t t : {0u, 119u, 240u, 471u, 1999u, 2000u, 2250u, 4900u, 6300u, 6699u, 0xffffffffu}) {
         const int16_t gaze = (t & 1) ? 1023 : 0;
-        const FxFrame f{t, gaze, gaze, 1024, 256, &eye, false, t};
+        const FxFrame f{t, gaze, gaze, 1024, 256, &eye, false, t, 0, 0, 1e9f, t};
         fx_begin_frame(eye.fx, f);
         for (int y = 0; y < size; y++) fx_render_line(false, y, frame[y]);
         fx_begin_frame(eye.fx, f);

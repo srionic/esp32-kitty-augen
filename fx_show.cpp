@@ -84,11 +84,11 @@ void Show::Electric::plasma(const FxFrame& f, const FxContacts& fingers) {
     }
   }
   const float pull = smooth(stream[0].pull);
-  const float charge = cycle(t, 6700);
+  const float charge = cycle(f.song + 6560, 8000);  // .82, where the shock front starts, is on the 1 of every fourth bar
   // A drop sets off the shock front.
   const bool drop = f.drop_s < 1.2f;
   const float fire = drop ? 1.6f * f.hit : smooth((charge - .68f) * 5) * smooth((1 - charge) * 10);
-  const float flow = cycle(t, 2350);
+  const float flow = cycle(t, 2000);
   for (int i = 0; i < 13; i++) {
     const float phase = i * .38197f;
     const float a = roll + i / 13.f + .042f * wave(flow + phase);
@@ -167,7 +167,8 @@ void Show::Electric::plasma(const FxFrame& f, const FxContacts& fingers) {
 }
 
 // Storm. A bolt grows along a deterministic, successively subdivided path.
-// The next strike starts on the opposite display after a short delay.
+// One comes on the 1 of every bar, in turns on the left and on the right display; the other one
+// follows after half a beat.
 //
 // Touch: a bolt strikes the finger at once. Then more and more sparks hang on to it, also
 // while it moves, and twice as fast while it rests. Lifted, it strikes from everywhere, and
@@ -203,15 +204,15 @@ void Show::Electric::bolt(Pt from, Pt to, uint32_t seed, float grown, float powe
 }
 
 void Show::Electric::storm(const FxFrame& f, int side, const Hand& hand) {
-  constexpr int interval = 2370;
+  constexpr int interval = 2000;
   const uint32_t t = f.t;
-  const int event = t / interval;
+  const bool drop = f.drop_s < 1.56f;
+  const int event = drop ? 7 : f.song / interval;  // the bolts of a drop must not change: the song may hurry now
   const bool firstEye = (event & 1) == (side < 0);
-  int ms = (int)(t % interval) - (firstEye ? 0 : 240);
+  int ms = (int)(f.song % interval) - (firstEye ? 0 : 250);
   // Calm before the storm, then the drop strikes both eyes at once. A strike that would have
   // come at the same time is left out.
   float power0 = max(0.f, 1 - 1.6f * f.calm);
-  const bool drop = f.drop_s < 1.56f;
   if (drop) {
     ms = (int)(f.drop_s * 1000);
     power0 = 1.7f;
@@ -477,7 +478,7 @@ void Show::Tunnel::begin(const FxFrame& f, const FxContacts& fingers) {
     m.speed = max(m.speed, jump);
     m.travel += 10.6f / 1.975f * (rampArea(f.drop_s, .25f) - rampArea(max(0.f, f.drop_s - 1.2f), 1.8f));
   }
-  const float roll = -cycle(t, 14600), bend = cycle(t, 7300);
+  const float roll = -cycle(t, 14600), bend = cycle(f.song, 8000);  // furthest out on the 1 of every second bar
   cx = N/2 + (int)(mix(26 * wave(bend), aimX, steer) * (1 - jump));
   cy = N/2 + (int)(mix(22 * wave(cycle(t, 5300)), aimY, steer) * (1 - jump));
   const float travel = cycle(t, 5300) + m.travel / 5.3f;
@@ -600,10 +601,10 @@ float Show::Dragon::lidOpening(const FxFrame& f) {
 // fingers turn the slit.
 
 void Show::Dragon::begin(const FxFrame& f, int side, const Hand& hand) {
-  const float fire = cycle(f.t, 6300);
+  const float fire = cycle(f.song + 5600, 8000);  // .7, where it flares up, is on the 1 of every fourth bar
   const float own = max(smooth((fire - .54f) * 7) * smooth((1 - fire) * 4), min(1.6f, .75f * hand.charge + 1.6f * hand.burst));
   const float flare = max(own, f.hit);
-  const float open = .5f + .5f * wave(cycle(f.t, 4240));
+  const float open = .5f + .5f * wave(cycle(f.t + 1000, 4000));  // widest on the 1 of every second bar
   // At a drop the slit snaps shut to a line, and a wave of fire runs out of it.
   const float width = mix(11 + 25 * open + 26 * own + .013f * f.pupil, 6, f.hit);
   // It goes into the table of the heat: this picture is too large to ask for it in every pixel.
@@ -747,7 +748,9 @@ void Show::Dragon::render(bool column, int index, uint16_t* out) {
 void Show::Chrome::begin(const FxFrame& f, const Hand& hand, const FxContacts& fingers) {
   const uint32_t t = f.t;
   // At a drop the metal bursts: everything flies apart, whirls, and flows together again.
-  const float blast = burst(f, .22f, 3.2f), left = f.drop_s < 3.2f ? 1 - f.drop_s / 3.2f : 0;
+  // It leaps a little on the 1 of every second bar, too.
+  const float in = (f.song % 4000) / 1000.f, leap = smooth(in / .18f) * (1 - smooth((in - .18f) / 1.3f));
+  const float blast = max(burst(f, .22f, 3.2f), .3f * leap), left = f.drop_s < 3.2f ? 1 - f.drop_s / 3.2f : 0;
   const float whirl = f.drop_s < 3.2f ? 0.15f * (1 - left*left*left) : 0;
   struct Drop { float x, y, radius, inv; } drops[14];
   int count = 12;

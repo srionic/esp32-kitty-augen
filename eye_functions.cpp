@@ -711,6 +711,7 @@ static void frame(uint16_t iScale) {
     f.calm   = dance.calm;
     f.hit    = dance.flash;
     f.drop_s = dance.drop_s;
+    f.song   = stage_song_ms();
     f.eye   = g_eye;
     f.column = DISPLAY_ROTATE_CCW90;
     fx_begin_frame(g_eye->fx, f);
