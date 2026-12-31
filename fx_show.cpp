@@ -30,7 +30,7 @@ float smooth(float x) {
 }
 // Up within rise seconds, then slowly back, over after all seconds. Exactly 0 without a drop.
 float burst(const FxFrame& f, float rise, float all) {
-  return f.drop_s < all ? smooth(f.drop_s / rise) * (1 - smooth((f.drop_s - rise) / (all - rise))) : 0;
+  return f.drop_s < all ? f.force * smooth(f.drop_s / rise) * (1 - smooth((f.drop_s - rise) / (all - rise))) : 0;
 }
 float noise(uint32_t seed) {
   seed ^= seed >> 16;
@@ -215,7 +215,7 @@ void Show::Electric::storm(const FxFrame& f, int side, const Hand& hand) {
   float power0 = max(0.f, 1 - 1.6f * f.calm);
   if (drop) {
     ms = (int)(f.drop_s * 1000);
-    power0 = 1.7f;
+    power0 = mix(.6f, 1.7f, f.force);
   } else if (f.drop_s * 1000 < ms + 1560) {
     ms = -1;
   }
@@ -237,7 +237,7 @@ void Show::Electric::storm(const FxFrame& f, int side, const Hand& hand) {
   }
   const float flash = strike.age < 0 ? 0 : strike.power * smooth(strike.age / .09f) * expf(-strike.age / .3f);
   if (!drop) energy *= 1 - smooth(calm);
-  sky = 96 + (int)((drop ? 330 : 84) * energy + 18 * wave(cycle(t, 4800))) + (int)(84 * flash + 26 * load);  // a drop lights up all clouds
+  sky = 96 + (int)((drop ? mix(84, 330, f.force) : 84) * energy + 18 * wave(cycle(t, 4800))) + (int)(84 * flash + 26 * load);  // a drop lights up all clouds
 
   const float flow = cycle(t, 18100);
   for (int i = 0; i < N; i++) {
@@ -303,8 +303,10 @@ void Show::Electric::storm(const FxFrame& f, int side, const Hand& hand) {
     }
   }
   if (ms < 0 || ms > 1560 || energy <= 0) return;
-  // Both ends meet the inner rim at the same height. A drop is three bolts side by side.
-  for (int bolt = 0; bolt < (drop ? 3 : 1); bolt++) {
+  // Both ends meet the inner rim at the same height. A drop is three bolts side by side, a small
+  // one less.
+  const int bolts = drop ? 1 + (int)roundf(2 * f.force) : 1;
+  for (int bolt = 0; bolt < bolts; bolt++) {
     const uint32_t seed = 391 * event + (side < 0 ? 7919 : 0) + 50021 * bolt;
     const float shift = bolt == 1 ? -88 : bolt == 2 ? 88 : 0;
     const Pt center = {-163, 42 * noise(event + 11) + shift};
@@ -470,13 +472,13 @@ void Show::Tunnel::begin(const FxFrame& f, const FxContacts& fingers) {
     aimY = mix(aimY, y*scale, ease);
   }
   Motion m = at(t);
-  // A drop is a jump to full speed, two whole walls further, with a light from the depth.
-  const float jump = f.drop_s < 3 ? smooth(f.drop_s / .25f) * (1 - smooth((f.drop_s - 1.2f) / 1.8f)) : 0;
+  // A drop is a jump to full speed, two whole walls further (a small one: one), with a light from the depth.
+  const float jump = f.drop_s < 3 ? f.force * smooth(f.drop_s / .25f) * (1 - smooth((f.drop_s - 1.2f) / 1.8f)) : 0;
   const float focus = smooth(strength / .45f), g = focus*m.pull;
   const float steer = mix(.52f*m.speed, m.pull, focus);
   if (f.drop_s < 3) {
     m.speed = max(m.speed, jump);
-    m.travel += 10.6f / 1.975f * (rampArea(f.drop_s, .25f) - rampArea(max(0.f, f.drop_s - 1.2f), 1.8f));
+    m.travel += (f.force < .75f ? 5.3f : 10.6f) / 1.975f * (rampArea(f.drop_s, .25f) - rampArea(max(0.f, f.drop_s - 1.2f), 1.8f));
   }
   const float roll = -cycle(t, 14600), bend = cycle(f.song, 8000);  // furthest out on the 1 of every second bar
   cx = N/2 + (int)(mix(26 * wave(bend), aimX, steer) * (1 - jump));
@@ -751,7 +753,8 @@ void Show::Chrome::begin(const FxFrame& f, const Hand& hand, const FxContacts& f
   // It leaps a little on the 1 of every second bar, too.
   const float in = (f.song % 4000) / 1000.f, leap = smooth(in / .18f) * (1 - smooth((in - .18f) / 1.3f));
   const float blast = max(burst(f, .22f, 3.2f), .3f * leap), left = f.drop_s < 3.2f ? 1 - f.drop_s / 3.2f : 0;
-  const float whirl = f.drop_s < 3.2f ? 0.15f * (1 - left*left*left) : 0;
+  // After a small one it swings back.
+  const float whirl = f.force < 1 ? 0.15f * blast : f.drop_s < 3.2f ? 0.15f * (1 - left*left*left) : 0;
   struct Drop { float x, y, radius, inv; } drops[14];
   int count = 12;
   fluid.step(hand);

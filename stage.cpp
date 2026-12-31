@@ -118,7 +118,7 @@ static bool own_light(uint8_t fx) {
          fx == FX_PLASMA || fx == FX_STORM || fx == FX_SYMBOLS || fx == FX_NONE;
 }
 
-// These get a strobe at a drop: the whole display flashes white. It is the only thing that flashes
+// These get a strobe at a real drop, not at a small one: the whole display flashes white. It is the only thing that flashes
 // more than three times per second, on purpose, see the warning in README.md. So it lasts only as
 // long as the light of a drop, about a second, and like that comes at most every 5 s.
 static constexpr float kStrobeS = 0.1f;  // ten flashes per second
@@ -133,7 +133,7 @@ static bool has_strobe(uint8_t fx) { return fx == FX_STICKER || fx == FX_STICKER
   s_draw.lids = eye->fx && real ? s_pose.lids : 1;  // the photorealistic ones have lids of their own
   s_draw.gain = (int32_t)lroundf(256 * (1 - dark * calm + 2.0f * flash));
   s_draw.on   = abs(s_draw.gain - 256) > 3 || s_draw.lids < 0.995f;
-  s_draw.white = has_strobe(eye->fx) && s_pose.flash > 0 && fmodf(s_pose.drop_s, kStrobeS) < kStrobeS / 2;
+  s_draw.white = has_strobe(eye->fx) && s_pose.force >= 1 && s_pose.flash > 0 && fmodf(s_pose.drop_s, kStrobeS) < kStrobeS / 2;
 }
 
 #if MUSIC_DANCE
@@ -168,6 +168,8 @@ static float speed_of(uint8_t fx, const DancePose& pose) {
     case FX_PLASMA:
     case FX_DMT:
       return pose.speed(0.3f, 1.4f);
+    case FX_ACID:             // is stirred at the drop
+      return pose.speed(0.3f, 2);
     case FX_CHROME:           // bursts at the drop
       return pose.speed(0.3f, 2.5f);
     default:

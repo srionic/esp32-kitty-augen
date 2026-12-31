@@ -81,8 +81,10 @@ Drafts of both: [`ideas-preview.html`](eye-designs/ideas-preview.html).
 
 ## 4. Make existing designs react, where it helps
 
-General mapping: kick = size and movement, mids = color, hi-hats = sparkle. Suggestions, best
-effect first:
+General mapping: kick = size and movement, mids = color, hi-hats = sparkle. Since 2026-12-31
+the movements of all designs are in step with beats, bars and phrases, see
+[Moving to the music](../README.md#moving-to-the-music). What is left of these suggestions is what
+needs the single bands (bass, hi-hats). Best effect first:
 
 | Design | Reaction |
 |--------|----------|

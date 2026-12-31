@@ -55,6 +55,7 @@ struct FxFrame {
   float    hit = 0;        // 0 .. 1: light of a drop
   float    drop_s = 1e9f;  // seconds since the drop
   uint32_t song = 0;       // musical time: 500 ms per beat, a phrase of 32 beats begins every 16 s
+  float    force = 1;      // 0 .. 1: how much of a drop it is; less than 1 after a short gap
 };
 
 /** Prepare one frame. Call before the lines of that frame. */
