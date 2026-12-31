@@ -934,8 +934,11 @@ static void laser_begin(const FxFrame& f) {
     for (uint16_t& c : left) c = (uint16_t)(c * keep >> 16);
   }
 
-  const float fan  = fsin(cycle(f.t, 6100)) * (0.35f + 0.65f * wander(f.t, 4000, 3)) / kBeams;
-  const float base = -spin_angle(f.t, laser_own, true, 6) + s_side * drop_turn(f, 0.5f, 4);  // half a turn: the same beams
+  // At the drop the beams gather and whip around together. Spread out they would flicker.
+  const float gather = f.drop_s < 4 ? smooth(0, 0.25f, f.drop_s) * (1 - smooth(1.5f, 4, f.drop_s)) : 0;
+  const float fan  = fsin(cycle(f.t, 6100)) * (0.35f + 0.65f * wander(f.t, 4000, 3)) / kBeams *
+                     (1 - 0.8f * gather);
+  const float base = -spin_angle(f.t, laser_own, true, 6) + s_side * drop_turn(f, 1.5f, 5);  // half turns: the same beams
   for (int i = 0; i < kBeams; i++) {
     const float a = base + s_side * fan * 0.5f * (i - kBeams / 2);
     s_la.sn[i]    = (int32_t)lroundf(sinf(a * 2 * kPi) * 16384);

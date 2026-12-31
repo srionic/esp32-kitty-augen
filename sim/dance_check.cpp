@@ -1,7 +1,8 @@
 // Run with make -C sim check-dance SAN=1. Plays the made up music of music.cpp and checks what the
 // eyes do: the choreography itself (dance.cpp), and the light of the finished pictures of every
 // eye, because nothing may flash more than three times per second (photosensitive epilepsy).
-//   dance_check DIR    also writes pictures: DIR/<name>_<moment>.raw, see eye_shots.cpp
+//   dance_check DIR [NAME]    also writes pictures: DIR/<name>_<moment>.raw, see eye_shots.cpp;
+//                             NAME: only this eye
 #include <algorithm>
 #include <functional>
 #include <vector>
@@ -154,7 +155,7 @@ int main(int argc, char** argv) {
       {128.45f, "drop0"}, {128.7f, "drop1"}, {129.2f, "drop2"}, {130.2f, "drop4"}};
   for (unsigned e = 0; e < EYE_GALLERY_NUM; e++) {
     eye_renderer_set_active(&eye_gallery[e]);
-    if (g_eye->fx == FX_MUSIC) continue;
+    if (g_eye->fx == FX_MUSIC || (argc > 2 && strcmp(argv[2], g_eye->name))) continue;
     g_eye_side = EYE_SIDE_LEFT;
     s_rand     = 1;
     eye_anim_init();
