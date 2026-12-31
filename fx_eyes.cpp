@@ -1439,8 +1439,9 @@ static struct {
   int      next_cols; // ... and how many of its columns are done
   int32_t  ix, iy;  // 1 / size, * 1024
   uint16_t color;
-  int32_t  ripple;
-} s_sy = {-1, 0, -1, 0, 0, 0, 0, 0};
+  uint16_t ring[128];  // around it, by distance
+  int32_t  beyond;     // distance per pixel outside of the table, * 256; only for the shock wave
+} s_sy = {-1, 0, -1, 0, 0, 0, 0, {}, 0};
 
 static float symbol_distance(int n, float x, float y) {  // x >= 0; < 0 is inside
   const float l = sqrtf(x * x + y * y);
@@ -1585,8 +1586,13 @@ static void symbols_begin(const FxFrame& f) {
   }
   if (next != n) symbols_prepare(next, columns);
   float pulse = 0.86f + 0.06f * fsin(cycle(f.t, 1600));
-  // At the drop it spins once around like a coin.
-  float wide  = max(0.03f, fabsf(fcos(flip * 0.5f + drop_turn(f, 1, 3)))), tall = 1;
+  float wide  = max(0.03f, fabsf(fcos(flip * 0.5f))), tall = 1;
+  // At the drop it jumps at us, white, and sends out a shock wave of neon rings.
+  const float age = f.drop_s, jump = age < 0.7f ? smooth(0, 0.1f, age) * (1 - smooth(0.15f, 0.7f, age)) : 0;
+  // Then it springs back and leaves room for the rings.
+  const float back = age < 3 ? smooth(0.2f, 0.7f, age) * (1 - smooth(1.4f, 3, age)) : 0;
+  pulse *= 1 + 0.4f * jump - 0.3f * back;
+  if (s_coin.state == s_coin.FREE) wide += (1 - wide) * min(1.0f, 2 * max(jump, back));  // never edge-on now
   if (s_hand.active) pulse *= 1 - 0.09f * s_hand.jelly;  // gives way under the finger
   if (s_coin.state == s_coin.MOVING) {
     wide = max(0.03f, fabsf(fcos(s_coin.at * 0.5f)));
@@ -1600,19 +1606,37 @@ static void symbols_begin(const FxFrame& f) {
   }
   s_sy.ix     = (int32_t)(1024 / (pulse * wide));
   s_sy.iy     = (int32_t)(1024 / (pulse * tall));
-  s_sy.color  = colors[n];
-  s_sy.ripple = turn(f.t, 1800) * 40 / 4096;
+  s_sy.color  = mix(colors[n], 0xFFFF, (int32_t)(32 * min(1.0f, 1.5f * jump)));
+  // Rings running outwards. Behind the front of the wave the gaps glow as well, all equally bright:
+  // so fast, black ones would flicker.
+  static constexpr float kWaveS = 3.2f, kFrontS = 0.45f;
+  const int32_t ripple = turn(f.t, 1800) * 40 / 4096 + (int32_t)(40 * drop_turn(f, 9, kWaveS)) % 40;
+  const float   glow   = age < kWaveS ? 1 - smooth(1.4f, kWaveS, age) : 0;
+  const float   front  = 150 * age / kFrontS, hue = cycle(f.t, 5000);
+  s_sy.beyond = (int32_t)(400 * glow);
+  for (int d = 3; d < 128; d++) {
+    const bool gap = (uint32_t)(d - ripple + 400) % 40 >= 20;
+    uint16_t   c   = gap ? 0 : dim(colors[n], 11 - (d >> 4));
+    if (glow > 0 && d < front) {
+      const float hot = age < kFrontS ? smooth(30, 0, front - d) : 0;  // the front itself is white
+      const Color neo = mix(neon_wheel(hue - d / 260.0f + (gap ? 0.45f : 0)), {1, 1, 1}, hot);
+      c = mix(c, rgb(neo), (int32_t)(32 * glow));
+    }
+    s_sy.ring[d] = c;
+  }
 }
 
 static inline uint16_t symbols_px(const Px& p) {
   const int32_t ax = (p.x < 0 ? -p.x : p.x) * s_sy.ix >> 11;
   const int32_t sy = HALF - ((p.y * s_sy.iy + 1024) >> 11);
-  const int32_t d  = s_mem.sdf[s_sy.show][ax < HALF ? ax : HALF - 1][clampi(sy, 0, FX_SIZE - 1)];
+  int32_t       d  = s_mem.sdf[s_sy.show][ax < HALF ? ax : HALF - 1][clampi(sy, 0, FX_SIZE - 1)];
+  if (s_sy.beyond) {
+    const int32_t out = max((int32_t)0, ax - (HALF - 1)) + max((int32_t)0, max(-sy, sy - (FX_SIZE - 1)));
+    d = min((int32_t)127, d + (out * s_sy.beyond >> 8));
+  }
   if (d <= -2) return s_sy.color;
   if (d < 3) return dim(s_sy.color, (3 - d) * 6);
-  // Rings running outwards.
-  const int32_t s = (uint32_t)(d - s_sy.ripple + 400) % 40;
-  return s < 20 ? dim(s_sy.color, 11 - (d >> 4)) : 0;
+  return s_sy.ring[d];
 }
 
 // --- Kaleidoscope ----------------------------------------------------------

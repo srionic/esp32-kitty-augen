@@ -281,7 +281,7 @@ What a style does by itself, made from its own shapes (`FxFrame::calm`, `hit`, `
 | `disco_grin` | Slower, darker | The cat tears its mouth open at once, the ball in it lights up, and all of it spins like a scratched record |
 | `cat_tunnel` | Slower, darker | Hyperspeed through three neon cats |
 | `acid` | Slower, darker | Stirred hard: everything winds up to a neon spiral, then calms down |
-| `symbols` | Slower, darker | The symbol spins around once like a coin |
+| `symbols` | Slower, darker | The symbol jumps at you, white, and a shock wave of neon rings races out of it |
 | `trippy`, `kitties` | Slower, darker | A swirl; `trippy` melts too |
 | `storm` | Only clouds, no lightning | Three big bolts in both eyes at once, all clouds light up |
 | `plasma` | Slower, darker | The core swells to a big white ball and sends out its shock front |

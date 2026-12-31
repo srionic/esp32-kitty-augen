@@ -106,7 +106,7 @@ static bool real_eye(uint8_t fx) { return fx == FX_NONE || fx == FX_GLITCH_ALMON
 static bool own_light(uint8_t fx) {
   return fx == FX_DISCO || fx == FX_TUNNEL || fx == FX_HYPNO || fx == FX_KALEIDO || fx == FX_ACID ||
          fx == FX_STICKER || fx == FX_DISCO_GRIN || fx == FX_CAT_TUNNEL ||
-         fx == FX_PLASMA || fx == FX_STORM;
+         fx == FX_PLASMA || fx == FX_STORM || fx == FX_SYMBOLS;
 }
 
 // These get a strobe at a drop: the whole display flashes white. It is the only thing that flashes
