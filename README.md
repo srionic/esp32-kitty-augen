@@ -268,6 +268,8 @@ All eyes except `bpm` follow what the microphones hear (`dance.cpp`). Without mu
 
 **Real eyes** (photorealistic, `glitch_almond`, `dragon_awakening`) also look sleepy without a kick: the lids sink to about two thirds, they never close, not even to blink. The other styles have no lids.
 
+At the drop, the pupil of the baked cat eyes (`cheshire_almond`, `amber_almond`, `emerald_almond`, `ember_almond`) snaps shut and bursts open. A white-hot front runs out of it, followed by neon waves in the eye's own colors, while the fibers whirl around (`startBurst()` in `eye_functions.cpp`). `glitch_almond` is torn to pieces in neon colors.
+
 What a style does by itself, made from its own shapes (`FxFrame::calm`, `hit`, `drop_s`):
 
 | Style | No kick | Drop |

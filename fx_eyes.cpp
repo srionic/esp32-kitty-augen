@@ -616,17 +616,23 @@ struct GlitchSize {
   uint8_t split, split_range, split_more, shift;
 };
 
-static void glitch_bands(uint32_t t, const GlitchSize& size) {
+// blast: 0 .. 1, a drop tears the whole picture to pieces. real: a clock that does not speed up.
+static void glitch_bands(uint32_t t, const GlitchSize& size, float blast, uint32_t real) {
   s_gs.noise = t / 40;
   const float burst = event(t, 3200, 750, 11);
-  const uint32_t step = t / 85;
+  const uint32_t step = blast > 0 ? real / 155 : t / 85;
   int      sy     = 0;
   uint32_t band   = 0;
   while (sy < FX_SIZE) {
     const uint32_t h1   = hash32(step * 131 + band++);
-    const int      rows = burst >= 0 ? 6 + (int)(h1 % 34) : FX_SIZE;
+    const int      rows = burst >= 0 || blast > 0 ? 6 + (int)(h1 % 34) : FX_SIZE;
     int            shift = 0, split = 3, mode = 0;
-    if (burst >= 0) {
+    if (blast > 0) {
+      const int side = band & 1 ? 1 : -1;  // neighbors are torn apart
+      split += (int)(blast * (10 + (h1 >> 8) % 26));
+      shift  = (int)(side * blast * (20 + (h1 >> 16) % 130));
+      mode   = blast < 0.3f ? 0 : (h1 >> 24) % 5 == 0 ? 1 : (h1 >> 24) % 11 == 1 ? 2 : 0;
+    } else if (burst >= 0) {
       split = size.split + (int)((h1 >> 8) % size.split_range);
       if (((h1 >> 12) & 3) == 0) {
         shift = (int)((h1 >> 16) % (2 * size.shift)) - size.shift;
@@ -641,7 +647,8 @@ static void glitch_bands(uint32_t t, const GlitchSize& size) {
       s_gs.mode[sy]  = (uint8_t)mode;
       // Scan lines, and a soft bright bar that slowly rolls down.
       const float bar = fabsf(cycle(t, 5200) * 1.4f - 0.2f - sy / (float)FX_SIZE);
-      s_gs.light[sy]  = (uint8_t)((sy % 4 < 2 ? 200 : 140) + 55 * (1 - smooth(0, 0.09f, bar)));
+      const float light = (sy % 4 < 2 ? 200 : 140) + 55 * (1 - smooth(0, 0.09f, bar));
+      s_gs.light[sy]  = (uint8_t)(light + (255 - light) * blast);
     }
   }
 }
@@ -769,16 +776,26 @@ static void almond_begin(const FxFrame& frame) {
     s_ga.iy[sy] = (int16_t)almond_index(2 * sy - (FX_SIZE - 1) + s_ga.cy);
   }
   // The depth of its edge makes the pupil; the colors start there.
-  const float pupil = 0.08f + 0.22f * f.pupil / 1024;
+  // At a drop it snaps shut and bursts open, and neon colors shoot out of it.
+  const float age   = f.drop_s;
+  const float blast = age < 2.6f ? smooth(0, 0.06f, age) * (1 - smooth(1.1f, 2.6f, age)) : 0;
+  const float open  = blast * smooth(0.08f, 0.22f, age), snap = blast * (1 - smooth(0.08f, 0.22f, age));
+  const float pupil = (0.08f + 0.22f * f.pupil / 1024) * (1 - 0.9f * snap) + 0.12f * open;
   for (int i = 0; i < 128; i++) {
     const float t = (i / 127.0f - pupil) / (1 - pupil);
     const float m = smooth(0.12f, 0.62f, t), l = smooth(0, 0.045f, t);
     s_ga.col[0][i] = (uint8_t)((255 * (1 - m) + 15 * m) * l);
     s_ga.col[1][i] = (uint8_t)((13 * (1 - m) + 255 * m) * l);
     s_ga.col[2][i] = (uint8_t)((160 * (1 - m) + 195 * m) * l);
+    if (blast > 0) {
+      const Color c = mix(neon_wheel(0.45f * i / 127 - 1.2f * age), {1, 1, 1}, 0.15f);
+      s_ga.col[0][i] = (uint8_t)(s_ga.col[0][i] + (255 * c.r * l - s_ga.col[0][i]) * blast);
+      s_ga.col[1][i] = (uint8_t)(s_ga.col[1][i] + (255 * c.g * l - s_ga.col[1][i]) * blast);
+      s_ga.col[2][i] = (uint8_t)(s_ga.col[2][i] + (255 * c.b * l - s_ga.col[2][i]) * blast);
+    }
   }
 
-  glitch_bands(f.t, {7, 16, 9, 86});
+  glitch_bands(f.t, {7, 16, 9, 86}, blast, f.real);
 }
 
 // The lids jump along with the bands of the picture.
