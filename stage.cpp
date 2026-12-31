@@ -145,6 +145,7 @@ static float speed_of(uint8_t fx, const DancePose& pose) {
     case FX_HYPNO:
     case FX_KALEIDO:
     case FX_PLASMA:
+    case FX_DMT:
       return pose.speed(0.3f, 1.4f);
     case FX_CHROME:           // bursts at the drop
       return pose.speed(0.3f, 2.5f);

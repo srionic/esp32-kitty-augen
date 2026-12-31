@@ -44,11 +44,11 @@ show: $(BIN)
 aurora: $(BIN)
 	$(BIN) --exec "view panels; wait 1300; swipe L left; swipe L left; swipe L left; swipe L left; swipe L left; swipe L left; swipe L left"
 
-check-show: $(BUILD)/show_check.o $(addprefix $(BUILD)/fw/,fx_eyes.o fx_aurora.o fx_show.o fx_music.o line_canvas.o music.o eye_gallery_bundles.o)
+check-show: $(BUILD)/show_check.o $(addprefix $(BUILD)/fw/,fx_eyes.o fx_aurora.o fx_show.o fx_touch.o fx_music.o line_canvas.o music.o eye_gallery_bundles.o)
 	$(CXX) $(LDFLAGS) $^ -o $(BUILD)/show_check
 	$(BUILD)/show_check
 
-check-dance: $(BUILD)/dance_check.o $(addprefix $(BUILD)/fw/,dance.o stage.o eye_anim.o fx_eyes.o fx_aurora.o fx_show.o fx_music.o line_canvas.o music.o render_cores.o render_perf.o eye_gallery_bundles.o)
+check-dance: $(BUILD)/dance_check.o $(addprefix $(BUILD)/fw/,dance.o stage.o eye_anim.o fx_eyes.o fx_aurora.o fx_show.o fx_touch.o fx_music.o line_canvas.o music.o render_cores.o render_perf.o eye_gallery_bundles.o)
 	$(CXX) $(LDFLAGS) $^ -o $(BUILD)/dance_check
 	$(BUILD)/dance_check $(ARGS)
 

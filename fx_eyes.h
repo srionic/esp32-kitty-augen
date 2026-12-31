@@ -64,8 +64,24 @@ struct FxContacts {
   struct { uint8_t x, y; } point[2];
   uint32_t changed = 0;  // press or release on the shared clock, ms
 };
-inline bool fx_tracks_fingers(uint8_t fx) { return fx == FX_PLASMA || fx == FX_DMT; }
+/** True for designs that react to where the fingers are. The baked eyes (FX_NONE) look at them. */
+inline bool fx_tracks_fingers(uint8_t fx) {
+  return fx == FX_NONE || fx == FX_GLITCH_ALMOND || fx == FX_PLASMA || fx == FX_DMT || fx == FX_STORM || fx == FX_DRAGON ||
+         fx == FX_CHROME || fx == FX_ACID || fx == FX_HYPNO || fx == FX_KALEIDO || fx == FX_DISCO ||
+         fx == FX_TUNNEL || fx == FX_SYMBOLS;
+}
 void fx_set_contacts(uint8_t fx, const FxContacts& fingers, bool remote, uint32_t t);
+
+/** How a baked eye reacts to the fingers. Call once per frame. t: stage_clock_ms(), real: the
+ *  shared clock. */
+struct FxGaze {
+  bool  active;  // false: nothing to do
+  float weight;  // 0 = its own gaze .. 1 = looks where the finger is
+  float x, y;    // there, on this display; the rim is 1, y points down
+  float pupil;   // -1 = slit .. 1 = wide open, 0 = as it is
+  int   open;    // eyelids: 256 = open, 0 = closed
+};
+FxGaze fx_gaze(uint32_t t, uint32_t real);
 
 /** True for designs that can be turned by touch like a record, or stirred (FX_TRIPPY). */
 bool fx_can_spin(uint8_t fx);

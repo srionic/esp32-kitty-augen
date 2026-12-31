@@ -20,6 +20,7 @@
 #include "eye_sync.h"
 #include "eye_anim.h"
 #include "fx_eyes.h"
+#include "fx_touch.h"
 #include "menu.h"
 #include "music.h"
 #include "render_cores.h"
@@ -238,6 +239,30 @@ static void drawMenu() {
 static struct {
   uint32_t iScale, scleraX, scleraY, uT, lT;
 } s_frame;
+static const Spread::Node* s_spread;  // the iris is arranged around a finger; else nullptr
+
+// The same as drawEyeColumn() and drawEyeRow() for an eye that looks at the finger.
+static void drawSpread(bool column, uint32_t index, uint16_t* out) {
+  Spread::Line line(s_spread, g_eye->screen_w, column, (int)index);
+  const uint32_t length = column ? g_eye->screen_h : g_eye->screen_w;
+  for (uint32_t i = 0; i < length; i++) {
+    const uint32_t sx = column ? index : i, sy = column ? i : index;
+    const uint32_t lidX  = g_eye_side == EYE_SIDE_LEFT ? g_eye->screen_w - 1 - sx : sx;
+    const uint32_t light = lidLight(sx, sy, sy * g_eye->screen_w + lidX, s_frame.uT, s_frame.lT);
+    out[i] = 0;
+    if (!light) continue;
+    int u, v;
+    line.at((int)i, u, v);
+    u += g_eye->iris_width / 2;
+    v += g_eye->iris_height / 2;
+    if (u < 0 || u >= g_eye->iris_width || v < 0 || v >= g_eye->iris_height) continue;
+    const uint32_t p = pgm_read_word(g_eye->polar + v * g_eye->iris_width + u);
+    const uint32_t d = s_frame.iScale * (p & 0x7F) / 128;
+    if (d >= g_eye->iris_map_height) continue;  // the pupil
+    const uint32_t c = pgm_read_word(g_eye->iris + d * g_eye->iris_map_width + g_eye->iris_map_width * (p >> 7) / 512);
+    out[i] = (uint16_t)(light < 32 ? dim(c, light) : c);
+  }
+}
 
 // Line i in the order of sending. Runs on both cores, see render_cores.h.
 #if DISPLAY_ROTATE_CCW90
@@ -251,6 +276,10 @@ static void renderEyeLine(uint32_t i, uint16_t* out, int core) {
     fx_render_line(true, (uint16_t)sx, out, core);
     return;
   }
+  if (s_spread) {
+    drawSpread(true, sx, out);
+    return;
+  }
   const int32_t irisX = (int32_t)s_frame.scleraX - (g_eye->sclera_width - g_eye->iris_width) / 2;
   drawEyeColumn(sx, s_frame.scleraY, s_frame.scleraX + sx, irisX + (int32_t)sx,
                 s_frame.iScale, s_frame.uT, s_frame.lT, out);
@@ -259,6 +288,10 @@ static void renderEyeLine(uint32_t i, uint16_t* out, int core) {
 static void renderEyeLine(uint32_t sy, uint16_t* out, int core) {
   if (g_eye->fx) {
     fx_render_line(false, (uint16_t)sy, out, core);
+    return;
+  }
+  if (s_spread) {
+    drawSpread(false, sy, out);
     return;
   }
   const int32_t irisY = (int32_t)s_frame.scleraY - (g_eye->sclera_height - g_eye->iris_height) / 2;
@@ -574,6 +607,25 @@ static void frame(uint16_t iScale) {
   }
   if (eyeX < 0) eyeX = 0;
 
+  const FxGaze gaze = fx_gaze(stage_clock_ms(), eye_sync_clock_ms());
+  s_spread = nullptr;
+  if (gaze.active) {
+    const int32_t midX = (g_eye->sclera_width - g_eye->screen_w) / 2;
+    const int32_t midY = (g_eye->sclera_height - g_eye->screen_h) / 2;
+    if (g_eye->full_disc && Spread::nodes(g_eye->screen_w) * Spread::nodes(g_eye->screen_w) <= kGazeNodes) {
+      // The iris follows the finger much further than its picture reaches.
+      Spread::Node* const nodes = fx_gaze_nodes();
+      Spread::make(nodes, g_eye->screen_w, g_eye->sclera_width / 2 - eyeX, g_eye->sclera_height / 2 - eyeY,
+                   gaze.x, gaze.y, g_eye->iris_width * 0.47f, 0, gaze.weight);
+      s_spread = nodes;
+    }
+    // Without that, only this. With it, still for the lids.
+    eyeX = eyeX + (int16_t)((midX - gaze.x * midX - eyeX) * gaze.weight);
+    eyeY = eyeY + (int16_t)((midY - gaze.y * midY - eyeY) * gaze.weight);
+    const int32_t narrow = g_eye->iris_min - 3, wide = g_eye->iris_max + 14;
+    iScale = iScale + (int32_t)(((gaze.pupil < 0 ? narrow : wide) - (int32_t)iScale) * min(1.0f, fabsf(gaze.pupil)));
+  }
+
   static uint8_t uThreshold = 128;
   uint8_t        lThreshold, n;
 #ifdef TRACKING
@@ -596,8 +648,9 @@ static void frame(uint16_t iScale) {
   if (g_eye->full_disc) uThreshold = lThreshold = 0;
 
   int32_t lidOpen = 256;
-  if (eye.blink.state || dance.blink * dance.lids < 0.995f) {
-    const uint32_t s = max((int32_t)1, (int32_t)(blinkOpen(t) * dance.blink * dance.lids));
+  if (eye.blink.state || gaze.open < 256 || dance.blink * dance.lids < 0.995f) {
+    const int32_t  danceOpen = (int32_t)(blinkOpen(t) * dance.blink * dance.lids);
+    const uint32_t s         = max((int32_t)1, min(danceOpen, (int32_t)gaze.open));
     lidOpen    = s;
     n          = (uThreshold * s + 254 * (257 - s)) / 256;
     lThreshold = (lThreshold * s + 254 * (257 - s)) / 256;
