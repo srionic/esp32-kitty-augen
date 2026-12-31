@@ -10,7 +10,7 @@ This repository previously targeted two 1.28" GC9A01 TFTs driven by an ESP32-WRO
 
 - Renders **one eye** per 466×466 AMOLED. The MAC address selects the side at boot. The renderer enlarges 240×240 and 320×320 designs by nearest neighbour. The `aurora` and `dragon_awakening` designs draw directly at 466×466.
 - Autonomous eye motion, autoblink, eyelid tracking, autonomous iris scaling — all preserved from the original.
-- **Runtime eye gallery:** six photorealistic 240² cat eyes baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`) and twenty computed designs. **Swipe** horizontally across the panel (CST9217) or send **`n`** on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
+- **Runtime eye gallery:** six photorealistic 240² cat eyes baked in flash (`tools/gen_eye_gallery_bundles.py` → `eye_gallery_bundles.cpp`) and twenty-five computed designs. **Swipe** horizontally across the panel (CST9217) or send **`n`** on serial to cycle. Requires [SensorLib](https://github.com/lewisxhe/SensorLib) for touch (see prerequisites). No IMU, RTC, PMU, or audio.
 - **v2b:** Pixels leave the MCU through a **second `spi_device_handle_t`** on `SPI2_HOST` (DMA queue + ping-pong buffers in `display_async.cpp`), while `Arduino_CO5300` / `Arduino_ESP32QSPI` keep the cold path (`setAddrWindow`, init, `fillScreen`, brightness). The library bus is opened for sharing (`is_shared_interface=true`). See `docs/superpowers/specs/2026-04-19-v2b-async-qspi-design.md`.
 - **Frame rate** on the almond eyes is about 41 FPS. See [Performance](#performance) for the other measurements.
 
@@ -271,7 +271,7 @@ All eyes except `bpm` follow what the microphones hear (`dance.cpp`). Without mu
 
 | In the music | What the eyes do |
 |---|---|
-| Every beat | A small pulse of size and pupil, never of brightness |
+| Every beat | A small pulse of size and pupil, never of brightness (except `ping_pong`) |
 | The 1 of every bar | A stronger pulse, computed designs move on faster for a moment, and the gaze goes to its next place, where it stays for the bar |
 | Bars 4 and 8 of the phrase | A step on each of the four beats: once around; left, right, middle, eyes shut. They open on the 1. Every second phrase is mirrored |
 | No kick | The pulse stops after three beats. Then everything gets slower and darker, a little at first, a lot from 16 beats on. A touch ends that for six seconds |
@@ -303,6 +303,24 @@ What a style does by itself, made from its own shapes (`FxFrame::calm`, `hit`, `
 | `kaleido` | Slower, darker | All of it in neon colors, a push whirls it and the pieces tumble through all patterns |
 | `dmt` | Slower, darker | A jump to full speed, with a white light from the depth |
 | `liquid_chrome` | Slower, darker | The metal bursts, flies apart and flows together again |
+
+#### Eyes made for the count
+
+Five styles know where they are in the phrase of 32 beats (`FxFrame::count`), so their figures arrive on the beat and both eyes agree. Without music the count goes on quietly by itself.
+
+| Style | Beat | 4 beats | 8 beats | 16 beats | Drop |
+|---|---|---|---|---|---|
+| `equalizer` | The bass shoots up, the push runs on to the highs | A quarter turn | Next colors | Turns the other way | All LEDs white, then neon rings race outwards |
+| `alice_vortex` | A jolt forwards | The hole opens on the 1 | The twist swings over and back | Turns the other way | The tiles smear into a neon spiral |
+| `event_horizon` | The hole swells | A wave of light runs out on the 1 | The disk tilts around | Gold, then violet | The hole collapses and explodes with a shock front, then grows again. Before that, in the break, it eats most of the disk |
+| `ping_pong` | One flash | Both eyes on the 1, then left, right, left; in the next bar right, left, right | Next shape | | Both stay lit, neon rings race out of them |
+| `scope` | A wave kicks out from the middle | Strongest on the 1 | Level, tilted, doubled and mirrored, tilted the other way | Green, then cyan | Bursts into five neon lines that find together again |
+
+In the last bar of a phrase all of them build up tension and let go on the 1. `make -C sim beats` starts the simulator in the demo, on `scope`; `←` shows the others.
+
+`ping_pong` is the one style that gets brighter on the beat. That is one flash per beat for both eyes together, at most 2.5 per second at 152 BPM, the fastest tempo that is recognized, and never two within 350 ms.
+
+The level of the bands (`stage_levels()`) comes from each eye's own microphones: it only sets sizes, so small differences do not matter. Everything else follows the left eye.
 
 All others, and most of these too, get their own colors as neon at the drop: brighter, and white where there is no more room (`stage_line()`).
 
@@ -336,6 +354,11 @@ The computed designs follow the baked eyes in the gallery. They use the shared c
 | `disco_grin` | The cat of the sticker with a mirror ball in its mouth, its tiles look like teeth. Every 24 seconds it tears the mouth open, further with every jerk, until only the ball is left and turns for about 8 seconds; then the mouth snaps shut and the cat winks. Colored stars twinkle around it; can be turned by touch |
 | `cat_tunnel` | Endless dive into the eye of the Grinsekatze: in the pupil sits the next cat in another color, and so on. The grins glitter like that of `sticker`; the eyes have the iris of `amber_almond` in dark anthracite (`kIrisLight` sets how dark). Seven seconds from cat to cat, straight ahead at a steady speed. The left display dives into the left eye, the right one into the right eye; turns only by touch |
 | `kitties` | About a hundred small cats, filled with neon colors and with the faces cut out, stream out of a pointed slit pupil in rings of the same shape and grow on the way, without end, in two rainbow arms. Neighboring rings turn against each other, the heads sway, single cats wink, some have hearts or crosses for eyes, and all close their eyes when the big eye blinks: a black lid comes down from above, a bit slower than for the other eyes. Every 14 seconds something bigger, in turn: a swirl, or the cats fade ring by ring while their eyes and grins light up. A finger turns them around the pupil |
+| `equalizer` | The sound as 48 bars of LEDs around the pupil, bass on one side, highs on the other. Peaks stay a moment. Made for music, see [Eyes made for the count](#eyes-made-for-the-count) |
+| `alice_vortex` | Endless twisted chessboard that falls into the pupil; the two eyes twist against each other |
+| `event_horizon` | A black hole in a tilted glowing disk; the streaks move faster the closer they are |
+| `ping_pong` | Flashes that jump from eye to eye. Without music a glowing ball goes to and fro between them |
+| `scope` | Green line of an oscilloscope with an echo, bent by the four frequency bands |
 | `aurora` | Mirrored cyan and pink ribbons unfold into a five-petal rosette and a green and violet cat eye over a 24-second loop. Turn either display by touch. |
 
 `fx_aurora.cpp` rasterizes antialiased filaments and stars at native resolution in strips of 12 lines, one strip per core. Only the diffuse glow uses a coarser grid, sampled every eight pixels. The two layers share an RGB565 mixing table. Everything fits in the existing FX scratch buffer.
@@ -388,7 +411,7 @@ There is no pressure sensor, so "resting" means time: effects are at their full 
 |----------------------------|------|
 | cheshire_almond, amber_almond, emerald_almond, ember_almond | `data/*AlmondEye.h` (generated, 240²) |
 | cheshire, amber | `data/cheshireEye.h`, `data/amberEye.h` (generated, 240²) |
-| glitch_almond, disco, laser, tunnel, hypno, symbols, kaleido, vinyl, acid, sticker, trippy, disco_grin, cat_tunnel, kitties | `fx_eyes.cpp` (computed, see above) |
+| glitch_almond, disco, laser, tunnel, hypno, symbols, kaleido, vinyl, acid, sticker, trippy, disco_grin, cat_tunnel, kitties, equalizer, alice_vortex, event_horizon, ping_pong, scope | `fx_eyes.cpp` (computed, see above) |
 | aurora | `fx_aurora.cpp` (computed, 466²) |
 | liquid_chrome, dragon_awakening, storm, dmt, plasma | `fx_show.cpp` and the tables from `tools/make_show.py` |
 | bpm | `fx_music.cpp`, no eye, see [Music view](#music-view) |

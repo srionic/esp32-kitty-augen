@@ -9,7 +9,8 @@
 //            strongly for some beats. How, is up to every design (FxFrame::hit, drop_s)
 //
 // Safety (photosensitive epilepsy, see README.md): beats change size, pupil and gaze, never
-// the brightness. Only a drop lights up, and at most once in FLASH_PAUSE_MS.
+// the brightness. Only a drop lights up, and at most once in FLASH_PAUSE_MS. The one exception is
+// FX_PING_PONG, with a limit of its own.
 #pragma once
 
 #include <stdint.h>
