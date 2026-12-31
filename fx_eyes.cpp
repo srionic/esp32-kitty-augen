@@ -24,6 +24,7 @@
 #include "fx_aurora.h"
 #include "render_cores.h"
 #include "fx_show.h"
+#include "fx_touch.h"
 
 // The Arduino core builds with -Os; the pixel loops need speed.
 #ifndef __clang__  // the simulator on the Mac
@@ -65,13 +66,20 @@ struct Kitty {
   int8_t  tilt;
 };
 
+static constexpr int HYPNO_DENT = 3600;  // steps of the squared distance to the finger
+
 // Working memory of the active design.
 static union {
   Aurora   aurora;
   Show     show;
   int8_t   sdf[2][HALF][FX_SIZE];  // the symbol on show and the next one
   uint16_t wedge[64][128];
-  int16_t  field[HALF + 1][HALF + 1];
+  struct {
+    int16_t field[HALF + 1][HALF + 1];
+    Fluid   fluid;
+  } acid;
+  int16_t  dent[HYPNO_DENT];
+  Spread::Node gaze[kGazeNodes];
   uint8_t  label[LOGO_SIZE][LOGO_SIZE];
   uint8_t  sticker[FX_SIZE][FX_SIZE];
   struct {
@@ -499,6 +507,38 @@ static inline void to_polar(int32_t x, int32_t y, int32_t* r, int32_t* a) {
 }
 
 static int s_side;  // -1 = left, 1 = right eye; for designs that mirror
+static bool s_first;  // first frame since another design was on show
+static Hand s_hand;  // the fingers, for designs in fx_tracks_fingers()
+
+// How all cat eyes react to s_hand. They look at the finger, the other eye squints at it
+// across the nose. The pupils become slits while it stays and open wide afterwards. Poked
+// or tapped, they blink.
+static FxGaze gaze_at_hand(void) {
+  static float blink = 1;  // seconds since it was poked
+  const Hand&  h = s_hand;
+  if (!h.active || h.fresh) blink = 1;
+  if (!h.active) return {false, 0, 0, 0, 0, 256};
+  if (blink < 1) blink += h.dt;
+  const bool poked = h.came && h.x * h.x + h.y * h.y < 0.16f;
+  const bool tapped = h.left && h.tapped();
+  if ((poked || tapped) && blink > 0.45f) blink = 0;
+
+  const int side = g_eye_side == EYE_SIDE_LEFT ? -1 : 1;
+  FxGaze    g{true};
+  g.weight = smooth(0, 1, h.pull);
+  // The finger is next to the other eye: far over there, the more so the further out it is.
+  g.x = (h.remote ? -0.45f - 0.15f * h.x : h.x) * side;
+  g.y = h.y * (h.remote ? 0.6f : 0.8f);  // up and down the lids are in the way
+  const float far = sqrtf(g.x * g.x + g.y * g.y);
+  if (far > 0.66f) {
+    g.x *= 0.66f / far;
+    g.y *= 0.66f / far;
+  }
+  g.pupil = -smooth(0, 1, h.pull) * (0.45f + 0.55f * h.charge) + 0.8f * h.burst;
+  const float shut  = smooth(0, 0.07f, blink) * smooth(0.30f, 0.12f, blink);
+  g.open = (int)(256 * (1 - shut));
+  return g;
+}
 
 // --- Glitch cat ------------------------------------------------------------
 // A neon cat eye on a bad video connection. Mostly calm; in bursts, bands of it
@@ -616,6 +656,7 @@ static struct {
   // [column][row], in PSRAM: depth * 512 + brightness. nullptr = no memory.
   uint16_t* iris;
   int16_t  iy[FX_SIZE];  // per row: the row of the iris
+  bool     touched;      // the iris is arranged around the finger, s_mem.gaze
 } s_ga;
 
 static constexpr int kScanEdge = 40;  // half height of the bright line, 1/16 pixels
@@ -655,7 +696,8 @@ static void almond_lids(const FxFrame& f) {
   }
 }
 
-static void almond_begin(const FxFrame& f) {
+static void almond_begin(const FxFrame& frame) {
+  FxFrame f = frame;
   if (!s_ga.ready) {
     s_ga.ready = true;
     glitch_tables();
@@ -668,6 +710,17 @@ static void almond_begin(const FxFrame& f) {
   }
   s_ga.cx    = -(f.gazeX - 512) * 32 / 512 - 9 * s_side;
   s_ga.cy    = (f.gazeY - 512) * 32 / 512;
+  // Touched, it behaves like the baked cat eyes, see frame() in eye_functions.cpp. The bad
+  // connection stays.
+  const FxGaze gaze = gaze_at_hand();
+  s_ga.touched = gaze.active;
+  if (gaze.active) {
+    Spread::make(s_mem.gaze, FX_SIZE, (FX_SIZE - 1 + s_ga.cx) / 2.0f, (FX_SIZE - 1 - s_ga.cy) / 2.0f,
+                 gaze.x, gaze.y, s_ga.size * 0.47f, 0, gaze.weight);
+    f.gazeY += (int16_t)((512 * (1 - gaze.y) - f.gazeY) * gaze.weight);
+    f.pupil += (int32_t)(((gaze.pupil < 0 ? -118 : 1577) - f.pupil) * min(1.0f, fabsf(gaze.pupil)));
+    f.open   = min(f.open, (int32_t)max(1, gaze.open));
+  }
   almond_lids(f);
 
   for (int sy = 0; sy < FX_SIZE; sy++) {
@@ -705,12 +758,24 @@ static inline int32_t almond_channel(int32_t x, int sy, int ch) {
   return almond_color(almond_texel(almond_index(x), s_ga.iy[sy]), ch);
 }
 
+// The place on the touched iris for a pixel that is displaced by x, in the units of Px.
+static inline uint32_t almond_place(int u, int x) {
+  return (uint32_t)clampi(u + (x >> 1) + s_ga.size / 2, 0, s_ga.size - 1);
+}
+
 // One pixel at a time, for rows. almond_column() draws the same picture faster.
 static inline uint16_t almond_px(const Px& p) {
   const int lid = lid_column(p.sx, p.sy);
   if (s_gs.mode[p.sy] == 2) return almond_lid(glitch_noise(p.sx, p.sy), lid, p.sy);
   const int32_t x = p.x - s_ga.cx + s_gs.shift[p.sy];
   const int32_t k = s_gs.split[p.sy];
+  if (s_ga.touched) {
+    int u, v;
+    Spread::Line(s_mem.gaze, FX_SIZE, true, p.sx).at(p.sy, u, v);
+    const int row = almond_place(v, 0), shift = s_gs.shift[p.sy];
+    const auto channel = [&](int by, int ch) { return almond_color(almond_texel(almond_place(u, by), row), ch); };
+    return almond_lid(glitch_rgb(channel(shift + k, 0), channel(shift, 1), channel(shift - k, 2), p.sy), lid, p.sy);
+  }
   const uint16_t c = glitch_rgb(almond_channel(x + k, p.sy, 0), almond_channel(x, p.sy, 1),
                                 almond_channel(x - k, p.sy, 2), p.sy);
   return almond_lid(c, lid, p.sy);
@@ -720,6 +785,20 @@ static inline uint16_t almond_px(const Px& p) {
 static void almond_run(int32_t x, int from, int to, int ch, uint8_t* out) {
   const uint16_t* const iris = s_ga.iris + almond_index(x) * s_ga.size;
   for (int sy = from; sy < to; sy++) out[sy] = (uint8_t)almond_color(iris[s_ga.iy[sy]], ch);
+}
+
+// All three channels of the touched iris, for rows of one band.
+static __attribute__((noinline)) void almond_touched(int sx, int from, int to, uint8_t (*out)[FX_SIZE]) {
+  Spread::Line line(s_mem.gaze, FX_SIZE, true, sx);
+  const int shift = s_gs.shift[from], k = s_gs.split[from], n = s_ga.size;
+  for (int sy = from; sy < to; sy++) {
+    int u, v;
+    line.at(sy, u, v);
+    const uint16_t* const iris = s_ga.iris + almond_place(v, 0);
+    out[0][sy] = (uint8_t)almond_color(iris[almond_place(u, shift + k) * n], 0);
+    out[1][sy] = (uint8_t)almond_color(iris[almond_place(u, shift) * n], 1);
+    out[2][sy] = (uint8_t)almond_color(iris[almond_place(u, shift - k) * n], 2);
+  }
 }
 
 static void almond_column(int sx, int from, int to, uint16_t* out) {
@@ -740,9 +819,13 @@ static void almond_column(int sx, int from, int to, uint16_t* out) {
       for (; sy < shut; sy++) out[sy] = glitch_noise(sx, sy);
     } else if (sy < shut) {
       const int32_t x = x0 + s_gs.shift[sy], k = s_gs.split[sy];
-      almond_run(x + k, sy, shut, 0, rgb_[0]);
-      almond_run(x, sy, shut, 1, rgb_[1]);
-      almond_run(x - k, sy, shut, 2, rgb_[2]);
+      if (s_ga.touched) {
+        almond_touched(sx, sy, shut, rgb_);
+      } else {
+        almond_run(x + k, sy, shut, 0, rgb_[0]);
+        almond_run(x, sy, shut, 1, rgb_[1]);
+        almond_run(x - k, sy, shut, 2, rgb_[2]);
+      }
       glitch_mix(rgb_, sy, shut, out);
       sy = shut;
     }
@@ -770,7 +853,8 @@ static struct {
 } s_di;
 
 // rot: 4096 = one turn. fill: extra white light on every tile, 0 = as dark as the club.
-static void disco_light(uint32_t t, int32_t rot, float fill) {
+// hand: the finger is a white spotlight, and tapping sends a ring of colors around the ball.
+static void disco_light(uint32_t t, int32_t rot, float fill, const Hand* hand = nullptr) {
   if (!s_di.ready) {
     s_di.ready = true;
     for (int i = 0; i <= 512; i++) s_di.asin_[i] = (int16_t)lroundf(asinf(i / 512.0f) * 2048 / kPi);
@@ -788,8 +872,9 @@ static void disco_light(uint32_t t, int32_t rot, float fill) {
   s_di.rot = rot;
 
   static constexpr int kSpots = 9;
-  Color spot[kSpots];
-  float dir[kSpots][3];
+  Color spot[kSpots + 1];
+  float dir[kSpots + 1][3];
+  int   spots = kSpots;
   for (int i = 0; i < kSpots; i++) {
     const float az = fsin(cycle(t, 7000 + 1700 * i) + i * 0.37f) * 0.36f;
     const float el = fsin(cycle(t, 9100 + 1300 * i) + i * 0.61f) * 0.23f;
@@ -798,6 +883,20 @@ static void disco_light(uint32_t t, int32_t rot, float fill) {
     dir[i][2]      = fcos(az) * fcos(el);
     spot[i]        = i % 4 == 0 ? Color{1.6f, 1.6f, 1.6f}
                             : hsv(i * 0.381f + cycle(t, 31000), 0.85f, 1.8f);
+  }
+  float fx = 0, fy = 0, fz = 1, ring = -1, glow = 0;
+  if (hand) {
+    // The tile under the finger, and the direction from where light gets reflected to us.
+    fx = 0.93f * hand->x * s_side;
+    fy = -0.93f * hand->y;
+    fz = sqrtf(max(0.0f, 1 - fx * fx - fy * fy));
+    dir[spots][0] = 2 * fz * fx;
+    dir[spots][1] = 2 * fz * fy;
+    dir[spots][2] = 2 * fz * fz - 1;
+    const float light = 2.2f * smooth(0, 1, hand->pull) * (1 + hand->charge);
+    spot[spots++] = {light, light, light};
+    ring = hand->ring * 1.7f;  // how far it has come, as a straight line through the ball
+    glow = 1.5f * hand->ringPower * smooth(2.0f, 1.2f, ring);
   }
   const Color room = hsv(cycle(t, 23000), 0.7f, 1);
   for (int i = 0; i < kDiscoRows; i++) {
@@ -817,7 +916,17 @@ static void disco_light(uint32_t t, int32_t rot, float fill) {
       const float own = fill * (0.5f + 0.5f * ((h >> 16) & 255) / 255.0f);
       Color c = {own + amb * (0.45f + 0.55f * room.r), own + amb * (0.45f + 0.55f * room.g),
                  own + amb * (0.45f + 0.55f * room.b)};
-      for (int s = 0; s < kSpots; s++) {
+      if (glow > 0) {
+        const float far = sqrtf(max(0.0f, 2 - 2 * (nx * fx + ny * fy + nz * fz)));
+        const float off = (far - ring) / 0.17f;
+        if (off * off < 1) {
+          const Color wave = hsv(far * 0.8f + cycle(t, 5000), 0.9f, glow * (1 - off * off));
+          c.r += wave.r;
+          c.g += wave.g;
+          c.b += wave.b;
+        }
+      }
+      for (int s = 0; s < spots; s++) {
         float v = rx * dir[s][0] + ry * dir[s][1] + rz * dir[s][2];
         if (v < 0.86f) continue;
         v = (v - 0.86f) * 7.1f;
@@ -831,7 +940,28 @@ static void disco_light(uint32_t t, int32_t rot, float fill) {
   }
 }
 
-static void disco_begin(const FxFrame& f) { disco_light(f.t, turn(f.t, 15000) * -s_side, 0); }
+// The finger rolls the ball like a globe. It keeps the momentum, then turns on to where it
+// would be by itself.
+static void disco_begin(const FxFrame& f) {
+  static float roll, speed;  // turns, in the scene
+  if (s_hand.fresh || (!s_hand.active && fabsf(roll) < 0.002f)) roll = speed = 0;
+  else if (s_hand.down) {
+    // A point of the ball stays under the finger; at the edge it would race.
+    const float deep = max(0.45f, sqrtf(max(0.0f, 1 - s_hand.x * s_hand.x - s_hand.y * s_hand.y)));
+    roll += (s_hand.x - s_hand.fromX) / deep / (2 * kPi);
+    speed = s_hand.vx / deep / (2 * kPi) * 1.5f;
+  } else {
+    roll += speed * s_hand.dt;
+    speed *= expf(-s_hand.dt / 1.4f);
+    if (fabsf(speed) < 0.25f) {
+      const float back = 0.12f * s_hand.dt;
+      roll = wrap(roll);
+      roll = fabsf(roll) < back ? 0 : roll - copysignf(back, roll);
+    }
+  }
+  disco_light(f.t, turn(f.t, 15000) * -s_side - (int32_t)(roll * 4096) * s_side, 0,
+              s_hand.active ? &s_hand : nullptr);
+}
 
 // x as in Px, sy: line of the ball.
 static inline uint16_t disco_tile(int32_t x, int sy) {
@@ -1005,6 +1135,30 @@ static void tunnel_begin(const FxFrame& f) {
   // The colors repeat after 8 frames, so the clock may wrap there.
   s_tu.fly = (int32_t)((uint64_t)(f.t % 4400) * 8192 / 4400);
   s_tu.hue = (uint8_t)(turn(f.t, 21000) >> 4);
+
+  // Made of rubber: the finger pulls a corner out of the frames, and lets it snap back.
+  // Going around winds the tunnel up. Holding it stops the flight, and the way that was
+  // missed is caught up in one go. late: seconds of flight.
+  static float late;
+  if (s_hand.fresh || (!s_hand.active && late < 0.01f)) {
+    late = 0;
+    return;
+  }
+  if (s_hand.down) late = min(2.4f, late + s_hand.dt * smooth(0, 1, s_hand.pull));
+  else late *= expf(-s_hand.dt / 0.7f);
+  s_tu.fly += (int32_t)((1 - late / 4.4f) * 8192);
+  s_tu.twist += (int32_t)(-s_side * 2600 * soft_limit(1.2f * s_hand.coil));
+  s_tu.rot += (int32_t)(s_side * 4096 * s_hand.wind);
+  const float far  = sqrtf(s_hand.x * s_hand.x + s_hand.y * s_hand.y);
+  const float pull = s_hand.jelly * smooth(0.05f, 0.5f, far) * (0.5f + 0.25f * far);
+  // Angles in the shape table turn along with the frames.
+  const float at = atan2f(-s_hand.y, s_hand.x * s_side) / (2 * kPi) + s_tu.rot / 4096.0f;
+  for (int i = 0; i < 1024; i++) {
+    const float off  = wrap(i / 1024.0f - at) / 0.085f;
+    const float bump = pull / (1 + off * off);
+    // Never more than 1, or the lookups in tunnel_px() would leave their table.
+    s_tu.shape[i] = (int16_t)min(16383.0f, s_tu.shape[i] * (1 - bump));
+  }
 }
 
 static inline uint16_t tunnel_px(const Px& p) {
@@ -1027,6 +1181,9 @@ static struct {
   uint16_t arm[129];
   uint16_t dark;
   int32_t  core;
+  int32_t  tight;          // 256 * turns of the spiral
+  bool     dent;           // s_mem.dent is in use
+  int32_t  dentX, dentY;
 } s_hy;
 
 static void hypno_begin(const FxFrame& f) {
@@ -1036,12 +1193,38 @@ static void hypno_begin(const FxFrame& f) {
   for (int i = 0; i <= 128; i++) s_hy.arm[i] = rgb(hsv(h + i * 0.0022f, 0.97f, 1));
   s_hy.dark = rgb(hsv(h + 0.5f, 1, 0.13f));
   s_hy.core = 60 + (int32_t)(18 * fsin(cycle(f.t, 1150)));
+
+  // Going around winds the spiral up or opens it until it runs the other way. The finger
+  // presses a dent that the arms bend around, and tapping sends out a ring.
+  s_hy.tight = 6 * 256;
+  s_hy.dent  = s_hand.active;
+  if (!s_hand.active) return;
+  s_hy.tight += (int32_t)(256 * 9 * soft_limit(1.1f * s_hand.coil));
+  s_hy.phase -= (int32_t)(8192 * s_hand.wind);
+  s_hy.dentX = (int32_t)(240 * s_hand.x * s_side);
+  s_hy.dentY = (int32_t)(-240 * s_hand.y);
+  const float deep = 3300 * s_hand.jelly * (1 + 0.8f * s_hand.charge);
+  const float ring = 30 + 400 * s_hand.ring;  // same units as x and y
+  const float high = 1900 * s_hand.ringPower * smooth(1.0f, 0.2f, s_hand.ring);
+  int16_t before = 0;
+  for (int i = 0; i <= HYPNO_DENT / 4; i++) {
+    const float d2 = i * 512.0f, q = d2 / (92 * 92), off = (sqrtf(d2) - ring) / 45;
+    const int16_t v = (int16_t)(deep / ((1 + q) * (1 + q)) + high / (1 + off * off * off * off));
+    for (int k = 0; i && k < 4; k++) s_mem.dent[i * 4 - 4 + k] = (int16_t)(before + (v - before) * k / 4);
+    before = v;
+  }
 }
 
 static inline uint16_t hypno_px(const Px& p) {
   if (p.r < s_hy.core) return 0xFFFF;
   const int32_t bulge = isin(p.r * 5 - s_hy.wave) >> 6;
-  const int32_t ph    = (p.a * 2 * s_side + s_log[p.r] * 6 - s_hy.phase + bulge) & 4095;
+  int32_t       ph    = p.a * 2 * s_side + (s_log[p.r] * s_hy.tight >> 8) - s_hy.phase + bulge;
+  if (s_hy.dent) {
+    const int32_t dx = p.x - s_hy.dentX, dy = p.y - s_hy.dentY;
+    const int32_t i  = (dx * dx + dy * dy) >> 7;
+    ph += s_mem.dent[i < HYPNO_DENT ? i : HYPNO_DENT - 1];
+  }
+  ph &= 4095;
   // Soft edges, about two pixels wide in the outer half.
   int32_t m = ph < 2048 ? ph : 4096 - ph;  // 0 .. 2048
   m         = clampi((m - 1024 + 64) >> 2, 0, 32);
@@ -1217,16 +1400,29 @@ static void kaleido_begin(const FxFrame& f) {
   }
   s_ka.rot = s_side * turn(f.t, 29000);
 
-  const float ox = 0.42f + 0.13f * fsin(cycle(f.t, 17000));
-  const float oy = 0.24f + 0.09f * fsin(cycle(f.t, 11300));
-  const float cs = fcos(cycle(f.t, 53000)), sn = fsin(cycle(f.t, 53000));
+  float ox = 0.42f + 0.13f * fsin(cycle(f.t, 17000));
+  float oy = 0.24f + 0.09f * fsin(cycle(f.t, 11300));
+  float fold = cycle(f.t, 53000), wide = 0.68f, ring = -1, glow = 0;
+  if (s_hand.active) {
+    // Like the real thing: turning it makes the pieces fall into another pattern. The
+    // finger also moves the mirrors, two fingers zoom, and tapping sends out a ring.
+    const float pull = s_hand.jelly;
+    s_ka.rot += (int32_t)(s_side * 4096 * s_hand.wind);
+    fold += 0.35f * s_hand.coil + 0.03f * pull * s_hand.charge;
+    ox += 0.16f * pull * s_hand.x;
+    oy += 0.16f * pull * s_hand.y;
+    wide *= exp2f(-0.8f * s_hand.zoom) * (1 - 0.25f * s_hand.charge * smooth(0, 1, s_hand.pull));
+    ring = s_hand.ring * 1.6f;
+    glow = 0.8f * s_hand.ringPower * smooth(1.3f, 0.9f, ring);
+  }
+  const float cs = fcos(fold), sn = fsin(fold);
   const float flow = cycle(f.t, 2600), hue = cycle(f.t, 14000);
   uint16_t palette[256];
   for (int i = 0; i < 256; i++) palette[i] = rgb(hsv(hue + i / 256.0f, 0.92f, 1));
   for (int i = 0; i < 64; i++) {
     const float a = (i + 0.5f) / 64 / 12, ca = fcos(a), sa = fsin(a);
     for (int j = 0; j < 128; j++) {
-      const float r = (j + 0.5f) / 128 * 0.68f;
+      const float r = (j + 0.5f) / 128 * wide;
       float       x = ca * r, y = sa * r;
       for (int k = 0; k < 4; k++) {
         x = fabsf(x) * 1.45f - ox;
@@ -1236,7 +1432,11 @@ static void kaleido_begin(const FxFrame& f) {
         x              = nx;
       }
       const float l = sqrtf(x * x + y * y);
-      const float w = 0.5f + 0.5f * fsin(l * 1.43f - flow);
+      float       w = 0.5f + 0.5f * fsin(l * 1.43f - flow);
+      if (glow > 0) {
+        const float off = (j / 128.0f - ring) / 0.12f;
+        w = min(1.0f, w + glow / (1 + off * off * off * off));
+      }
       s_mem.wedge[i][j] = dim(palette[(int)(l * 200 + r * 190) & 255], (uint32_t)(3 + 29 * w * w));
     }
   }
@@ -1406,25 +1606,44 @@ static void acid_begin(const FxFrame& f) {
   static const int32_t amp[4]  = {36045, 18022, 11993, 9011};  // 0.55 / (k + 1)
   static const int32_t freq[4] = {1304, 2608, 3911, 5215};     // (k + 1) / pi * 4096
   const int32_t drift = (int32_t)(cycle(f.t, 8000) * 1024);
+  // The finger wipes through the liquid. Held still, it sinks in and makes rings.
+  Fluid& fluid = s_mem.acid.fluid;
+  if (s_first) fluid.reset();  // the memory was somebody else's
+  fluid.step(s_hand);
+  const float   cell  = (Fluid::N - 1) / (float)HALF;           // per step of i, j
+  const float   shift = 65536 * 3.0f / 2 / HALF * 2 / cell;     // back from cells to x, y
+  const int32_t press = (int32_t)(620 * s_hand.jelly * (0.35f + s_hand.charge + s_hand.burst));
+  const int32_t handX = (int32_t)(HALF * s_hand.x * s_side), handY = (int32_t)(-HALF * s_hand.y);
   for (int i = 0; i <= HALF; i++) {
     const int32_t cx = i * 2 - HALF;
     for (int j = 0; j <= HALF; j++) {
       const int32_t cy = HALF - j * 2;
       if (cx * cx + cy * cy > HALF * HALF * 27 / 25) continue;
       int32_t x = cx * (65536 * 3 / 2 / HALF), y = cy * (65536 * 3 / 2 / HALF);
+      if (fluid.moving) {
+        const float gx = (s_side > 0 ? i : HALF - i) * cell, gy = j * cell;
+        x += (int32_t)(Fluid::at(fluid.dx, gx, gy) * shift) * s_side;
+        y -= (int32_t)(Fluid::at(fluid.dy, gx, gy) * shift);
+      }
+      int32_t dent = 0;
+      if (press) {
+        const int32_t dx = cx - handX, dy = cy - handY;
+        dent = press * 900 / (900 + dx * dx + dy * dy);
+      }
       for (int k = 0; k < 4; k++) {
         x += amp[k] * s_sin[((y * freq[k] >> 18) + px[k]) & 1023] >> 14;
         y += amp[k] * s_sin[((x * freq[k] >> 18) + py[k]) & 1023] >> 14;
       }
-      s_mem.field[i][j] = (int16_t)(((x * 983 + y * 655) >> 17) + drift);
+      s_mem.acid.field[i][j] = (int16_t)(((x * 983 + y * 655) >> 17) + drift + dent);
     }
   }
 }
 
 static inline uint16_t acid_px(const Px& p) {
   const int       i = p.sx >> 1, j = p.sy >> 1;
-  const int32_t   a = s_mem.field[i][j], b = s_mem.field[i][j + (p.sy & 1)];
-  const int32_t   c = s_mem.field[i + (p.sx & 1)][j], d = s_mem.field[i + (p.sx & 1)][j + (p.sy & 1)];
+  const auto&     field = s_mem.acid.field;
+  const int32_t   a = field[i][j], b = field[i][j + (p.sy & 1)];
+  const int32_t   c = field[i + (p.sx & 1)][j], d = field[i + (p.sx & 1)][j + (p.sy & 1)];
   return s_ac.palette[((a + b + c + d) >> 2) & 1023];
 }
 
@@ -2736,22 +2955,36 @@ void fx_set_contacts(uint8_t fx, const FxContacts& fingers, bool remote, uint32_
   (remote ? s_peer : s_local) = {fingers, fx, t};
 }
 
-static FxContacts contacts(uint8_t fx, uint32_t t) {
+static FxContacts contacts(uint8_t fx, uint32_t t, bool* remote = nullptr) {
+  if (remote) *remote = false;
   if (s_local.fx == fx && s_local.fingers.count) return s_local.fingers;
   // Lost release or radio link. A held contact is repeated every frame.
   if (s_peer.fx == fx) {
     FxContacts peer = s_peer.fingers;
     if (peer.count && t - s_peer.t >= 350) peer = {0, {}, s_peer.t + 350};
+    if (remote) *remote = peer.count != 0;
     if (peer.count || s_local.fx != fx || t - peer.changed < t - s_local.fingers.changed) return peer;
   }
   if (s_local.fx == fx) return s_local.fingers;
   return {};
 }
 
+Spread::Node* fx_gaze_nodes() {
+  s_fx = FX_NONE;  // the design before has to start over
+  return s_mem.gaze;
+}
+
+FxGaze fx_gaze(uint32_t t) {
+  bool remote;
+  const FxContacts fingers = contacts(FX_NONE, t, &remote);
+  s_hand.update(FX_NONE, fingers, remote, t);
+  return gaze_at_hand();
+}
+
 void fx_begin_frame(uint8_t fx, const FxFrame& f) {
   make_tables();
   s_side = g_eye_side == EYE_SIDE_LEFT ? -1 : 1;
-  const bool firstFrame = fx != s_fx;
+  const bool firstFrame = s_first = fx != s_fx;
   if (firstFrame) {
     s_fx        = fx;
     // s_mem belongs to someone else now.
@@ -2759,6 +2992,9 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
     s_vi.label_ready = s_st.ready = s_tr.ready = s_ki.ready = s_la.running = false;
     s_sp.mode = SPIN_OFF;
   }
+  bool remote;
+  const FxContacts fingers = contacts(fx, f.t, &remote);
+  if (fx_tracks_fingers(fx)) s_hand.update(fx, fingers, remote, f.t);
   switch (fx) {
     case FX_GLITCH_ALMOND: almond_begin(f); break;
     case FX_DISCO:   disco_begin(f);   break;
@@ -2781,7 +3017,7 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
     case FX_STORM:
     case FX_DRAGON:
     case FX_CHROME: {
-      s_mem.show.begin(fx, f, s_side, contacts(fx, f.t), firstFrame);
+      s_mem.show.begin(fx, f, s_side, fingers, s_hand, firstFrame);
       break;
     }
     case FX_AURORA:

@@ -17,6 +17,7 @@ struct BoardShm {
   // Touch in panel-native coordinates, i.e. what the CST9217 driver returns.
   std::atomic<bool>    touch_down;
   std::atomic<int32_t> touch_x, touch_y;
+  std::atomic<bool>    second_down;  // another finger, opposite the first one
 
   // Pending bytes for Serial.read().
   std::atomic<uint32_t> serial_head, serial_tail;
