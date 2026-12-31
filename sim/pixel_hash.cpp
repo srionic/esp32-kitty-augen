@@ -45,6 +45,7 @@ void settings_tick(void) {}  // used by older commits
 bool menu_visible(void) { return false; }
 void menu_begin_frame(void) {}
 void menu_render_line(bool, uint16_t, uint16_t*) {}
+uint32_t eye_gallery_touch_ms(void) { return 0; }  // unused by older commits
 uint32_t eye_sync_clock_ms(void) { return millis(); }  // unused by older commits
 
 // --- Display: hash of the pixel stream ---------------------------------------

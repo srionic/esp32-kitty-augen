@@ -42,7 +42,7 @@ enum FxId : uint8_t {
 #define FX_MUSIC_SIZE 466
 
 struct FxFrame {
-  uint32_t t;             // shared clock, ms
+  uint32_t t;             // stage_clock_ms()
   int16_t  gazeX, gazeY;  // 0 .. 1023, as in eye_anim_frame_gaze()
   int32_t  pupil;         // 0 (narrow) .. 1024 (wide)
   int32_t  open;          // eyelids: 256 = open, 0 = closed
@@ -61,6 +61,12 @@ struct FxContacts {
 };
 inline bool fx_tracks_fingers(uint8_t fx) { return fx == FX_PLASMA || fx == FX_DMT; }
 void fx_set_contacts(uint8_t fx, const FxContacts& fingers, bool remote, uint32_t t);
+
+/** True for designs with a cat on them whose lids can stay half closed (FxFrame::open). */
+inline bool fx_has_cat_lids(uint8_t fx) {
+  return fx == FX_STICKER || fx == FX_STICKER_BLACK || fx == FX_TRIPPY ||
+         fx == FX_DISCO_GRIN || fx == FX_CAT_TUNNEL;
+}
 
 /** True for designs that can be turned by touch like a record, or stirred (FX_TRIPPY). */
 bool fx_can_spin(uint8_t fx);

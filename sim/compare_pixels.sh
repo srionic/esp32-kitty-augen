@@ -11,7 +11,8 @@ mkdir -p "$OUT/old" "$OUT/new"
 git archive "$REF" | tar -x -C "$OUT/old"
 git ls-files -co --exclude-standard -- '*.h' '*.cpp' ':!sim' | tar -c -T - | tar -x -C "$OUT/new"
 
-FLAGS="-std=gnu++17 -O2 -funsigned-char -Wall -Wno-unused-function -fsanitize=address,undefined -fno-sanitize-recover=undefined"
+# Without music all eyes have to look as before.
+FLAGS="-DMUSIC_DANCE=0 -std=gnu++17 -O2 -funsigned-char -Wall -Wno-unused-function -fsanitize=address,undefined -fno-sanitize-recover=undefined"
 # Older commits add an offset to a null sclera when not rotated; harmless.
 status=0
 for rot in 1 0; do
@@ -26,6 +27,7 @@ for rot in 1 0; do
     [ -f "$d/fx_aurora.cpp" ] && extra="$extra $d/fx_aurora.cpp"
     [ -f "$d/fx_show.cpp" ] && extra="$extra $d/fx_show.cpp"
     [ -f "$d/music.cpp" ] && extra="$extra $d/fx_music.cpp $d/music.cpp $d/line_canvas.cpp"
+    [ -f "$d/stage.cpp" ] && extra="$extra $d/stage.cpp $d/dance.cpp"
     # With a second thread, like the second core of the board.
     [ -f "$d/render_cores.cpp" ] && extra="$extra $d/render_cores.cpp -DRENDER_TEST_THREAD"
     san=""; [ $v = old ] && san="-fno-sanitize=pointer-overflow"

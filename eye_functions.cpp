@@ -24,6 +24,7 @@
 #include "music.h"
 #include "render_cores.h"
 #include "render_perf.h"
+#include "stage.h"
 #include "wifi_ota.h"
 
 // Active asset (runtime gallery index); set before first render.
@@ -152,6 +153,26 @@ static void scaleLine(const uint16_t* src, uint16_t n, uint16_t* dst) {
   for (uint32_t i = 0; i < RENDER_WIDTH; i++) dst[i] = __builtin_bswap16(src[source_of[i]]);
 }
 
+// The same, but the picture is enlarged further around its middle (DancePose::zoom).
+static struct {
+  int32_t  step;  // source pixels per panel pixel, 16.16; 0 = no zoom
+  uint32_t row;   // next panel row
+  uint16_t source_of[RENDER_WIDTH];
+} s_zoom;
+
+static inline int32_t zoomed(int32_t i, uint16_t n) {
+  // From the middle, in half pixels. The middle lies between two pixels.
+  const int32_t at = ((int32_t)n << 15) + (2 * i - (RENDER_WIDTH - 1)) * (s_zoom.step / 2);
+  return constrain(at >> 16, 0, n - 1);
+}
+
+static void startZoom(float zoom, uint16_t n) {
+  s_zoom.row  = 0;
+  s_zoom.step = zoom < 1.002f ? 0 : (int32_t)(65536.0f * n / RENDER_WIDTH / zoom);
+  if (!s_zoom.step) return;
+  for (int32_t i = 0; i < RENDER_WIDTH; i++) s_zoom.source_of[i] = (uint16_t)zoomed(i, n);
+}
+
 static uint16_t* s_chunk      = nullptr;
 static uint32_t  s_chunk_rows = 0;
 
@@ -175,6 +196,16 @@ static void emitLine(const uint16_t* src, uint32_t i, uint32_t lines, uint16_t n
   static uint32_t accum;
   if (i == 0) accum = 0;
   const uint16_t* row = nullptr;
+  if (s_zoom.step) {
+    for (; s_zoom.row < RENDER_HEIGHT && s_zoom.source_of[s_zoom.row] == i; s_zoom.row++) {
+      uint16_t* next = nextPanelRow();
+      if (row) memcpy(next, row, RENDER_WIDTH * sizeof(uint16_t));
+      else for (uint32_t x = 0; x < RENDER_WIDTH; x++) next[x] = __builtin_bswap16(src[s_zoom.source_of[x]]);
+      row = next;
+    }
+    PERF_LAP(PERF_SCALE);
+    return;
+  }
   for (accum += RENDER_HEIGHT; accum >= lines; accum -= lines) {
     uint16_t* next = nextPanelRow();
     if (row) memcpy(next, row, RENDER_WIDTH * sizeof(uint16_t));
@@ -214,7 +245,7 @@ static struct {
 // columns read right-to-left. Panel row 0 = image column W-1 (rightmost);
 // panel row W-1 = image column 0 (leftmost). Within each panel row, panel
 // pixel px = image row iy = px (top-to-bottom of the source column).
-static void renderLine(uint32_t i, uint16_t* out, int core) {
+static void renderEyeLine(uint32_t i, uint16_t* out, int core) {
   const uint32_t sx = g_eye->screen_w - 1 - i;
   if (g_eye->fx) {
     fx_render_line(true, (uint16_t)sx, out, core);
@@ -225,7 +256,7 @@ static void renderLine(uint32_t i, uint16_t* out, int core) {
                 s_frame.iScale, s_frame.uT, s_frame.lT, out);
 }
 #else
-static void renderLine(uint32_t sy, uint16_t* out, int core) {
+static void renderEyeLine(uint32_t sy, uint16_t* out, int core) {
   if (g_eye->fx) {
     fx_render_line(false, (uint16_t)sy, out, core);
     return;
@@ -235,6 +266,15 @@ static void renderLine(uint32_t sy, uint16_t* out, int core) {
              s_frame.iScale, s_frame.uT, s_frame.lT, out);
 }
 #endif
+
+static void renderLine(uint32_t i, uint16_t* out, int core) {
+  renderEyeLine(i, out, core);
+#if DISPLAY_ROTATE_CCW90
+  stage_line(true, g_eye->screen_w - 1 - i, out, g_eye->screen_h);
+#else
+  stage_line(false, i, out, g_eye->screen_w);
+#endif
+}
 
 static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
                     uint32_t uT, uint32_t lT) {
@@ -247,6 +287,7 @@ static void drawEye(uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
   const uint32_t lines  = DISPLAY_ROTATE_CCW90 ? g_eye->screen_w : g_eye->screen_h;
   const uint16_t length = DISPLAY_ROTATE_CCW90 ? g_eye->screen_h : g_eye->screen_w;
   s_frame = {iScale, scleraX, scleraY, uT, lT};
+  startZoom(stage_pose().zoom, length);
   render_lines_begin(renderLine, lines, fx_block_lines(g_eye->fx));
   for (uint32_t i = 0; i < lines; i++) {
     eye_gallery_check_fast_touch();
@@ -387,7 +428,7 @@ static uint16_t syncedPupil(uint16_t local, bool synced, uint32_t t) {
 
 // How far the lids are open while blinking: 256 = open, 1 = closed.
 static int32_t blinkOpen(uint32_t t) {
-  if (!eye.blink.state) return 256;
+  if (!eye.blink.state || !stage_pose().may_blink) return 256;
   uint32_t s = t - eye.blink.startTime;
   s = s >= eye.blink.duration ? 255 : 255 * s / eye.blink.duration;
   return eye.blink.state == DEBLINK ? 1 + s : 256 - s;
@@ -406,6 +447,7 @@ static void frame(uint16_t iScale) {
   eye_sync_tick();
   wifi_ota_poll();
   music_tick();
+  stage_tick(g_eye);
 
   if (menu_visible()) {
     render_perf_frame(RENDER_PERF_MENU);
@@ -429,6 +471,13 @@ static void frame(uint16_t iScale) {
 #endif
 
   if (g_eye->full_disc) iScale = syncedPupil(iScale, use_sync_motion, t);
+
+  // Music: gaze, pupil and lids go over to the choreography.
+  const DancePose& dance = stage_pose();
+  const auto danced = [&](float own, float to) { return own + (to - own) * dance.follow; };
+  if (dance.follow > 0) {
+    iScale = (uint16_t)lroundf(danced(iScale, g_eye->iris_min + (g_eye->iris_max - g_eye->iris_min) * dance.pupil));
+  }
 
   int32_t dt = t - eyeMoveStartTime;
   if (use_sync_motion) {
@@ -489,13 +538,24 @@ static void frame(uint16_t iScale) {
     }
   }
 
+  if (dance.follow > 0) {
+    eyeX = (int16_t)constrain(danced(eyeX, 512 - 511 * dance.x), 0.0f, 1023.0f);
+    eyeY = (int16_t)constrain(danced(eyeY, 512 + 511 * dance.y), 0.0f, 1023.0f);
+  }
+
   if (g_eye->fx) {
     FxFrame f;
-    f.t     = eye_sync_clock_ms();
+    f.t     = stage_clock_ms();
     f.gazeX = eyeX;
     f.gazeY = eyeY;
     f.pupil = use_sync_motion ? eye_anim_frame_pupil(t) : 512;
     f.open  = blinkOpen(t);
+    if (dance.follow > 0) {
+      f.pupil = (int32_t)danced(f.pupil, 1024 * dance.pupil);
+      // Those that only blink get no half closed lids; stage_line() closes them.
+      const bool drowsy = fx_has_cat_lids(g_eye->fx);
+      f.open = (int32_t)(f.open * dance.blink * (drowsy ? dance.lids : 1));
+    }
     f.eye   = g_eye;
     f.column = DISPLAY_ROTATE_CCW90;
     fx_begin_frame(g_eye->fx, f);
@@ -534,8 +594,8 @@ static void frame(uint16_t iScale) {
   if (g_eye->full_disc) uThreshold = lThreshold = 0;
 
   int32_t lidOpen = 256;
-  if (eye.blink.state) {
-    const uint32_t s = blinkOpen(t);
+  if (eye.blink.state || dance.blink * dance.lids < 0.995f) {
+    const uint32_t s = max((int32_t)1, (int32_t)(blinkOpen(t) * dance.blink * dance.lids));
     lidOpen    = s;
     n          = (uThreshold * s + 254 * (257 - s)) / 256;
     lThreshold = (lThreshold * s + 254 * (257 - s)) / 256;

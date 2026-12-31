@@ -123,6 +123,7 @@ Shows both displays at true scale in the cat head they are built into. It compil
 | `n` | Serial `n` to the board under the mouse |
 | `1` / `2` | Reset left / right board |
 | Mouse held still for 3 s | [Settings menu](#settings-menu) |
+| `m` | Made-up music: to two beats before the next kick pause or drop |
 | `l` | Radio link off/on (sync fallback, re-sync) |
 | `w` | Home network on channel 11, on channel 6, none; only for the status in the menu |
 | `f` | Board speed / uncapped |
@@ -246,6 +247,28 @@ Run `make -C sim show` to preview Plasma to Liquid Chrome in sequence, or `make 
 
 Every board listens for itself, all the time and also with other styles, so the two numbers can differ. The detection is `beat_detector.cpp` and `song_structure.cpp`, `music.cpp` runs it in the background; how good it is and how to test it: [tools/mic_test](tools/mic_test/README.md). `MUSIC_ENABLE 0` in `config.h` leaves the microphones off. The simulator invents music at 126 BPM.
 
+### Moving to the music
+
+All eyes except `bpm` follow what the microphones hear (`dance.cpp`). Without music they look and move as if there were no microphones.
+
+| In the music | What the eyes do |
+|---|---|
+| Every beat | A small pulse of size and pupil, never of brightness |
+| The 1 of every bar | A stronger pulse, computed designs move on faster for a moment, and the gaze goes to its next place, where it stays for the bar |
+| Bars 4 and 8 of the phrase | A step on each of the four beats: once around; left, right, middle, eyes shut. They open on the 1. Every second phrase is mirrored |
+| No kick | The pulse stops after three beats. Then calmer and calmer: lids sink a little, movement slows down |
+| No kick for 16 beats | The eyes fall asleep: a slit that breathes. A touch wakes them for six seconds |
+| Kick back after 6 to 13 beats | Wake up, with a small push |
+| **Drop:** kick back after 14 beats or more | Eyes tear open, light up once from the middle, zoom in and move fast; strong pulses for eight beats |
+
+Until the 1 of the phrase is known (about a minute), the gaze only goes from side to side, bar by bar.
+
+**The left eye leads.** It sends the beat, the missing kick, the drop and the clock of the designs (`EYE_SYNC_TYPE_MUSIC`), so both eyes do the same. If the right eye hears nothing from it for 1.5 s, it uses its own microphones.
+
+**Flash limit:** a drop lights up once, and not again within five seconds. Some designs would flash too often if they sped up at a drop, so `top_speed()` in `stage.cpp` holds them back. `make -C sim check-dance` renders every eye through eight drops, counts the changes of light and fails above three flashes per second. Run it after every change to a design or to the choreography; it takes about two minutes.
+
+`MUSIC_DANCE 0` in `config.h` switches all this off. In the simulator, `m` skips to the next kick pause or drop. Not yet tried on a board.
+
 ### Computed eyes
 
 The computed designs follow the baked eyes in the gallery. They use the shared clock in `fx_eyes.cpp`.
@@ -321,6 +344,8 @@ music.cpp / music.h                      Listens in the background: microphones,
 beat_detector.*, song_structure.*        Tempo, beat, kick; count 1-32, missing kick (no Arduino)
 es7210.cpp / es7210.h                    Microphone converter
 fx_music.cpp / fx_music.h                The style `bpm`
+dance.cpp / dance.h                      How the eyes move to beat, missing kick and drop (no Arduino)
+stage.cpp / stage.h                      Puts that on the display: lids, light, clock of the designs
 line_canvas.cpp / line_canvas.h          Text and shapes line by line, for the menu and `bpm`
 menu.cpp / menu.h                        Hidden settings menu
 settings.cpp / settings.h                Values of the menu, the same on both boards; saves the channel

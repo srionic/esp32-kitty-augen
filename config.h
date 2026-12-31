@@ -81,6 +81,10 @@ static_assert(PANEL_WIDTH == PANEL_HEIGHT,
 #if !defined(MUSIC_ENABLE)
 #define MUSIC_ENABLE 1
 #endif
+// All eyes move to the music (dance.h). 0 = only `bpm` shows it.
+#if !defined(MUSIC_DANCE)
+#define MUSIC_DANCE MUSIC_ENABLE
+#endif
 
 #define TRACKING
 #define AUTOBLINK

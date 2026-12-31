@@ -225,6 +225,11 @@ WifiStatus wifi_ota_status(void) {
   return {WifiNet::CONNECTED, -58, router};
 }
 
+// --- Music -----------------------------------------------------------------
+// music.cpp makes something up; the user can go to the next gap in it.
+
+uint32_t sim_music_skips(void) { return s_shm->music_skips; }
+
 // --- Settings memory -------------------------------------------------------
 
 uint32_t Preferences::getUInt(const char* key, uint32_t fallback) {

@@ -1,0 +1,148 @@
+// dance.cpp -- see dance.h.
+
+#include "dance.h"
+
+#include <math.h>
+#include <stdlib.h>
+
+static const float PI2 = 6.2831853f;
+
+static float clamp(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+static float smooth(float lo, float hi, float v) {
+  v = clamp((v - lo) / (hi - lo), 0, 1);
+  return v * v * (3 - 2 * v);
+}
+// Moves value towards target; after `seconds` about two thirds of the way are done.
+static void glide(float& value, float target, float dt, float seconds) {
+  value += (target - value) * (1 - expf(-dt / seconds));
+}
+
+// Where the eyes look on each beat of a phrase. Mostly they hold one place for a whole bar;
+// bars 4 and 8 have four steps. Every second phrase is mirrored.
+struct Look { float x, y; };
+static const Look k_figure[8][4] = {
+    {{-.65f, 0}, {-.65f, 0}, {-.65f, 0}, {-.65f, 0}},
+    {{.65f, 0}, {.65f, 0}, {.65f, 0}, {.65f, 0}},
+    {{-.5f, .5f}, {-.5f, .5f}, {-.5f, .5f}, {-.5f, .5f}},
+    {{-.65f, 0}, {0, .6f}, {.65f, 0}, {0, -.4f}},  // once around
+    {{.65f, 0}, {.65f, 0}, {.65f, 0}, {.65f, 0}},
+    {{-.65f, 0}, {-.65f, 0}, {-.65f, 0}, {-.65f, 0}},
+    {{.5f, .5f}, {.5f, .5f}, {.5f, .5f}, {.5f, .5f}},
+    {{-.6f, 0}, {.6f, 0}, {0, 0}, {0, -.2f}},      // left, right, middle, closes the eyes
+};
+
+static Look look_at(int beat, bool known, int phrase) {
+  beat = (beat % 32 + 32) % 32;
+  // Without the 1 of the phrase only from side to side, bar by bar.
+  Look look = k_figure[known ? beat / 4 : beat / 4 % 2][beat % 4];
+  if (known && (phrase & 1)) look.x = -look.x;
+  return look;
+}
+
+const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
+  // The clock may jump when the boards find each other.
+  const int32_t passed = (int32_t)(t - t_);
+  const float   dt     = !started_ || passed < 0 || passed > 1000 ? 0.03f : passed / 1000.0f;
+  t_ = t;
+
+  // --- Drop
+  // Both boards hear the same one at slightly different times; that is no second drop.
+  if (cue.drop && (!dropped_ || abs((int32_t)(cue.drop_ms - drop_ms_)) > 2000)) {
+    const int32_t age = (int32_t)(t - cue.drop_ms);
+    const bool    late = age > 1500;  // heard of it too late
+    dropped_  = true;
+    drop_ms_  = cue.drop_ms;
+    // A little for a fill, a lot after a break.
+    const bool big = cue.drop >= SLEEP_BEATS - 2;  // the length is sometimes 1 or 2 too short
+    strength_ = late || cue.drop < 6 ? 0 : big ? 0.75f + 0.25f * smooth(16, 32, cue.drop) : 0.25f;
+    drop_age_ = age > 0 ? age / 1000.0f : 0;
+    if (big && !late && (!flashed_ || t - flash_ms_ >= FLASH_PAUSE_MS)) {
+      flashed_  = true;
+      flash_ms_ = t;
+      pose_.wave = 0;
+    } else {
+      pose_.wave = -1;
+    }
+  } else {
+    if (!cue.drop) dropped_ = false;
+    drop_age_ += dt;
+  }
+  started_ = true;
+
+  // --- Where in the music
+  const float period = clamp(cue.period_ms, 300, 1000);
+  float       pos    = 0;  // in beats, 0 .. 32
+  if (cue.playing) {
+    pos = cue.count - 1 + (int32_t)(t - cue.beat_ms) / period;
+    pos -= 32 * floorf(pos / 32);
+  }
+  const int   beat  = (int)pos;
+  const float phase = pos - beat;
+  const float bar   = fmodf(pos, 4);
+  const float gone  = cue.playing && cue.gone ? cue.gone_beats + clamp((int32_t)(t - cue.beat_ms) / period, 0, 1) : 0;
+
+  // --- Calm and asleep. The pulse stops as soon as the kick is known to be missing.
+  const bool  back      = drop_age_ < 1 && !cue.gone;
+  const float calm_to   = awake ? 0 : smooth(2, 12, gone);
+  const float sleep_to  = awake ? 0 : smooth(SLEEP_BEATS - 1, SLEEP_BEATS + 4, gone);
+  const float wake_s    = back ? (strength_ > 0.5f ? 0.05f : 0.2f) : 1.0f;
+  glide(calm_, calm_to, dt, calm_to > calm_ ? 0.5f : wake_s);
+  glide(sleep_, sleep_to, dt, sleep_to > sleep_ ? 0.4f : wake_s);
+  const bool on = cue.playing && !cue.gone;
+  glide(groove_, on ? 1 : 0, dt, on && back ? 0.1f : on ? 0.8f : 0.3f);
+
+  // --- Pulse. Rises within 50 ms, so that it does not jerk.
+  const float rise   = 0.05f * 1000 / period;
+  const float onbeat = smooth(0, rise, phase) * expf(-4 * phase);
+  const float onbar  = smooth(0, rise, bar) * expf(-1.6f * bar);
+  // For eight beats after the drop everything is stronger.
+  const float after = strength_ * (1 - smooth(0, 8, drop_age_ * 1000 / period));
+  const float pulse = groove_ * (1 + 1.5f * after);
+
+  // --- Gaze: gets there exactly on the beat
+  const Look  from = look_at(beat, cue.known, cue.phrase);
+  const Look  to   = look_at(beat + 1, cue.known, cue.phrase + (beat == 31));
+  const float way  = smooth(0.65f, 1, phase);
+  const float sway = 0.05f * sinf(PI2 / 4 * pos);
+  const float hold = strength_ > 0.5f ? 1 - smooth(1.2f, 2, drop_age_) : 0;  // stares at the drop
+  const float x    = (from.x + (to.x - from.x) * way + sway) * groove_ * (1 - hold);
+  const float y    = (from.y + (to.y - from.y) * way) * groove_ * (1 - hold) - 0.35f * calm_;
+  glide(pose_.x, x, dt, on ? 0.04f : 0.4f);
+  glide(pose_.y, y, dt, on ? 0.04f : 0.4f);
+  glide(pose_.follow, cue.playing ? 1 : 0, dt, 0.8f);
+
+  // --- Pupil, lids, light
+  const float wide  = strength_ > 0.5f ? 1 - smooth(1, 3, drop_age_) : 0;
+  const float pupil = 0.4f + pulse * (0.07f * onbeat + 0.28f * onbar) - 0.2f * calm_ + 0.6f * wide;
+  glide(pose_.pupil, clamp(pupil, 0, 1), dt, 0.03f);
+  // Closes the eyes for the last beat of a phrase and opens them on the 1.
+  const float shut = cue.known && on ? smooth(31.35f, 31.6f, pos) * (1 - smooth(31.75f, 31.98f, pos)) : 0;
+  const float breath = 0.5f + 0.5f * sinf(PI2 * (t % 4500) / 4500);
+  pose_.blink = 1 - smooth(0.7f, 1, groove_) * shut;
+  pose_.lids  = clamp(1 - 0.22f * calm_ - (0.66f - 0.06f * breath) * sleep_, 0, 1);
+  pose_.may_blink = sleep_ < 0.2f && !(strength_ > 0.5f && drop_age_ < 1.5f);
+  pose_.light = 1 - 0.12f * calm_ - 0.33f * sleep_;
+
+  // --- Movement
+  const float punch = strength_ * smooth(0, 0.06f, drop_age_) * expf(-drop_age_ / 0.45f);
+  pose_.zoom  = 1 + pulse * (0.010f * onbeat + 0.025f * onbar) + 0.35f * punch;
+  pose_.speed = (1 - 0.5f * calm_ - 0.4f * sleep_) * (1 + 0.35f * groove_ * onbar) +
+                1.8f * strength_ * expf(-drop_age_ / 1.2f);
+
+  // --- Lights up once
+  if (pose_.wave >= 0) {
+    const float age = (int32_t)(t - flash_ms_) / 1000.0f;
+    pose_.wave  = age / 0.55f;
+    pose_.flash = strength_ * smooth(0, 0.05f, age) * expf(-age / 0.4f) * (1 - smooth(0.6f, 1.1f, age));
+    if (age > 2 || age < 0) pose_.wave = -1;
+  }
+  if (pose_.wave < 0) pose_.flash = 0;
+
+  // Back to exactly nothing without music.
+  if (!cue.playing && pose_.follow < 0.01f && groove_ < 0.01f && calm_ < 0.01f && sleep_ < 0.01f &&
+      drop_age_ > 8) {
+    groove_ = calm_ = sleep_ = strength_ = 0;
+    pose_ = DancePose();
+  }
+  return pose_;
+}

@@ -87,6 +87,10 @@ static void listen(void*) {
     s_state.song  = part;
     s_state.beats += beat.beat;
     s_state.kicks += beat.kick;
+    if (part.beat) {
+      s_state.count_ms = ms;
+      s_state.phrases += part.count == 1;
+    }
     if (part.back) {
       s_state.back_ms    = ms;
       s_state.back_after = part.gone_beats;
@@ -144,32 +148,73 @@ void music_get(MusicState* out) {
   portEXIT_CRITICAL(&s_lock);
 }
 
-#elif MUSIC_ENABLE  // the simulator on the Mac: made up music, one phrase in four without kick
+#elif MUSIC_ENABLE  // the simulator on the Mac: made up music
+// Four phrases that repeat: a fill of 4 beats without kick at the end of the first one, 8 beats at
+// the end of the second, and the whole last one, so that the first one starts with a drop.
+static const uint32_t kRound = 128;
+static const struct { uint32_t from, to; } k_gaps[] = {{28, 32}, {56, 64}, {96, 128}};
+static const float kBeatMs = 60000 / 126.0f;
+
+// So many times the user asked for the next gap or its end (sim/board.cpp).
+__attribute__((weak)) uint32_t sim_music_skips(void) { return 0; }
+
+// Beats since the start; every skip goes to two beats before the next change.
+static float beats_now(void) {
+  static uint32_t skips = 0, ahead = 0;
+  float beats = millis() / kBeatMs + ahead;
+  while (skips != sim_music_skips()) {
+    skips++;
+    const uint32_t place = (uint32_t)beats % kRound;
+    uint32_t       next  = kRound + k_gaps[0].from;
+    for (const auto& gap : k_gaps) {
+      if (place + 2 < gap.to) next = min(next, gap.to);
+      if (place + 2 < gap.from) next = min(next, gap.from);
+    }
+    ahead += next - 2 - place;
+    beats += next - 2 - place;
+  }
+  return beats;
+}
+
 void music_begin(void) {}
 void music_tick(void) {}
 void music_get(MusicState* out) {
-  const float    beats = millis() * (126 / 60000.0f);
+  static uint32_t back_ms = 0, back_after = 0;
+  static uint32_t missing = 0;  // beats of the gap we are in
+  const uint32_t ms    = millis();
+  const float    beats = beats_now();
   const uint32_t n     = (uint32_t)beats;
   const float    phase = beats - n;
-  const uint32_t place = n % 128;
-  *out = {};
-  out->beat.locked     = n >= 8;
-  out->beat.bpm        = 126;
-  out->beat.confidence = 0.97f;
-  out->beat.phase      = phase;
-  out->beats           = n;
-  out->song.count       = n % 32 + 1;
-  out->song.count_known = n >= 32;
-  out->song.gone        = place >= 96 + 3;
-  out->song.gone_beats  = out->song.gone ? place - 96 : 0;
-  out->song.depth       = out->song.gone_beats / 32.0f;
-  out->kicks            = n - n / 128 * 32 - (place > 96 ? place - 96 : 0);
-  if (n >= 128) {
-    out->back_ms    = (uint32_t)(n / 128 * 128 * (60000 / 126.0f)) + 1;
-    out->back_after = 32;
+  const uint32_t place = n % kRound;
+  const float    hit   = expf(-5 * phase);
+  uint32_t       gone  = 0;  // beats of the present gap
+  for (const auto& gap : k_gaps) {
+    if (place >= gap.from && place < gap.to) gone = place - gap.from + 1;
   }
-  const float hit = expf(-5 * phase);
-  const float level[BAND_COUNT] = {place < 96 ? hit : 0.1f, 0.3f + 0.4f * hit, 0.6f, 0.2f + 0.5f * fabsf(sinf(beats * 6.28f))};
+  if (gone) {
+    missing = gone;
+  } else if (missing && phase >= 0.35f) {  // the real one is heard as late
+    back_ms    = ms;
+    back_after = missing;
+    missing    = 0;
+  }
+  *out = {};
+  out->beat.locked      = n >= 8;
+  out->beat.bpm         = 126;
+  out->beat.confidence  = 0.97f;
+  out->beat.phase       = phase;
+  out->beats            = n;
+  out->count_ms         = ms - (uint32_t)(phase * kBeatMs);
+  out->phrases          = n / 32;
+  out->song.count       = n >= 8 ? n % 32 + 1 : 0;
+  out->song.count_known = n >= 32;
+  out->song.gone        = gone > 3 || (!gone && missing > 3);
+  out->song.gone_beats  = !out->song.gone ? 0 : gone ? gone : missing;
+  out->song.depth       = min(1.0f, out->song.gone_beats / 32.0f);
+  out->kicks            = gone ? n - place + 1 : n;
+  out->back_ms          = back_ms;
+  out->back_after       = back_after;
+  const float level[BAND_COUNT] = {gone ? 0.1f : hit, 0.3f + 0.4f * hit, 0.6f, 0.2f + 0.5f * fabsf(sinf(beats * 6.28f))};
   for (int b = 0; b < BAND_COUNT; b++) out->beat.level[b] = level[b];
   out->level_db[0] = -42;
   out->level_db[1] = -43;
