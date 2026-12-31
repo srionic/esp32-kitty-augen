@@ -897,8 +897,9 @@ static struct {
 // rot: 4096 = one turn. fill: extra white light on every tile, 0 = as dark as the club. calm: the
 // club gets darker, and single tiles twinkle. flood: the same light on all tiles.
 // hand: the finger is a white spotlight, and tapping sends a ring of colors around the ball.
+// party: how much of the ball is white with neon dots instead.
 static void disco_light(uint32_t t, int32_t rot, float fill, float calm = 0, float flood = 0,
-                        const Hand* hand = nullptr) {
+                        const Hand* hand = nullptr, float party = 0) {
   if (!s_di.ready) {
     s_di.ready = true;
     for (int i = 0; i <= 512; i++) s_di.asin_[i] = (int16_t)lroundf(asinf(i / 512.0f) * 2048 / kPi);
@@ -984,12 +985,19 @@ static void disco_light(uint32_t t, int32_t rot, float fill, float calm = 0, flo
         c.g += spot[s].g * v;
         c.b += spot[s].b * v;
       }
+      if (party > 0) {
+        // One of three tiles, evenly spread. White and neon are about equally bright: whirling
+        // around, the ball would flicker otherwise.
+        const bool dot = hash32(i * 64 + j / 3) % 3 == (uint32_t)j % 3;
+        c = mix(c, dot ? mix(neon_wheel((h >> 13 & 255) / 256.0f), {1, 1, 1}, 0.15f) : Color{0.73f, 0.73f, 0.73f}, party);
+      }
       s_di.color[i][j] = rgb(c);
     }
   }
 }
 
-// Without a kick the ball stands still. At the drop all light goes on once and it gets a push.
+// Without a kick the ball stands still. At the drop all light goes on once and it
+// gets a hard push, white with neon dots.
 // The finger rolls the ball like a globe. It keeps the momentum, then turns on to where it
 // would be by itself.
 static void disco_begin(const FxFrame& f) {
@@ -1009,9 +1017,10 @@ static void disco_begin(const FxFrame& f) {
       roll = fabsf(roll) < back ? 0 : roll - copysignf(back, roll);
     }
   }
-  const int32_t push = (int32_t)(4096 * drop_turn(f, 1, 12));
+  const int32_t push  = (int32_t)(4096 * drop_turn(f, 4, 6));
+  const float   party = f.drop_s < 5 ? smooth(0.05f, 0.3f, f.drop_s) * (1 - smooth(2.5f, 5, f.drop_s)) : 0;
   disco_light(f.real, (turn(f.t, 15000) + push) * -s_side - (int32_t)(roll * 4096) * s_side, 0, f.calm,
-              1.3f * f.hit, s_hand.active ? &s_hand : nullptr);
+              1.3f * f.hit, s_hand.active ? &s_hand : nullptr, party);
 }
 
 // x as in Px, sy: line of the ball.
