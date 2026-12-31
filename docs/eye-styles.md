@@ -23,7 +23,7 @@ In the order of the gallery; a swipe to the right shows the next one.
 | <img src="eye-styles/laser.webp" width="120" alt="laser"> | `laser` | **41.0** | **< 10 KB** | 240² | Fan of beams that leave light behind; can be turned |
 | <img src="eye-styles/tunnel.webp" width="120" alt="tunnel"> | `tunnel` | **40.2** | **< 10 KB** | 240² | Flight through frames that change shape; can be stretched and twisted |
 | <img src="eye-styles/hypno.webp" width="120" alt="hypno"> | `hypno` | **41.8** | **< 10 KB** | 240² | Spirals that turn against each other; can be wound up and dented |
-| <img src="eye-styles/symbols.webp" width="120" alt="symbols"> | `symbols` | **41.2** | **< 10 KB** | 240² | Heart, X, star, smiley, flipping like a coin |
+| <img src="eye-styles/symbols.webp" width="120" alt="symbols"> | `symbols` | **41.2** | **< 10 KB** | 240² | Heart, X, star, smiley, flipping like a coin; can be turned and flipped |
 | <img src="eye-styles/kaleido.webp" width="120" alt="kaleido"> | `kaleido` | **29.2** | **< 10 KB** | 240² | Kaleidoscope with twelve mirrored wedges; turning changes the pattern |
 | <img src="eye-styles/vinyl.webp" width="120" alt="vinyl"> | `vinyl` | **36.1** | **53 KB** | 240² | Record with the logo as its label; can be turned |
 | <img src="eye-styles/acid.webp" width="120" alt="acid"> | `acid` | **31.9** | **< 10 KB** | 240² | Flowing acid colors; can be wiped like a liquid |

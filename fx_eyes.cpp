@@ -1276,23 +1276,126 @@ static void symbols_prepare(int n, int count) {
   }
 }
 
+// The coin in the hand. Its place is counted in half turns: at every whole number a symbol
+// faces us, in between it is edge-on. Wiping turns it, tapping flips it into the air.
+// Afterwards it stays on its symbol until the next flip it would have made anyway: that one
+// leads to the right symbol again, on both displays.
+static struct {
+  enum { FREE, MOVING, LANDED } state;
+  float    at, goal, speed;  // half turns, per second
+  float    dx, dy;           // way of the finger until the axis is known
+  bool     aimed, tall;      // tall: turns head over heels instead of sideways
+  float    toss;             // seconds since it was tapped
+  uint32_t slot;             // LANDED: the flip that ends it
+} s_coin;
+
+// flips, flip: what the coin does by itself, whole and in progress
+static void coin_step(uint32_t flips, float flip) {
+  const Hand& h = s_hand;
+  if (h.fresh) s_coin = {};
+  if (h.came) {
+    if (s_coin.state != s_coin.MOVING) {
+      if (s_coin.state == s_coin.FREE) {
+        s_coin.at   = flips % 4 + flip;
+        s_coin.tall = false;
+      } else if (flips == s_coin.slot && flip > 0) {  // caught while it leaves
+        s_coin.at += flip;
+        s_coin.tall = false;
+      }
+      s_coin.speed = 0;
+    }
+    s_coin.state = s_coin.MOVING;
+    s_coin.goal  = s_coin.at;
+    s_coin.toss  = 100;
+    s_coin.dx = s_coin.dy = 0;
+    s_coin.aimed = false;
+  }
+  if (s_coin.state == s_coin.LANDED) {
+    if ((int32_t)(flips - s_coin.slot) > 0 || (flips == s_coin.slot && flip >= 0.5f)) s_coin.state = s_coin.FREE;
+  }
+  if (s_coin.state != s_coin.MOVING) return;
+
+  constexpr float kWay = 1.6f;  // half turns per radius of the glass
+  // Every half turn is a flash of the whole eye: never more than three per second.
+  constexpr float kFastest = 2.5f;
+  if (h.down) {
+    const float mx = h.x - h.fromX, my = h.y - h.fromY;
+    if (!s_coin.aimed) {
+      s_coin.dx += mx;
+      s_coin.dy += my;
+      if (s_coin.dx * s_coin.dx + s_coin.dy * s_coin.dy > 0.006f) {
+        s_coin.aimed = true;
+        // Turning about another axis is only possible while the symbol faces us.
+        if (fabsf(s_coin.at - roundf(s_coin.at)) < 0.15f) s_coin.tall = fabsf(s_coin.dy) > fabsf(s_coin.dx);
+        s_coin.goal += kWay * (s_coin.tall ? -s_coin.dy : s_coin.dx);
+      }
+    } else {
+      s_coin.goal += kWay * (s_coin.tall ? -my : mx);
+    }
+    s_coin.goal = min(s_coin.at + 1.5f, max(s_coin.at - 1.5f, s_coin.goal));
+  } else if (h.left) {
+    if (h.tapped()) {
+      if (fabsf(s_coin.at - roundf(s_coin.at)) < 0.15f) s_coin.tall = true;
+      s_coin.goal = roundf(s_coin.at) + 2 + (hash32(flips) & 1);
+      s_coin.toss = 0;
+    } else {
+      const float v = kWay * (s_coin.tall ? -h.vy : h.vx);
+      s_coin.goal = roundf(s_coin.goal + min(4.0f, max(-4.0f, v * 0.7f)));
+    }
+  }
+  s_coin.toss += h.dt;
+  const float want = (s_coin.goal - s_coin.at) * (h.down ? 14 : 4);
+  s_coin.speed += (min(kFastest, max(-kFastest, want)) - s_coin.speed) * (1 - expf(-h.dt / 0.05f));
+  s_coin.at += s_coin.speed * h.dt;
+  if (!h.down && fabsf(s_coin.goal - s_coin.at) < 0.01f && fabsf(s_coin.speed) < 0.1f) {
+    s_coin.at    = s_coin.goal;
+    s_coin.speed = 0;
+    s_coin.state = s_coin.LANDED;
+    s_coin.slot  = flips + (flip > 0 ? 1 : 0);
+  }
+}
+
 static void symbols_begin(const FxFrame& f) {
   static const uint16_t colors[] = {0xF80B, 0x1F1F, 0xFBC1, 0xFF20};
   const uint32_t slot = 3200;
   const float    in   = cycle(f.t, slot);
   // One flip per slot: the picture changes while it is edge-on.
   const float flip = smooth(0.80f, 1, in);
-  const int   n    = (int)((f.t / slot + (flip >= 0.5f ? 1 : 0)) % 4);
+  int         n    = (int)((f.t / slot + (flip >= 0.5f ? 1 : 0)) % 4);
+  int         next = (n + 1) % 4, columns = 4;  // a few per frame, so that no frame is slow
+  coin_step(f.t / slot, flip);
+  if (s_coin.state != s_coin.FREE) {
+    const int side = (int)floorf(s_coin.at + 0.5f);
+    if (s_coin.state == s_coin.MOVING) {
+      const float ahead = fabsf(s_coin.speed) > 0.3f ? s_coin.speed : s_coin.at - side;
+      next    = (side + (ahead < 0 ? -1 : 1)) & 3;
+      columns = 12;
+    } else {
+      next = (int)((s_coin.slot + 1) % 4);
+    }
+    n = side & 3;
+  }
   if (s_sy.loaded != n) {
     symbols_prepare(n, HALF);  // usually done already
     s_sy.show   = !s_sy.show;
     s_sy.loaded = n;
   }
-  symbols_prepare((n + 1) % 4, 4);  // a few columns per frame, so that no frame is slow
-  const float pulse = 0.86f + 0.06f * fsin(cycle(f.t, 1600));
-  const float wide  = max(0.03f, fabsf(fcos(flip * 0.5f)));
+  if (next != n) symbols_prepare(next, columns);
+  float pulse = 0.86f + 0.06f * fsin(cycle(f.t, 1600));
+  float wide  = max(0.03f, fabsf(fcos(flip * 0.5f))), tall = 1;
+  if (s_hand.active) pulse *= 1 - 0.09f * s_hand.jelly;  // gives way under the finger
+  if (s_coin.state == s_coin.MOVING) {
+    wide = max(0.03f, fabsf(fcos(s_coin.at * 0.5f)));
+    if (s_coin.tall) {
+      tall = wide;
+      wide = 1;
+    }
+    if (s_coin.toss < 1.2f) pulse *= 1 + 0.22f * fsin(s_coin.toss / 2.4f);  // towards us and back
+  } else if (s_coin.state == s_coin.LANDED && f.t / slot != s_coin.slot) {
+    wide = 1;  // it landed in the middle of a flip, which is left out
+  }
   s_sy.ix     = (int32_t)(1024 / (pulse * wide));
-  s_sy.iy     = (int32_t)(1024 / pulse);
+  s_sy.iy     = (int32_t)(1024 / (pulse * tall));
   s_sy.color  = colors[n];
   s_sy.ripple = turn(f.t, 1800) * 40 / 4096;
 }

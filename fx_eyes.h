@@ -61,7 +61,7 @@ struct FxContacts {
 inline bool fx_tracks_fingers(uint8_t fx) {
   return fx == FX_NONE || fx == FX_PLASMA || fx == FX_DMT || fx == FX_STORM || fx == FX_DRAGON ||
          fx == FX_CHROME || fx == FX_ACID || fx == FX_HYPNO || fx == FX_KALEIDO || fx == FX_DISCO ||
-         fx == FX_TUNNEL;
+         fx == FX_TUNNEL || fx == FX_SYMBOLS;
 }
 void fx_set_contacts(uint8_t fx, const FxContacts& fingers, bool remote, uint32_t t);
 

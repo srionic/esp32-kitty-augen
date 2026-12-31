@@ -247,7 +247,7 @@ The computed designs follow the baked eyes in the gallery. They use the shared c
 | `tunnel` | Flight through frames that change shape |
 | `hypno` | Spirals that turn against each other and change direction |
 | `grin` | Cheshire grin: the fur stripes fade away, now and then it laughs (not in the firmware, commented out in `FX`) |
-| `symbols` | Heart, X, star, smiley, flipping like a coin |
+| `symbols` | Heart, X, star, smiley, flipping like a coin; can be turned and flipped |
 | `kaleido` | Kaleidoscope with twelve mirrored wedges |
 | `vinyl` | Record at 33 rpm with the Grinsekatze sticker as its label: the logo on glitter foil; sometimes someone scratches; can be turned by touch |
 | `acid` | Flowing acid colors |
@@ -278,6 +278,7 @@ There is no pressure sensor, so "resting" means time: effects are at their full 
 | `kaleido` | Going around changes the pattern itself. Two fingers zoom | Zooms in slowly | A ring of light |
 | `disco` | Spins the ball, with momentum | The finger is a white spotlight | A ring of colors runs around the ball |
 | `tunnel` | Going around twists it; it springs back | Pulls a corner out of the frames and stops the flight, then the tunnel snaps back and catches up | |
+| `symbols` | Turns the coin sideways or head over heels, with momentum; every half turn shows the next symbol | Gives way a little | Flips it into the air, it lands on another symbol |
 | `plasma`, `dmt` | See [AMOLED demos](#amoled-demos) | | |
 | The others | Turning, see below | | |
 

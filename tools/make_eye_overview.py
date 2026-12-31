@@ -39,7 +39,7 @@ EYES = {
     "laser": (7, "Fan of beams that leave light behind; can be turned"),
     "tunnel": (15, "Flight through frames that change shape; can be stretched and twisted"),
     "hypno": (14, "Spirals that turn against each other; can be wound up and dented"),
-    "symbols": (9, "Heart, X, star, smiley, flipping like a coin"),
+    "symbols": (9, "Heart, X, star, smiley, flipping like a coin; can be turned and flipped"),
     "kaleido": (18, "Kaleidoscope with twelve mirrored wedges; turning changes the pattern"),
     "vinyl": (8, "Record with the logo as its label; can be turned"),
     "acid": (16, "Flowing acid colors; can be wiped like a liquid"),
