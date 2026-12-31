@@ -28,6 +28,9 @@ const float* stage_levels(void);
  *  are calm and faster after a drop. The same on both boards, and never backwards. */
 uint32_t stage_clock_ms(void);
 
+/** Musical time, for what the designs do now and then: DancePose::song. */
+uint32_t stage_song_ms(void);
+
 /** True for the styles that show an eye: only they look sleepy. */
 bool stage_real_eye(uint8_t fx);
 

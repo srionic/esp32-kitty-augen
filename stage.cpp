@@ -25,6 +25,7 @@ static MusicState s_music;         // large, only one core uses it
 static float     s_levels[BAND_COUNT];
 static uint32_t  s_remote_ms = 0;  // when it came, millis()
 static bool      s_has_remote = false;
+static uint32_t  s_song = 0, s_song_t = 0;  // DancePose::song, and when it was so on the shared clock
 
 // --- Clock of the designs ----------------------------------------------------
 // Runs with s_speed from one frame to the next. The right eye follows the left one.
@@ -66,13 +67,20 @@ DanceCue stage_cue(uint32_t* ahead) {
   cue.known      = m.song.count_known;
   cue.gone       = m.song.gone;
   cue.count      = (uint8_t)m.song.count;
-  cue.phrase     = (uint8_t)m.phrases;
   cue.gone_beats = (uint8_t)min(255, m.song.gone_beats);
   cue.period_ms  = period;
   cue.beat_ms    = m.count_ms + offset;
   if (m.back_ms && millis() - m.back_ms < kDropMs) {
     cue.drop_ms = m.back_ms + offset;
     cue.drop    = (uint8_t)constrain(m.back_after, 0, 255);
+  }
+  if (cue.playing) {
+    cue.phrase = dance_phrase(cue, s_song_t, s_song);
+  } else {  // the musical time simply goes on
+    cue.count     = (uint8_t)(s_song % SONG_PHRASE_MS / SONG_BEAT_MS + 1);
+    cue.phrase    = (uint8_t)(s_song / SONG_PHRASE_MS);
+    cue.period_ms = SONG_BEAT_MS;
+    cue.beat_ms   = s_song_t - s_song % SONG_BEAT_MS;
   }
   *ahead = clock_at(clock) - clock;
   return cue;
@@ -180,11 +188,27 @@ static float speed_of(uint8_t fx, const DancePose& pose) {
     case FX_PLASMA:
     case FX_DMT:
       return pose.speed(0.3f, 1.4f);
+    case FX_ACID:             // is stirred at the drop
+      return pose.speed(0.3f, 2);
     case FX_CHROME:           // bursts at the drop
       return pose.speed(0.3f, 2.5f);
     default:
       return pose.speed(0.3f, 4);
   }
+}
+
+// The clock of the designs goes with the tempo: SONG_BEAT_MS per beat. Also keeps it in step with
+// the bar: everything that repeats after 500, 1000 or 2000 ms is on the beat, and what takes several
+// bars begins with one. It does not know which, so that it never has far to go. Rather waits than
+// hurries, because of the flash limit.
+static float with_music(float speed, const DanceCue& cue, const DancePose& pose, uint32_t now) {
+  if (!cue.playing) return speed;
+  speed += min(speed, 1.0f) * (SONG_BEAT_MS / constrain(cue.period_ms, 300.0f, 1000.0f) - 1);
+  if (cue.gone || pose.calm > 0.15f || pose.rush > 0.3f) return speed;  // not now
+  static constexpr int32_t kSpan = SONG_BAR_MS;
+  int32_t error = (int32_t)((dance_song_ms(cue, now + kLeadMs) + kSpan - clock_at(now) % kSpan) % kSpan);
+  if (error > kSpan * 3 / 10) error -= kSpan;
+  return speed + constrain(error / 300.0f, -0.6f, 0.25f);
 }
 #endif
 
@@ -202,11 +226,13 @@ void stage_tick(const EyeRuntime* eye) {
   }
   if (settings().dance == DANCE_DEMO) cue = dance_demo(now + kLeadMs);
   s_heard = cue;
-  if (settings().dance == DANCE_OFF) cue = {};  // as if there was no music
+  if (settings().dance == DANCE_OFF) cue = {};  // as if there was no music; the musical time is the clock
   levels_tick(cue, now, settings().dance == DANCE_DEMO);
   const uint32_t touched = eye_gallery_touch_ms();
   const DancePose& pose = s_dance.update(now + kLeadMs, cue, touched && millis() - touched < kAwakeMs);
-  clock_tick(now, speed_of(eye->fx, pose));
+  s_song   = pose.song;
+  s_song_t = now + kLeadMs;
+  clock_tick(now, with_music(speed_of(eye->fx, pose), cue, pose, now));
   s_pose = eye->fx == FX_MUSIC ? k_still : pose;
   prepare_lines(eye);
 #else
@@ -215,6 +241,13 @@ void stage_tick(const EyeRuntime* eye) {
 }
 
 const DancePose& stage_pose(void) { return s_pose; }
+uint32_t stage_song_ms(void) {
+#if MUSIC_DANCE
+  return s_song;
+#else
+  return eye_sync_clock_ms();
+#endif
+}
 const DanceCue&  stage_heard(void) { return s_heard; }
 const float*     stage_levels(void) { return s_levels; }
 

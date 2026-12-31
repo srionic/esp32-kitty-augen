@@ -34,7 +34,7 @@ uint32_t pigment(Tint a, Tint b, float f, float v) {
 inline void add(uint8_t& p, int light) { p = min(255, p + light); }
 }  // namespace
 
-void Aurora::begin(uint32_t t, bool column, int side, float turns, const int16_t (&sine)[1024]) {
+void Aurora::begin(uint32_t t, uint32_t song, bool column, int side, float turns, const int16_t (&sine)[1024]) {
   // Interpolate the shared sine table. Whole steps move the tips by over
   // a pixel and make the fine strands shimmer as the shape turns.
   auto wave = [&](float angle) {
@@ -45,8 +45,9 @@ void Aurora::begin(uint32_t t, bool column, int side, float turns, const int16_t
   for (Strip& strip : strips) strip.first = -Rows;  // none
   memset(glow, 0, sizeof(glow));
   const float time = (t % 24000) * 0.001f;
-  const int scene = (int)time / 8, next = (scene + 1) % 3;
-  const float fade = ease((time - scene * 8 - 4) / 4);
+  // Musical time: a new shape is there on the 1 of every fourth bar.
+  const int scene = song / 8000 % 3, next = (scene + 1) % 3;
+  const float fade = ease((song % 8000 * 0.001f - 4) / 4);
   const float slit = scene == 2 ? 1 - fade : next == 2 ? fade : 0;
   const float sn = wave(side * turns), cs = wave(side * turns + 0.25f);
   const float pulse = wave(time / 4);

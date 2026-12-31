@@ -39,6 +39,52 @@ static Look look_at(int beat, bool known, int phrase) {
   return look;
 }
 
+uint32_t dance_song_ms(const DanceCue& cue, uint32_t t) {
+  const float beats = clamp((int32_t)(t - cue.beat_ms) / clamp(cue.period_ms, 300, 1000), 0, 4);
+  return (cue.phrase * SONG_PHRASE_MS + (cue.count - 1) * SONG_BEAT_MS + (uint32_t)lroundf(beats * SONG_BEAT_MS)) %
+         SONG_WRAP_MS;
+}
+
+// Rather hurries than waits: at most a quarter of a phrase back, three quarters ahead.
+static constexpr int32_t kWaitMs = SONG_PHRASE_MS / 4, kHurryMs = SONG_PHRASE_MS - kWaitMs;
+
+uint8_t dance_phrase(const DanceCue& cue, uint32_t t, uint32_t song) {
+  DanceCue first = cue;
+  first.phrase   = 0;
+  return (uint8_t)((song % SONG_WRAP_MS + SONG_WRAP_MS - dance_song_ms(first, t) + kHurryMs) / SONG_PHRASE_MS);
+}
+
+// The musical time runs with the tempo. When it is not where the music is, because a break has slowed
+// it down or the 1 turned out to be somewhere else, it hurries or waits: the events follow each
+// other faster or slower for some seconds, but nothing jumps.
+void Dance::follow_song(uint32_t t, const DanceCue& cue, uint32_t passed) {
+  const uint32_t target = cue.count ? dance_song_ms(cue, t) : t % SONG_WRAP_MS;
+  if (!started_) {
+    pose_.song = target;
+    return;
+  }
+  const float tempo = cue.count ? SONG_BEAT_MS / clamp(cue.period_ms, 300, 1000) : 1;
+  const float way   = passed * tempo * (1 - 0.75f * pose_.calm) + song_part_;
+  pose_.song += (uint32_t)way;
+  song_part_ = way - (uint32_t)way;
+
+  int32_t error = (int32_t)((target + SONG_WRAP_MS - pose_.song % SONG_WRAP_MS) % SONG_WRAP_MS);
+  if (error > (int32_t)SONG_WRAP_MS / 2) error -= SONG_WRAP_MS;
+  // Whole phrases are only made up by a jump, when this board has just started or lost the other one.
+  static constexpr int32_t kSpare = SONG_PHRASE_MS / 4;
+  if (error < -kWaitMs - kSpare || error > kHurryMs + kSpare) {
+    const int32_t phrases = (int32_t)floorf((error + kWaitMs) / (float)SONG_PHRASE_MS);
+    pose_.song += phrases * SONG_PHRASE_MS;
+    error -= phrases * (int32_t)SONG_PHRASE_MS;
+  }
+  // Not while calm: the eyes are to fall asleep, and at the drop it catches up in a rush.
+  const float awake = 1 - smooth(0.05f, 0.3f, pose_.calm);
+  const float extra = clamp(error / 250.0f, -0.6f * tempo, 2) * awake * passed;
+  const float sum   = extra + song_part_, whole = floorf(sum);
+  pose_.song += (int32_t)whole;
+  song_part_ = sum - whole;
+}
+
 DanceCue dance_demo(uint32_t t) {
   static constexpr uint32_t kBeatMs = 475;                 // 126 BPM
   static constexpr uint32_t kLoop = 32, kBreakFrom = 20;   // beats; the drop is at 0
@@ -67,7 +113,9 @@ float Dance::force_of(int beats) {
 const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
   // The clock may jump when the boards find each other.
   const int32_t passed = (int32_t)(t - t_);
-  const float   dt     = !started_ || passed < 0 || passed > 1000 ? 0.03f : passed / 1000.0f;
+  const bool    set    = passed < 0 || passed > 1000;
+  const float   dt     = !started_ || set ? 0.03f : passed / 1000.0f;
+  follow_song(t, cue, set ? 30 : passed);
   t_ = t;
 
   // --- Drop, or a small one after a short gap
@@ -178,7 +226,9 @@ const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
   if (!cue.playing && pose_.follow < 0.01f && groove_ < 0.01f && calm_ < 0.01f && sleepy_ < 0.01f &&
       drop_age_ > 8) {
     groove_ = calm_ = sleepy_ = strength_ = force_ = 0;
-    pose_ = DancePose();
+    const uint32_t song = pose_.song;
+    pose_      = DancePose();
+    pose_.song = song;
   }
   return pose_;
 }
