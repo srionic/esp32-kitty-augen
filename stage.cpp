@@ -103,7 +103,9 @@ static bool real_eye(uint8_t fx) { return fx == FX_NONE || fx == FX_GLITCH_ALMON
 
 // These light up at a drop in a way of their own (FxFrame::hit).
 static bool own_light(uint8_t fx) {
-  return fx == FX_DISCO || fx == FX_TUNNEL || fx == FX_HYPNO || fx == FX_KALEIDO || fx == FX_PLASMA || fx == FX_STORM;
+  return fx == FX_DISCO || fx == FX_TUNNEL || fx == FX_HYPNO || fx == FX_KALEIDO || fx == FX_ACID ||
+         fx == FX_STICKER || fx == FX_DISCO_GRIN || fx == FX_CAT_TUNNEL ||
+         fx == FX_PLASMA || fx == FX_STORM;
 }
 
 [[maybe_unused]] static void prepare_lines(const EyeRuntime* eye) {
@@ -136,12 +138,14 @@ static float speed_of(uint8_t fx, const DancePose& pose) {
       return pose.speed(0.3f, 1.2f);
     case FX_STICKER:
     case FX_STICKER_BLACK:
-      return pose.speed(0.3f, pose.drop_s < 2 ? 0.4f : 1);
+      return pose.speed(0.3f, pose.drop_s < 2 ? 0.4f : 1) * (1 - 0.12f * pose.follow);
     case FX_STORM:            // lightning
       return pose.speed(0.3f, 1);
+    case FX_DISCO_GRIN:
+      return pose.speed(0.3f, pose.drop_s < 3 ? 0.5f : 1);
+    case FX_CAT_TUNNEL:       // these have a rush of their own
     case FX_TUNNEL:           // two frames per second fly past
       return pose.speed(0.3f, 1);
-    case FX_DISCO_GRIN:
     case FX_HYPNO:
     case FX_KALEIDO:
     case FX_PLASMA:

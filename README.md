@@ -276,13 +276,16 @@ What a style does by itself, made from its own shapes (`FxFrame::calm`, `hit`, `
 | `tunnel` | Slower, darker | Hyperspeed: frames and gaps glow in neon and race past for three seconds |
 | `hypno` | Slower, darker | The spiral blazes in white and yellow and spins fast, pink and blue, until it has rolled out |
 | `vinyl` | The record almost stops | Two extra turns |
-| `sticker` | Slower, darker | One extra turn |
+| `sticker` | Slower, darker | One fast turn in neon, and a slow one |
+| `disco_grin` | Slower, darker | The cat tears its mouth open at once, and the ball in it lights up |
+| `cat_tunnel` | Slower, darker | Hyperspeed through three neon cats |
+| `acid` | Slower, darker | Stirred hard: everything winds up to a neon spiral, then calms down |
 | `symbols` | Slower, darker | The symbol spins around once like a coin |
 | `trippy`, `kitties` | Slower, darker | A swirl; `trippy` melts too |
 | `storm` | Only clouds, no lightning | Three big bolts in both eyes at once, all clouds light up |
 | `plasma` | Slower, darker | The core swells to a big white ball and sends out its shock front |
 | `dragon_awakening` | Sleepy | The slit snaps shut to a line and a wave of fire runs out of it |
-| `kaleido` | Slower, darker | White lines on neon burst out of the middle and whirl |
+| `kaleido` | Slower, darker | All of it in neon colors, a push whirls it and the pieces tumble through all patterns |
 | `dmt` | Slower, darker | A jump to full speed, with a white light from the depth |
 | `liquid_chrome` | Slower, darker | The metal bursts, flies apart and flows together again |
 
