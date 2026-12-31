@@ -82,7 +82,7 @@ After that `./flash_ota.sh` updates both boards while they are switched on at ho
 - **Away from home** nothing changes. The boards listen for the network for a quarter of a second once a minute, only on their own channel, so the pair sync goes on. Back at home they connect by themselves within about a minute.
 - **An interrupted update** leaves the old firmware running.
 - **Broken firmware** is undone: if the new one crashes, is switched off or does not reach the network within two minutes after its first start, the board returns to the previous one.
-- **USB is still needed** for the serial log, and after flashing a branch without these updates. Flashing such a branch over USB also brings back the old partitions.
+- **USB is still needed** for the full serial log (the frame rate also comes over WiFi, see [Performance](#performance)), and after flashing a branch without these updates. Flashing such a branch over USB also brings back the old partitions.
 
 Expected serial output at 115200:
 
@@ -559,7 +559,8 @@ Where the time goes with `cheshire_almond`, in ms per frame ("before" is commit 
 | One core | 20.8 | 5.1 | 2.2 | 0.6 | 0.9 | 29.7 |
 | Both cores | 0.9 | 5.1 | 1.1 | 16.1 | 1.0 | 24.1 |
 
-- **To measure:** add `--build-property compiler.cpp.extra_flags=-DRENDER_PROFILE=1` to `arduino-cli compile`. Each `FPS=` line then lists the phases (`render`: until the next line was ready), and serial `n` switches the eye at once.
+- **To measure:** `python3 tools/measure_fps.py ping_pong scope` over WiFi, without a cable. It shows each eye on both displays for 20 seconds, with the demo of the music, and prints frame rate, slowest frame and free internal RAM. The board answers on UDP port 4210 (`perf_remote.cpp`), always and without a password: in the home network anybody could change the eye that way, but nothing more.
+- **Where the time goes:** `./flash_ota.sh --profile` builds with `RENDER_PROFILE 1`. Each `FPS=` line then lists the phases (`render`: until the next line was ready), and serial `n` switches the eye at once. Flash without it afterwards.
 - **To check that a change keeps the picture:** `sim/compare_pixels.sh [REF]` renders a sequence of frames with the working tree and with an older commit, for all eyes, both sides and both settings of `DISPLAY_ROTATE_CCW90`, and compares every pixel. A second thread helps with the lines, like the second core.
 - **To replace the enlarging:** `scaleLine()` in `eye_functions.cpp` turns one rendered line into one panel row; `emitLine()` repeats rows.
 - **Lower limit:** the transfer alone takes about 22 ms, so more than about 40 FPS needs a faster bus.

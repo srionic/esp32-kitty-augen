@@ -17,6 +17,7 @@
 #include "eye_sync.h"
 #include "menu.h"
 #include "music.h"
+#include "perf_remote.h"
 #include "wifi_secrets.h"
 
 // Listening time of one search. The router announces itself about every 102 ms.
@@ -187,6 +188,7 @@ void wifi_ota_poll(void) {
         leave_network();
       } else {
         ArduinoOTA.handle();
+        perf_remote_poll();
       }
       break;
   }

@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <string.h>
 
+#include "perf_remote.h"
+
 static const char* s_eye = nullptr;
 static uint32_t    s_start_us;
 static uint32_t    s_frames;
@@ -40,15 +42,18 @@ void render_perf_frame(const char* eye_name) {
     if (now - s_last_us > s_slowest_us) s_slowest_us = now - s_last_us;
     s_last_us = now;
     if (elapsed < RENDER_PERF_INTERVAL_MS * 1000u) return;
-    Serial.printf("FPS=%.1f eye=%s slowest=%.1fms", s_frames * 1e6f / elapsed, eye_name,
-                  s_slowest_us / 1000.0f);
+    char line[200];
+    int  n = snprintf(line, sizeof(line), "FPS=%.1f eye=%s slowest=%.1fms", s_frames * 1e6f / elapsed, eye_name,
+                      s_slowest_us / 1000.0f);
 #if RENDER_PROFILE
-    Serial.printf(" frame=%.2fms", elapsed / 1000.0f / s_frames);
+    n += snprintf(line + n, sizeof(line) - n, " frame=%.2fms", elapsed / 1000.0f / s_frames);
     for (int i = 0; i < PERF_PHASES; i++) {
-      Serial.printf(" %s=%.2f", k_names[i], s_phase_us[i] / 1000.0f / s_frames);
+      n += snprintf(line + n, sizeof(line) - n, " %s=%.2f", k_names[i], s_phase_us[i] / 1000.0f / s_frames);
     }
 #endif
-    Serial.printf("\n");
+    (void)n;
+    Serial.println(line);
+    perf_remote_send(line);
   }
 
   s_eye      = eye_name;
