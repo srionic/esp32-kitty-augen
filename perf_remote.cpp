@@ -32,8 +32,12 @@ void perf_remote_send(const char* line) {
     s_asked = false;
     return;
   }
-  char      text[256];
-  const int n = snprintf(text, sizeof(text), "%s ram=%u ram_low=%u", line,
+  // Signals in dBm: of the router, and of the other board on the direct radio link (0 = not heard).
+  int        peer  = 0;
+  const bool heard = eye_sync_peer(&peer);
+  char       text[256];
+  const int  n = snprintf(text, sizeof(text), "%s wifi=%d peer=%d ram=%u ram_low=%u", line, (int)WiFi.RSSI(),
+                         heard ? peer : 0,
                          (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                          (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
   sendto(s_socket, text, min(n, (int)sizeof(text) - 1), MSG_DONTWAIT, (const sockaddr*)&s_client, sizeof(s_client));

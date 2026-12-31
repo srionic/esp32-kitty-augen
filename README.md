@@ -594,7 +594,7 @@ Where the time goes with `cheshire_almond`, in ms per frame ("before" is commit 
 | One core | 20.8 | 5.1 | 2.2 | 0.6 | 0.9 | 29.7 |
 | Both cores | 0.9 | 5.1 | 1.1 | 16.1 | 1.0 | 24.1 |
 
-- **To measure:** `python3 tools/measure_fps.py ping_pong scope` over WiFi, without a cable. It shows each eye on both displays for 20 seconds, with the demo of the music, and prints frame rate, slowest frame and free internal RAM. The board answers on UDP port 4210 (`perf_remote.cpp`), always and without a password: in the home network anybody could change the eye that way, but nothing more.
+- **To measure:** `python3 tools/measure_fps.py ping_pong scope` over WiFi, without a cable. It shows each eye on both displays for 20 seconds, with the demo of the music, and prints frame rate, slowest frame, free internal RAM and the signal of the router and of the other board. The board answers on UDP port 4210 (`perf_remote.cpp`), always and without a password: in the home network anybody could change the eye that way, but nothing more.
 - **Where the time goes:** `./flash_ota.sh --profile` builds with `RENDER_PROFILE 1`. Each `FPS=` line then lists the phases (`render`: until the next line was ready), and serial `n` switches the eye at once. Flash without it afterwards.
 - **To check that a change keeps the picture:** `sim/compare_pixels.sh [REF]` renders a sequence of frames with the working tree and with an older commit, for all eyes, both sides and both settings of `DISPLAY_ROTATE_CCW90`, and compares every pixel. A second thread helps with the lines, like the second core.
 - **To replace the enlarging:** `scaleLine()` in `eye_functions.cpp` turns one rendered line into one panel row; `emitLine()` repeats rows.

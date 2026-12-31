@@ -43,12 +43,12 @@ def command(text: str) -> None:
             if answer.startswith(f"ok {text}"):
                 return
             if answer.startswith("unknown"):
-                sys.exit(f"{host}: {answer.split(' ram=')[0]}")
+                sys.exit(f"{host}: {answer.split(' wifi=')[0]}")
     sys.exit(f"{host} does not answer. Is it switched on, with firmware that has perf_remote.cpp?")
 
 
 command("demo off" if args.still else "demo on")
-summary = []
+summary, signal = [], ""
 for eye in args.eyes:
     command(f"eye {eye}")
     lines, until = [], time.time() + args.seconds + 1
@@ -60,10 +60,11 @@ for eye in args.eyes:
             break
         if line.startswith("FPS=") and f" eye={eye} " in line:
             print(line, flush=True)
-            lines.append({k: float(v) for k, v in re.findall(r"(\w+)=([\d.]+)", line)})
+            lines.append({k: float(v) for k, v in re.findall(r"(\w+)=(-?[\d.]+)", line)})
     if lines:
         def mean(key):
             return sum(l[key] for l in lines) / len(lines)
+        signal = f"WiFi {mean('wifi'):.0f} dBm, other board " + (f"{mean('peer'):.0f} dBm" if mean("peer") else "not heard")
         summary.append(f"{eye:18} {mean('FPS'):5.1f} FPS (lowest {min(l['FPS'] for l in lines):.1f}), slowest frame "
                        f"{max(l['slowest'] for l in lines):.1f} ms, "
                        f"free RAM {min(l['ram_low'] for l in lines) / 1024:.1f} KB at the lowest")
@@ -72,3 +73,5 @@ for eye in args.eyes:
 if not args.still:
     command("demo off")
 print("\n" + "\n".join(summary))
+if signal:
+    print(signal)
