@@ -12,7 +12,9 @@
 #include <string.h>
 
 // --- Tuning ----------------------------------------------------------------
-static const float SILENCE_DB        = -85.0f;  // band level, at 0 dB microphone gain
+// Band level at 0 dB microphone gain. The microphones themselves are at -107 to -114 in the cat;
+// a higher limit cuts off the highs of normal music first, and of quiet music the kick.
+static const float SILENCE_DB        = -105.0f;
 static const float ONSET_MAX_DB      = 15.0f;   // a jump out of silence counts no more
 static const float ONSET_MIN         = 2.5f;    // weaker is never a kick
 // Share of the grid's bass onsets that needs a click in the mids at the same time: the

@@ -122,7 +122,9 @@ are called `table` by mistake. How the cat stood to the speaker was not written 
   (70 : 30). Strength alone took quiet kicks for missing ones, and off-beat basses for kicks.
   A kick that is always weaker at this place of the bar counts as there. The usual kick is the
   median of the last 16: single loud hits must not make all others look weak.
-- **Turned down:** if all bands fall by the same amount it was the volume, not the kick.
+- **Turned down:** if all bands fall by the same amount and the bass still has the shape of the kick,
+  it was the volume. Highs that vanish in the noise do not count. Compared with the 4 beats before and
+  with those 8 beats earlier (turned down slowly), again and again in the first 16 beats of a gap.
 - **Music off:** more than 30 dB below usual. No message, and after 8 beats it starts over, the tempo
   included.
 - **Back:** with the length of the gap; from 20 beats on it is called a drop. Mostly 0.3 to 0.4
@@ -136,13 +138,15 @@ Measured with 50 tracks (120-130 BPM), 24 of them by other artists and held back
 
 | | gaps found | false | drops | false | 1 known | right when known | jumps |
 |-|------------|-------|-------|-------|---------|------------------|-------|
-| 26 tracks for tuning (180 min) | 135 of 142 | 5 | 61 of 63 | 1 | 84 % | 91 % | 52 |
-| the same, as heard in the cat | 132 of 142 | 2 | 58 of 63 | 0 | 83 % | 89 % | 58 |
-| **24 held back** (169 min) | **101 of 104** | **8** | **46 of 48** | **2** | **77 %** | **93 %** | **80** |
-| **held back, as heard in the cat** | **93 of 104** | **3** | **35 of 48** | **3** | **69 %** | **89 %** | **82** |
-| held back, club noise | 100 of 104 | 14 | 48 of 48 | 3 | 77 % | 91 % | 68 |
+| 26 tracks for tuning (180 min) | 135 of 142 | 3 | 61 of 63 | 0 | 84 % | 92 % | 53 |
+| the same, as heard in the cat | 132 of 142 | 2 | 58 of 63 | 0 | 83 % | 89 % | 59 |
+| **24 held back** (169 min) | **101 of 104** | **7** | **47 of 48** | **1** | **77 %** | **94 %** | **80** |
+| **held back, as heard in the cat** | **92 of 104** | **3** | **38 of 48** | **0** | **71 %** | **89 %** | **78** |
+| held back, club noise | 100 of 104 | 13 | 48 of 48 | 2 | 77 % | 89 % | 67 |
 | held back, 96-102 BPM | 93 of 99 | 27 | 40 of 48 | 4 | 72 % | 90 % | 92 |
 | held back, 132-141 BPM | 102 of 105 | 8 | 47 of 48 | 1 | 76 % | 92 % | 80 |
+
+The two rows with other tempos are from before the change for quiet music (below).
 
 - **gaps:** six or more beats without a kick. Whether there is one says the file itself, looked at as
   a whole (`kick_levels` in `host/labels.py`), so this is no independent label. **false:** reported
@@ -158,7 +162,7 @@ Measured with 50 tracks (120-130 BPM), 24 of them by other artists and held back
   reverb and noise differ.
 - **By ear:** 15 places that had been reported as breaks. In two of them the kick went on; both are
   no longer reported.
-- **Volume turned down** by 4 to 10 dB: 15 of 99 simulated steps are still taken for a missing kick.
+- **Quiet music** and turning the volume down: [below](#quiet-music).
 - **Not heard:** drops without a gap before them, where only more sounds come in.
 - **Finding the 1** takes about a minute on an unknown track. In a mix it should go on across the
   tracks; not tested.
@@ -186,6 +190,28 @@ with the present version on the desktop:
   threshold. All 4 gaps, all 3 drops (0.4 beats after the first kick), nothing false, the count
   known 69 % of the time and then always right, 1 jump. Only one track so far.
 - Recordings made before 23:30 that day can begin with seconds of silence too much (fixed).
+
+### Quiet music
+
+Until 2026-12-31 the detector cut off everything below -85 dB (`SILENCE_DB`), but the microphones'
+own noise is at -107 to -114 dB per band. Now it is -105 dB. Share of the beats with a kick for which a
+missing kick was reported or no beat was known, six recordings from the cat and the 50 tracks as heard
+there, made quieter on the desktop with real microphone noise added:
+
+| Compared with the recordings | cat, before | cat, now | 50 tracks, before | 50 tracks, now |
+|-|-|-|-|-|
+| same volume | 4.6 % | 0.9 % | 0.4 % | 0.5 % |
+| 10 dB quieter | 4.5 % | 0.9 % | 0.8 % | 2.5 % |
+| 20 dB quieter | 8.8 % | 0.9 % | 72 % | 0.3 % |
+| 30 dB quieter | 60 % | 0.9 % | 100 % | 0.4 % |
+| turned down by 6 dB after a third | 54 % | 8 % | 38 % | 13 % |
+| turned down by 10 dB | 62 % | 13 % | 48 % | 17 % |
+| turned down by 15 dB | 74 % | 21 % | 55 % | 15 % |
+| by 10 dB, slowly within 8 s | 72 % | 14 % | 47 % | 15 % |
+
+- One gap of 27 in the recordings (`Rave`) is no longer found at the same volume.
+- Microphone noise alone, up to 20 dB louder, gives no beat.
+- **Not tried on a board yet**, and other sounds in the room (talking) are not in it.
 
 **The labels** are from [Raveform](https://mir-aidj.github.io/raveform/) (CC BY 4.0): drops and
 breakdowns set by hand for 1,423 tracks, without sound. `recordings/raveform_labels.json` holds the
