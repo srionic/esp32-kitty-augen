@@ -69,7 +69,7 @@ void fx_set_contacts(uint8_t fx, const FxContacts& fingers, bool remote, uint32_
 struct FxGaze {
   bool  active;  // false: nothing to do
   float weight;  // 0 = its own gaze .. 1 = looks where the finger is
-  float x, y;    // there: -1 .. 1, on this display, y points down
+  float x, y;    // there, on this display; the rim is 1, y points down
   float pupil;   // -1 = slit .. 1 = wide open, 0 = as it is
   int   open;    // eyelids: 256 = open, 0 = closed
 };

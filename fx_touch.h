@@ -19,8 +19,8 @@ struct Hand {
   float wind;         // turns around the middle, clockwise in the scene; keeps its momentum,
                       // then unwinds to 0
   float coil;         // the same as a spring
+  float twist;        // turns of two fingers around each other; finds back to 0 or half a turn
   float zoom;         // two fingers: how far apart since they came, log2
-  float bliss;        // 0 .. 1, how much it is being stroked
   float dt;           // seconds since the frame before
   float edge;         // seconds since the finger came or was lifted
   float ring;         // seconds since a ring started: when it came, or was lifted after resting
@@ -36,12 +36,56 @@ struct Hand {
  private:
   int      count;
   float    apart, slope;   // of two fingers
-  float    spin, rub, way, lasted;
+  float    spin, way, lasted;
   float    jellySpeed, coilSpeed;
   uint32_t last;
   uint8_t  owner;
   bool     used;
 };
+
+// Arranges a whole iris around the finger: its middle comes to lie there, while the rim of
+// the glass stays where it is. Around the finger nothing is distorted; towards the rim the
+// fibres get longer on one side and shorter on the other. So the pupil can go anywhere and
+// nothing from outside the picture of the iris comes into view.
+struct Spread {
+  // Where every eighth pixel lies on the iris, from its middle, 1/16 pixels.
+  struct Node { int16_t u, v; };
+  static constexpr int nodes(int size) { return size / 8 + 2; }  // per direction
+
+  // size: of the picture. cx, cy: middle of the iris without the finger. fx, fy: the finger,
+  // the rim is 1; must stay below about 0.7. reach: radius of the iris that lies at the rim.
+  // turn: of the iris. part: 0 = as without the finger .. 1.
+  static void make(Node* node, int size, float cx, float cy, float fx, float fy, float reach,
+                   float turn, float part);
+
+  // Walks along one line of the picture.
+  struct Line {
+    const Node *a, *b;
+    int stride, part, k, u0, v0, u1, v1;
+    Line(const Node* node, int size, bool column, int index)
+        : a(node + (index >> 3) * (column ? 1 : nodes(size))), b(a + (column ? 1 : nodes(size))),
+          stride(column ? nodes(size) : 1), part(index & 7), k(-2), u0(0), v0(0), u1(0), v1(0) {}
+    inline void node(int i, int& u, int& v) const {
+      u = a[i * stride].u * (8 - part) + b[i * stride].u * part;
+      v = a[i * stride].v * (8 - part) + b[i * stride].v * part;
+    }
+    inline void at(int i, int& u, int& v) {
+      const int j = i & 7;
+      if (k != i >> 3) {
+        k = i >> 3;
+        node(k, u0, v0);
+        node(k + 1, u1, v1);
+      }
+      u = (u0 * (8 - j) + u1 * j) >> 10;
+      v = (v0 * (8 - j) + v1 * j) >> 10;
+    }
+  };
+};
+
+// Memory for the baked eyes, which share it with the computed designs. Only valid until
+// one of those is on show.
+Spread::Node* fx_gaze_nodes();
+constexpr int kGazeNodes = Spread::nodes(240) * Spread::nodes(240);
 
 // A thin layer of liquid. The finger drags it along, it flows around and forms vortices,
 // and slowly everything returns to where it was.

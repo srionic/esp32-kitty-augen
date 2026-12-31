@@ -79,6 +79,7 @@ static union {
     Fluid   fluid;
   } acid;
   int16_t  dent[HYPNO_DENT];
+  Spread::Node gaze[kGazeNodes];
   uint8_t  label[LOGO_SIZE][LOGO_SIZE];
   uint8_t  sticker[FX_SIZE][FX_SIZE];
   struct {
@@ -2895,9 +2896,13 @@ static FxContacts contacts(uint8_t fx, uint32_t t, bool* remote = nullptr) {
   return {};
 }
 
+Spread::Node* fx_gaze_nodes() {
+  s_fx = FX_NONE;  // the design before has to start over
+  return s_mem.gaze;
+}
+
 // It looks at the finger, the other eye squints at it across the nose. The pupils become
-// slits while it stays. Poked or tapped, it blinks. Stroked, it half closes the eyes and
-// enjoys it with wide pupils.
+// slits while it stays and open wide afterwards. Poked or tapped, it blinks.
 FxGaze fx_gaze(uint32_t t) {
   static float blink = 1;  // seconds since it was poked
   bool remote;
@@ -2915,14 +2920,18 @@ FxGaze fx_gaze(uint32_t t) {
 
   const int side = g_eye_side == EYE_SIDE_LEFT ? -1 : 1;
   FxGaze    g{true};
-  g.weight = smooth(0, 1, h.pull) * (1 - 0.75f * h.bliss);
+  g.weight = smooth(0, 1, h.pull);
   // The finger is next to the other eye: far over there, the more so the further out it is.
-  g.x = (h.remote ? -0.8f - 0.2f * h.x : h.x) * side;
-  g.y = h.y * (h.remote ? 0.6f : 1);
-  g.pupil = -smooth(0, 1, h.pull) * (0.45f + 0.55f * h.charge) * (1 - h.bliss) + 0.5f * h.bliss + 0.8f * h.burst;
+  g.x = (h.remote ? -0.45f - 0.15f * h.x : h.x) * side;
+  g.y = h.y * (h.remote ? 0.6f : 0.8f);  // up and down the lids are in the way
+  const float far = sqrtf(g.x * g.x + g.y * g.y);
+  if (far > 0.66f) {
+    g.x *= 0.66f / far;
+    g.y *= 0.66f / far;
+  }
+  g.pupil = -smooth(0, 1, h.pull) * (0.45f + 0.55f * h.charge) + 0.8f * h.burst;
   const float shut  = smooth(0, 0.07f, blink) * smooth(0.30f, 0.12f, blink);
-  const float sleepy = h.bliss * (0.5f + 0.06f * sinf(t % 2000 * (2 * kPi / 2000)));  // purring
-  g.open = (int)(256 * (1 - sleepy) * (1 - shut));
+  g.open = (int)(256 * (1 - shut));
   return g;
 }
 

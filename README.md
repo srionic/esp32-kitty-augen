@@ -269,11 +269,11 @@ There is no pressure sensor, so "resting" means time: effects are at their full 
 
 | Design | Moving | Resting, then lifting | Tapping |
 |---|---|---|---|
-| `cheshire_almond`, `amber_almond`, `emerald_almond`, `ember_almond` | Looks at the finger, the other eye squints at it across the nose. Stroking back and forth: half closes the eyes and enjoys it | Pupils become slits, then open wide | Blinks |
+| `cheshire_almond`, `amber_almond`, `emerald_almond`, `ember_almond` | The pupil follows the finger, the other eye squints at it across the nose | Pupils become slits, then open wide | Blinks |
 | `liquid_chrome` | Drags the metal along like a liquid, with vortices. Two fingers pull it apart | Draws all drops together, then they splash away | |
 | `acid` | Wipes through the colors like through a liquid | Sinks in and makes rings | |
-| `storm` | Pushes the clouds | Sparks creep towards the finger and charge it, then lightning strikes from all sides and jumps to the other eye | A bolt strikes the finger |
-| `dragon_awakening` | Looks at the finger. The slit gets narrow there and bends to it, the fibres of the iris gather around. Going around turns the slit | The dent gets deeper while the fire builds up, then it springs back and the pupil bursts open | |
+| `storm` | Pushes the clouds, soft sparks hang on to the finger | The sparks grow and charge it, then lightning strikes from all sides and jumps to the other eye | A bolt strikes the finger |
+| `dragon_awakening` | The whole iris arranges itself around the finger. Two fingers turn the slit | The pupil contracts under the finger while the fire builds up, then it bursts open | |
 | `hypno` | Going around winds the spiral up, or opens it until it runs the other way; it springs back | Presses a dent that the arms bend around | A ring runs outwards |
 | `kaleido` | Going around changes the pattern itself. Two fingers zoom | Zooms in slowly | A ring of light |
 | `disco` | Spins the ball, with momentum | The finger is a white spotlight | A ring of colors runs around the ball |
@@ -281,7 +281,7 @@ There is no pressure sensor, so "resting" means time: effects are at their full 
 | `plasma`, `dmt` | See [AMOLED demos](#amoled-demos) | | |
 | The others | Turning, see below | | |
 
-- **Where it is:** `Hand` in `fx_touch.h` turns the contacts into movement, charge, winding, springs and stroking; `Fluid` is the liquid, 24 x 24 cells. The baked eyes ask `fx_gaze()`.
+- **Where it is:** `Hand` in `fx_touch.h` turns the contacts into movement, charge, winding and springs; `Spread` arranges an iris around the finger; `Fluid` is the liquid, 24 x 24 cells. The baked eyes ask `fx_gaze()`.
 - **Nothing may stay:** both boards work it out for themselves, so every effect has to fade to exactly 0, or the displays would drift apart. `make -C sim check-show` tests that.
 - **To add a design:** name it in `fx_tracks_fingers()` and use `s_hand` in its begin function while `s_hand.active`.
 - **To look at it:** `uv run tools/make_touch_sheets.py OUT_DIR [EYE ...]` renders every design under scripted gestures.

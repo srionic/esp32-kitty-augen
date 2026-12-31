@@ -86,6 +86,7 @@ void Hand::update(uint8_t fx, const FxContacts& c, bool other, uint32_t t) {
         // The chip may swap the fingers.
         turned = tilt - slope;
         turned -= roundf(turned * 2) / 2;
+        twist += turned;
         zoom = clampf(zoom + log2f(gap / apart), -1.5f, 1.5f);
       } else {
         // Close to the middle a finger would turn it very fast.
@@ -105,7 +106,6 @@ void Hand::update(uint8_t fx, const FxContacts& c, bool other, uint32_t t) {
     slope = tilt;
     const float speed = sqrtf(vx * vx + vy * vy);
     if (edge > 0.15f) charge = clampf(charge + (speed < 0.5f ? dt / 1.35f : -dt * 0.7f), 0, 1);
-    rub += (speed - rub) * (1 - expf(-dt / 0.45f));
     pull  = min(1.0f, pull + dt / 0.14f);
     burst = 0;
   } else {
@@ -118,18 +118,14 @@ void Hand::update(uint8_t fx, const FxContacts& c, bool other, uint32_t t) {
     vy *= fade;
     fromX = x;
     fromY = y;
-    rub *= expf(-dt / 0.6f);
     wind = (wind + spin * dt) * expf(-dt / 1.5f);
     spin *= expf(-dt / 0.7f);
     zoom *= expf(-dt / 0.5f);
+    twist = (twist - roundf(twist * 2) / 2) * expf(-dt / 0.6f);
   }
   down   = c.count != 0;
   count  = c.count;
   if (down || !active) remote = other;
-
-  // Stroking: it takes a moment to be believed, and is enjoyed for a while.
-  const float joy = way > 2.6f ? clampf((rub - 0.55f) / 0.7f, 0, 1) : 0;
-  bliss += (joy - bliss) * (1 - expf(-dt / (joy > bliss ? 0.4f : 1.3f)));
 
   spring(jelly, jellySpeed, down ? 1 : 0, down ? 2.2f : 1.7f, down ? 0.75f : 0.16f, dt);
   if (down) {
@@ -140,8 +136,8 @@ void Hand::update(uint8_t fx, const FxContacts& c, bool other, uint32_t t) {
   }
 
   active = down || pull > 0 || ring < 1.5f || fabsf(jelly) + fabsf(jellySpeed) * 0.1f > 0.004f ||
-           fabsf(coil) + fabsf(coilSpeed) * 0.2f > 0.004f || fabsf(wind) + fabsf(spin) > 0.004f ||
-           burst > 0.004f || bliss > 0.004f;
+           fabsf(coil) + fabsf(coilSpeed) * 0.2f > 0.004f || fabsf(wind) + fabsf(spin) + fabsf(twist) > 0.004f ||
+           burst > 0.004f;
   if (!used || (!active && !down)) {
     const float    age = edge;
     const uint32_t at  = last;
@@ -155,6 +151,30 @@ void Hand::update(uint8_t fx, const FxContacts& c, bool other, uint32_t t) {
     edge  = age;
     ring  = 100;
     fresh = anew;
+  }
+}
+
+// --- Around the finger ---------------------------------------------------------
+
+void Spread::make(Node* node, int size, float cx, float cy, float fx, float fy, float reach,
+                  float turn, float part) {
+  const float R = size / 2.0f, inside = 1 - fx * fx - fy * fy;
+  const float cs = cosf(turn * kTurn), sn = sinf(turn * kTurn);
+  const int   n = nodes(size);
+  for (int j = 0; j < n; j++) {
+    for (int i = 0; i < n; i++, node++) {
+      const float x = i * 8, y = j * 8;
+      const float px = (x - R) / R - fx, py = (y - R) / R - fy;
+      const float r = sqrtf(px * px + py * py) + 1e-4f;
+      const float along = (px * fx + py * fy) / r;
+      const float rim   = sqrtf(along * along + inside) - along;  // from the finger to the rim
+      const float s = clampf(r / rim, 0, 1), w = s * s * (3 - 2 * s);
+      const float scale = R * (1 - w) + reach * w / rim;
+      const float ex = (x - cx) * (1 - part) + px * scale * part;
+      const float ey = (y - cy) * (1 - part) + py * scale * part;
+      node->u = (int16_t)(16 * clampf(ex * cs + ey * sn, 2 - size, size - 2));
+      node->v = (int16_t)(16 * clampf(ey * cs - ex * sn, 2 - size, size - 2));
+    }
   }
 }
 
