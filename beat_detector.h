@@ -60,6 +60,8 @@ private:
   float bass_onset(float mid);
   void  detect_kick();
   float tempo_score(float period) const;
+  void  start_tempo();
+  void  correlate(int lags);
   void  update_tempo();
   void  start_grid();
   void  update_grid();
@@ -81,8 +83,13 @@ private:
   float    places_[PLACES];             // bass onsets by place in the beat, 0 = on the grid
   uint32_t last_kick_;
 
-  float    scratch_[BEAT_HISTORY];         // of update_tempo()
-  float    autocorr_[(int)(BEAT_HOPS_PER_S * 60 / BEAT_BPM_MIN * 4) + 3];
+  static const int FIRST_LAG = (int)(60 * BEAT_HOPS_PER_S / BEAT_BPM_MAX) - 1;
+  static const int LAGS = (int)(BEAT_HOPS_PER_S * 60 / BEAT_BPM_MIN * 4) + 3;
+  float    recent_onsets_[BEAT_HISTORY];   // copy of tempo_history_ for the running update
+  int      tempo_hops_;                    // hops in it, 0 = no update running
+  int      next_lag_;
+  float    power_;
+  float    autocorr_[LAGS];
   float    period_;                     // hops per beat, 0 = unknown
   float    next_beat_;                  // hops from now
   float    candidate_;

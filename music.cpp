@@ -105,10 +105,12 @@ static void listen(void*) {
     busy += took;
     slowest = max(slowest, took);
     if (++hops == 5 * (uint32_t)BEAT_HOPS_PER_S) {
-      Serial.printf("music: %.1f%% of a core, slowest %u us, %u lost, stack %u, internal RAM %u\n",
+      Serial.printf("music: %.1f%% of a core, slowest %u us, %u lost, stack %u, internal RAM %u (lowest %u, block %u)\n",
                     busy / 50000.0f, (unsigned)slowest, (unsigned)es7210_overruns(),
                     (unsigned)uxTaskGetStackHighWaterMark(nullptr),
-                    (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+                    (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                    (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                    (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
       hops = busy = slowest = 0;
     }
 #else

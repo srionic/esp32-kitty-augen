@@ -25,6 +25,7 @@ static const float KICK_RELATIVE     = 0.5f;    // of the strongest onset lately
 static const float KICK_GAP_S        = 0.25f;   // 240 BPM, no two kicks closer
 static const float KICK_WINDOW       = 0.15f;   // beats before and after the grid
 static const int   TEMPO_EVERY       = 32;      // hops
+static const int   TEMPO_SLICES      = 24;      // hops that share the work of an update
 static const int   TEMPO_MIN_HOPS    = 375;     // 3 s before the first guess
 static const float LOCK_CONFIDENCE   = 0.30f;
 static const float KEEP_CONFIDENCE   = 0.15f;
@@ -87,6 +88,7 @@ void BeatDetector::reset() {
   last_kick_ = 0;
   period_ = next_beat_ = candidate_ = 0;
   candidate_count_ = weak_count_ = 0;
+  tempo_hops_ = next_lag_ = 0;
   memset(&out_, 0, sizeof(out_));
 }
 
@@ -176,9 +178,16 @@ const BeatOutput &BeatDetector::process(const float *samples, float gain_db) {
       next_beat_ += period_;
     }
   }
-  if (hops_ % TEMPO_EVERY == 0 && hops_ >= (uint32_t)TEMPO_MIN_HOPS) {
-    update_tempo();
-    if (period_ > 0) update_grid();
+  // All at once would take 15 ms on the board, in which the other core waits with its picture.
+  const int step = hops_ % TEMPO_EVERY;
+  if (step == TEMPO_EVERY - TEMPO_SLICES && hops_ >= (uint32_t)TEMPO_MIN_HOPS) start_tempo();
+  if (tempo_hops_ > 0) {
+    correlate(step ? (LAGS - FIRST_LAG) / TEMPO_SLICES + 1 : LAGS);
+    if (step == 0) {
+      tempo_hops_ = 0;
+      update_tempo();
+      if (period_ > 0) update_grid();
+    }
   }
   out_.bpm = out_.locked ? 60 * BEAT_HOPS_PER_S / period_ : 0;
   float phase = period_ > 0 ? 1 - next_beat_ / period_ : 0;
@@ -209,13 +218,13 @@ float BeatDetector::tempo_score(float period) const {
   return score;
 }
 
-void BeatDetector::update_tempo() {
-  static const int LAGS = sizeof(autocorr_) / sizeof(autocorr_[0]);
+// The onsets as they are now, for correlate().
+void BeatDetector::start_tempo() {
   const int n = hops_ < BEAT_HISTORY ? (int)hops_ : BEAT_HISTORY;
 
   // In time order, without the mean and smoothed a little: kicks do not fall on
   // whole hops.
-  float* const x = scratch_;
+  float* const x = recent_onsets_;
   float mean = 0;
   for (int i = 0; i < n; i++) {
     x[i] = tempo_history_[(hops_ - n + i) % BEAT_HISTORY];
@@ -230,16 +239,27 @@ void BeatDetector::update_tempo() {
     before = here;
     power += x[i] * x[i];
   }
-  power /= n;
+  power_ = power / n;
+  tempo_hops_ = n;
+  next_lag_ = FIRST_LAG;
+}
 
+// How similar the onsets are to themselves a number of hops earlier, for the next lags.
+void BeatDetector::correlate(int lags) {
+  if (power_ <= 1e-3f) return;
+  const float *const x = recent_onsets_;
+  const int n = tempo_hops_;
+  for (; lags > 0 && next_lag_ < LAGS; lags--, next_lag_++) {
+    const int lag = next_lag_;
+    float sum = 0;
+    for (int i = lag; i < n; i++) sum += x[i] * x[i - lag];
+    autocorr_[lag] = n > lag + 60 ? sum / (n - lag) / power_ : 0;
+  }
+}
+
+void BeatDetector::update_tempo() {
   float best = 0, best_bpm = 0, current = 0;
-  if (power > 1e-3f) {
-    const int first = (int)(60 * BEAT_HOPS_PER_S / BEAT_BPM_MAX) - 1;
-    for (int lag = first; lag < LAGS; lag++) {
-      float sum = 0;
-      for (int i = lag; i < n; i++) sum += x[i] * x[i - lag];
-      autocorr_[lag] = n > lag + 60 ? sum / (n - lag) / power : 0;
-    }
+  if (power_ > 1e-3f) {
     for (float bpm = BEAT_BPM_MIN; bpm <= BEAT_BPM_MAX; bpm += 0.25f) {
       const float score = tempo_score(60 * BEAT_HOPS_PER_S / bpm);
       if (score > best) { best = score; best_bpm = bpm; }
