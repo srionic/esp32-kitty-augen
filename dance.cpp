@@ -53,7 +53,7 @@ const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
     dropped_  = true;
     drop_ms_  = cue.drop_ms;
     // A little for a fill, a lot after a break.
-    const bool big = cue.drop >= SLEEP_BEATS - 2;  // the length is sometimes 1 or 2 too short
+    const bool big = cue.drop >= SLEEPY_BEATS - 2;  // the length is sometimes 1 or 2 too short
     strength_ = late || cue.drop < 6 ? 0 : big ? 0.75f + 0.25f * smooth(16, 32, cue.drop) : 0.25f;
     drop_age_ = age > 0 ? age / 1000.0f : 0;
     if (big && !late && (!flashed_ || t - flash_ms_ >= FLASH_PAUSE_MS)) {
@@ -81,13 +81,13 @@ const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
   const float bar   = fmodf(pos, 4);
   const float gone  = cue.playing && cue.gone ? cue.gone_beats + clamp((int32_t)(t - cue.beat_ms) / period, 0, 1) : 0;
 
-  // --- Calm and asleep. The pulse stops as soon as the kick is known to be missing.
+  // --- Calm and sleepy. The pulse stops as soon as the kick is known to be missing.
   const bool  back      = drop_age_ < 1 && !cue.gone;
   const float calm_to   = awake ? 0 : smooth(2, 12, gone);
-  const float sleep_to  = awake ? 0 : smooth(SLEEP_BEATS - 1, SLEEP_BEATS + 4, gone);
+  const float sleepy_to  = awake ? 0 : smooth(SLEEPY_BEATS - 1, SLEEPY_BEATS + 4, gone);
   const float wake_s    = back ? (strength_ > 0.5f ? 0.05f : 0.2f) : 1.0f;
   glide(calm_, calm_to, dt, calm_to > calm_ ? 0.5f : wake_s);
-  glide(sleep_, sleep_to, dt, sleep_to > sleep_ ? 0.4f : wake_s);
+  glide(sleepy_, sleepy_to, dt, sleepy_to > sleepy_ ? 0.4f : wake_s);
   const bool on = cue.playing && !cue.gone;
   glide(groove_, on ? 1 : 0, dt, on && back ? 0.1f : on ? 0.8f : 0.3f);
 
@@ -119,14 +119,15 @@ const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
   const float shut = cue.known && on ? smooth(31.35f, 31.6f, pos) * (1 - smooth(31.75f, 31.98f, pos)) : 0;
   const float breath = 0.5f + 0.5f * sinf(PI2 * (t % 4500) / 4500);
   pose_.blink = 1 - smooth(0.7f, 1, groove_) * shut;
-  pose_.lids  = clamp(1 - 0.22f * calm_ - (0.66f - 0.06f * breath) * sleep_, 0, 1);
-  pose_.may_blink = sleep_ < 0.2f && !(strength_ > 0.5f && drop_age_ < 1.5f);
-  pose_.light = 1 - 0.12f * calm_ - 0.33f * sleep_;
+  pose_.lids  = 1 - 0.15f * calm_ - (0.23f - 0.06f * breath) * sleepy_;
+  // Some designs blink on their own clock, which is slow now: they would stay shut for seconds.
+  pose_.may_blink = calm_ < 0.2f && !(strength_ > 0.5f && drop_age_ < 1.5f);
+  pose_.light = 1 - 0.1f * calm_ - 0.12f * sleepy_;
 
   // --- Movement
   const float punch = strength_ * smooth(0, 0.06f, drop_age_) * expf(-drop_age_ / 0.45f);
   pose_.zoom  = 1 + pulse * (0.010f * onbeat + 0.025f * onbar) + 0.35f * punch;
-  pose_.speed = (1 - 0.5f * calm_ - 0.4f * sleep_) * (1 + 0.35f * groove_ * onbar) +
+  pose_.speed = (1 - 0.5f * calm_ - 0.4f * sleepy_) * (1 + 0.35f * groove_ * onbar) +
                 1.8f * strength_ * expf(-drop_age_ / 1.2f);
 
   // --- Lights up once
@@ -139,9 +140,9 @@ const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
   if (pose_.wave < 0) pose_.flash = 0;
 
   // Back to exactly nothing without music.
-  if (!cue.playing && pose_.follow < 0.01f && groove_ < 0.01f && calm_ < 0.01f && sleep_ < 0.01f &&
+  if (!cue.playing && pose_.follow < 0.01f && groove_ < 0.01f && calm_ < 0.01f && sleepy_ < 0.01f &&
       drop_age_ > 8) {
-    groove_ = calm_ = sleep_ = strength_ = 0;
+    groove_ = calm_ = sleepy_ = strength_ = 0;
     pose_ = DancePose();
   }
   return pose_;

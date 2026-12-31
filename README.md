@@ -258,7 +258,7 @@ All eyes except `bpm` follow what the microphones hear (`dance.cpp`). Without mu
 | The 1 of every bar | A stronger pulse, computed designs move on faster for a moment, and the gaze goes to its next place, where it stays for the bar |
 | Bars 4 and 8 of the phrase | A step on each of the four beats: once around; left, right, middle, eyes shut. They open on the 1. Every second phrase is mirrored |
 | No kick | The pulse stops after three beats. Then calmer and calmer: lids sink a little, movement slows down |
-| No kick for 16 beats | The eyes fall asleep: a slit that breathes. A touch wakes them for six seconds |
+| No kick for 16 beats | The eyes look sleepy: about two thirds open, slowly breathing, a little darker, hardly any movement. They never close, not even to blink. A touch wakes them for six seconds |
 | Kick back after 6 to 13 beats | Wake up, with a small push |
 | **Drop:** kick back after 14 beats or more | Eyes tear open, light up once from the middle, zoom in and move fast; strong pulses for eight beats |
 

@@ -67,9 +67,9 @@ static void check_choreography() {
   check(none.zoom_before < 1.05f, "the pulse is small", none.zoom_before);
   check(none.jump < 0.5f, "the gaze glides", none.jump);
   check(fill.lids_low > 0.85f && fill.flash == 0, "a fill is hardly seen", fill.lids_low);
-  check(eight.lids_low > 0.75f && eight.lids_low < 0.95f && eight.flash == 0, "8 beats: a little calm", eight.lids_low);
+  check(eight.lids_low > 0.8f && eight.lids_low < 0.97f && eight.flash == 0, "8 beats: a little calm", eight.lids_low);
   check(sixteen.flashes == 1 && sixteen.zoom > 1.12f, "16 beats: a drop", sixteen.zoom);
-  check(long_.lids_low < 0.15f, "32 beats: asleep", long_.lids_low);
+  check(long_.lids_low > 0.55f && long_.lids_low < 0.75f, "32 beats: sleepy, but open", long_.lids_low);
   check(long_.flashes == 1 && long_.flash > 0.6f && long_.zoom > 1.2f, "32 beats: a strong drop", long_.flash);
   check(long_.lids_after > 0.95f, "awake right after the drop", long_.lids_after);
   check(touched.lids_low > 0.95f, "a touched eye stays awake", touched.lids_low);
@@ -151,7 +151,7 @@ int main(int argc, char** argv) {
   check_choreography();
   printf("choreography %s\n", s_failed ? "FAILED" : "OK");
   static const struct { float beat; const char* name; } k_moments[] = {
-      {68.1f, "beat1"}, {70.5f, "beat3"}, {106, "calm10"}, {122, "asleep"},
+      {68.1f, "beat1"}, {70.5f, "beat3"}, {106, "calm10"}, {122, "sleepy"},
       {128.45f, "drop0"}, {128.7f, "drop1"}, {129.2f, "drop2"}, {130.2f, "drop4"}};
   for (unsigned e = 0; e < EYE_GALLERY_NUM; e++) {
     eye_renderer_set_active(&eye_gallery[e]);

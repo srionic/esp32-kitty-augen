@@ -3,7 +3,7 @@
 //
 //   beat     a small pulse; the 1 of each bar is stronger. The gaze moves on the 1 only, and
 //            on all four beats in every fourth bar
-//   no kick  calm: a little at first, asleep from 16 beats on
+//   no kick  calm: a little at first, sleepy from 16 beats on. The eyes never close
 //   back     wakes up; after 16 beats or more that is the drop: the eye tears open, lights up
 //            once and moves strongly for some beats
 //
@@ -32,8 +32,8 @@ struct DancePose {
   float x = 0, y = 0;     // gaze, -1 .. 1, right and up
   float pupil = 0.5f;     // 0 .. 1
   float blink = 1;        // lids of the eyes that have some: 1 = open
-  bool  may_blink = true; // by themselves; not asleep and not in a drop
-  float lids = 1;         // lids of all: 1 = open, asleep only a slit
+  bool  may_blink = true; // by themselves; not while calm, nor in a drop
+  float lids = 1;         // lids of all: 1 = open, sleepy about 2/3
   float light = 1;        // brightness, falls slowly while calm
   float zoom = 1;         // 1 or more
   float flash = 0;        // 0 .. 1, lights up from the middle
@@ -44,7 +44,7 @@ struct DancePose {
 class Dance {
 public:
   static constexpr uint32_t FLASH_PAUSE_MS = 5000;
-  static constexpr int      SLEEP_BEATS = 16;  // from here on the eyes fall asleep
+  static constexpr int      SLEEPY_BEATS = 16;  // from here on the eyes get sleepy
 
   /** Once per frame. t: shared clock. awake: somebody touches the display. */
   const DancePose& update(uint32_t t, const DanceCue& cue, bool awake);
@@ -55,5 +55,5 @@ private:
   bool      started_ = false, dropped_ = false, flashed_ = false;
   float     strength_ = 0;                 // of the latest drop
   float     drop_age_ = 1e9f;              // seconds since then
-  float     groove_ = 0, calm_ = 0, sleep_ = 0;
+  float     groove_ = 0, calm_ = 0, sleepy_ = 0;
 };
