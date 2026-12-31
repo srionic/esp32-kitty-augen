@@ -36,7 +36,7 @@ void SongStructure::reset() {
 }
 
 const SongOutput &SongStructure::process(const BeatOutput &in) {
-  out_.beat = out_.gone_start = out_.back = false;
+  out_.beat = out_.gone_start = out_.back = out_.stopped = false;
 
   memmove(&low_[1], &low_[0], 4 * sizeof(float));
   low_[0] = amplitude(in.level_db[BAND_LOW]);
@@ -150,7 +150,7 @@ void SongStructure::judge_beat() {
   silent_ = out_.silent ? silent_ + 1 : 0;
   if (silent_ >= SILENT_BEATS) {      // what comes next has another beat and another 1
     reset();
-    out_.silent = true;
+    out_.silent = out_.stopped = true;
     return;
   }
 

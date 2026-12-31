@@ -123,7 +123,8 @@ are called `table` by mistake. How the cat stood to the speaker was not written 
   A kick that is always weaker at this place of the bar counts as there. The usual kick is the
   median of the last 16: single loud hits must not make all others look weak.
 - **Turned down:** if all bands fall by the same amount it was the volume, not the kick.
-- **Music off:** more than 30 dB below usual. No message, and after 8 beats it starts over.
+- **Music off:** more than 30 dB below usual. No message, and after 8 beats it starts over, the tempo
+  included.
 - **Back:** with the length of the gap; from 20 beats on it is called a drop. Mostly 0.3 to 0.4
   beats (0.2 s) after the first kick, one beat later if that is weak and off the 8-beat grid.
 - **Count:** changes in level over 1, 2, 4 and 8 beats vote for a place in the phrase of 32.

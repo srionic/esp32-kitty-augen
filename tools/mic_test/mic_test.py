@@ -216,6 +216,21 @@ def cmd_selftest(args):
         print(f"{'no music: ' + kind:44}locked {locked:.0f}% (should be 0)   {len(kicks)} kicks/min")
         failed += locked > 0
 
+    # Music off: the count has to end and must not start again in the noise. Then a new track.
+    for noise in (1e-5, 1e-3):
+        x = 0.5 * np.concatenate([techno.track("plain", 130, 40)[0], np.zeros(40 * RATE),
+                                  techno.track("plain", 122, 40)[0]])
+        x += noise * np.random.default_rng(4).standard_normal(len(x))
+        lines = detect_lines(x)
+        counts = np.array([int(line.split()[1]) / RATE for line in lines if line[0] == "C"])
+        status = parse(lines)[2]
+        ended = counts[counts < 80].max() - 40
+        again = counts[counts > 80].min() - 80 if (counts > 80).any() else np.inf
+        good = ended < 5 and again < SETTLE_S and abs(status[-1, 2] - 122) < 0.6
+        print(f"{f'music off, noise {20 * np.log10(noise):.0f} dB':44}count ends after {ended:.1f} s, "
+              f"new track after {again:.1f} s  {'ok' if good else 'BROKEN'}")
+        failed += not good
+
     # Sound -> packets as on the board -> Link, with garbage in between.
     x = techno.track("plain", 125, 10)[0]
     stream = subprocess.run([BIN, "packets"], input=raw16(x), capture_output=True, check=True).stdout
