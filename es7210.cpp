@@ -61,7 +61,10 @@ static const char *begin_i2s() {
   i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
   chan.dma_desc_num = 8;                  // 64 ms in reserve, 4 KB of internal RAM
   chan.dma_frame_num = BEAT_HOP;          // one hop per block keeps the delay at 8 ms
-  if (i2s_new_channel(&chan, nullptr, &s_rx) != ESP_OK) return "i2s_new_channel failed";
+  if (i2s_new_channel(&chan, nullptr, &s_rx) != ESP_OK) {
+    s_rx = nullptr;
+    return "i2s_new_channel failed";
+  }
 
   i2s_std_config_t cfg = {};
   cfg.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(BEAT_SAMPLE_RATE);     // MCLK = 256 x
@@ -110,6 +113,13 @@ const char *es7210_begin(float gain_db) {
   es7210_set_gain(gain_db);
   if (!es7210_write_reg(0x00, 0x71) || !es7210_write_reg(0x00, 0x41)) return "ES7210 did not start";
   return nullptr;
+}
+
+void es7210_end() {
+  if (!s_rx) return;
+  i2s_channel_disable(s_rx);
+  i2s_del_channel(s_rx);
+  s_rx = nullptr;
 }
 
 bool es7210_read(int16_t (*frames)[2], size_t count) {

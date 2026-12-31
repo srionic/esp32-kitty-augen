@@ -38,7 +38,7 @@ In the order of the gallery; a swipe to the right shows the next one.
 | <img src="eye-styles/storm.webp" width="120" alt="storm"> | `storm` | **35.5** | **144 KB** | 320² | Lightning in dark clouds; strikes the finger |
 | <img src="eye-styles/dmt.webp" width="120" alt="dmt"> | `dmt` | **23.9** | **408 KB** | 320² | Twisting fractal tunnel; can be turned |
 | <img src="eye-styles/plasma.webp" width="120" alt="plasma"> | `plasma` | **23.8** | **< 10 KB** | 320² | Filaments from a hot core; can be turned |
-| <img src="eye-styles/bpm.webp" width="120" alt="bpm"> | `bpm` | – | **< 10 KB** | 466² | No eye: tempo, beat 1-32, missing kick and drops from the microphones (invented here) |
+| <img src="eye-styles/bpm.webp" width="120" alt="bpm"> | `bpm` | **40.6** | **< 10 KB** | 466² | No eye: tempo, beat 1-32, missing kick and drops from the microphones (invented here) |
 
 Shared tables:
 

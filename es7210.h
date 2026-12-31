@@ -20,6 +20,9 @@
  *  Returns nullptr or what went wrong. */
 const char *es7210_begin(float gain_db);
 
+/** Stops I2S and frees its memory. Not while es7210_read() is waiting. */
+void es7210_end();
+
 /** Waits for the next frames (left = microphone 1). False on a timeout. */
 bool es7210_read(int16_t (*frames)[2], size_t count);
 

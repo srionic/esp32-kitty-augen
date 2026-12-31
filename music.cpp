@@ -26,6 +26,8 @@ static Ears* s_ears = nullptr;
 
 static portMUX_TYPE   s_lock  = portMUX_INITIALIZER_UNLOCKED;
 static MusicState     s_state = {"starting"};
+static TaskHandle_t   s_task  = nullptr;
+static volatile bool  s_pause = false, s_paused = false;
 static volatile float s_wanted_gain = ES7210_GAIN_FULL_BASS;
 static volatile float s_gain        = ES7210_GAIN_FULL_BASS;
 
@@ -53,6 +55,12 @@ static void listen(void*) {
   float square[2] = {0, 0}, peak_db = -120;
 
   for (;;) {
+    if (s_pause) {
+      es7210_end();
+      s_paused = true;
+      while (s_pause) ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+      s_paused = false;
+    }
     if (!es7210_read(frames, BEAT_HOP)) {
       portENTER_CRITICAL(&s_lock);
       s_state.error = "no sound from the ES7210";
@@ -109,10 +117,12 @@ static void listen(void*) {
     busy += took;
     slowest = max(slowest, took);
     if (++hops == 5 * (uint32_t)BEAT_HOPS_PER_S) {
-      Serial.printf("music: %.1f%% of a core, slowest %u us, %u lost, stack %u, internal RAM %u\n",
+      Serial.printf("music: %.1f%% of a core, slowest %u us, %u lost, stack %u, internal RAM %u (lowest %u, block %u)\n",
                     busy / 50000.0f, (unsigned)slowest, (unsigned)es7210_overruns(),
                     (unsigned)uxTaskGetStackHighWaterMark(nullptr),
-                    (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+                    (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                    (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                    (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
       hops = busy = slowest = 0;
     }
 #else
@@ -127,14 +137,34 @@ void music_begin(void) {
   s_state.error = memory ? es7210_begin(ES7210_GAIN_FULL_BASS) : "no memory for listening";
   // Above the helper that renders, below WiFi. A hop has to be done every 8 ms. A stack in
   // the external RAM forbids writing to the flash from this task, nothing else.
-  if (!s_state.error && xTaskCreatePinnedToCoreWithCaps(listen, "music", 6144, nullptr, 10, nullptr, 0,
+  if (!s_state.error && xTaskCreatePinnedToCoreWithCaps(listen, "music", 6144, nullptr, 10, &s_task, 0,
                                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
     s_state.error = "no memory for listening";
   }
   Serial.printf("music: %s\n", s_state.error ? s_state.error : "microphones ok");
 }
 
+void music_pause(bool pause) {
+  if (!s_task || pause == s_pause) return;
+  if (pause) {
+    s_pause = true;
+    for (int i = 0; i < 300 && !s_paused; i++) delay(1);
+    return;
+  }
+  const char* const error = es7210_begin(s_gain);
+  if (error) {
+    Serial.printf("music: %s\n", error);
+    portENTER_CRITICAL(&s_lock);
+    s_state.error = error;
+    portEXIT_CRITICAL(&s_lock);
+    return;  // stays paused
+  }
+  s_pause = false;
+  xTaskNotifyGive(s_task);
+}
+
 void music_tick(void) {
+  if (s_pause) return;
   const float wanted = s_wanted_gain;
   if (wanted == s_gain) return;
   const float set = es7210_set_gain(wanted);
@@ -184,6 +214,7 @@ static float beats_now(void) {
 
 void music_begin(void) {}
 void music_tick(void) {}
+void music_pause(bool) {}
 void music_get(MusicState* out) {
   static uint32_t back_ms = 0, back_after = 0;
   static uint32_t missing = 0;  // beats of the gap we are in
@@ -257,6 +288,7 @@ void music_get(MusicState* out) {
 #else
 void music_begin(void) {}
 void music_tick(void) {}
+void music_pause(bool) {}
 void music_get(MusicState* out) {
   *out = {};
   out->error = "switched off in config.h";

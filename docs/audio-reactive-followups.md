@@ -3,9 +3,9 @@
 Status 2026-12-30: microphones and beat detector work in the cat, measurements in
 [`tools/mic_test/`](../tools/mic_test/README.md#measured-on-a-board). Open: real volume at the
 DJ booth, where the cat sits directly above the subwoofer. Since 2026-12-31 the eye firmware listens
-too and shows the result in the style [`bpm`](../README.md#music-view), not yet tried on a board. On `feat/music-choreography` all eyes
-follow beat, missing kick and drop, see [Moving to the music](../README.md#moving-to-the-music); only tried in
-the simulator so far. Background on the designs:
+too and shows the result in the style [`bpm`](../README.md#music-view). On `feat/music-choreography` all
+eyes follow beat, missing kick and drop, see [Moving to the music](../README.md#moving-to-the-music);
+that is only tried in the simulator so far. Background on the designs:
 [eye-designs](eye-designs/README.md).
 
 Principles:
@@ -44,15 +44,20 @@ Tasks:
       Enough sound gets into the head (tested 2026-12-30)
 - [ ] Automatic gain, so that quiet and loud sets both work (written, not tried); detect silence
 - [x] Detection in the eye firmware (`music.cpp`), with a view of its own
-- [ ] Measure the cost in the firmware: frame rate, RAM, and whether touch still responds. Build with
-      `RENDER_PROFILE 1`; every 5 s it then prints the `music:` line with load and free RAM
+- [x] Cost in the firmware: 1 to 3 FPS and 7 KB of internal RAM, see
+      [Performance](../README.md#performance). Built with `RENDER_PROFILE 1`, it prints a `music:`
+      line with load and free RAM every 5 s
+- [x] During an update over WiFi the eye stops listening (`music_pause()`): with it, one of two
+      updates failed and 5 KB of internal RAM were left. Since then four in a row worked, 6 KB
+      left at the lowest; after one that was broken off the eye listened again
+- [ ] Let it run for hours with WiFi and watch the free RAM: only 12 KB are left at the lowest
 
 Done when: at real volume the kick is detected reliably, and the frame rate hardly suffers.
 
 ## 2. Bring the sound to both eyes
 
-- [ ] The tempo update takes 15 ms in one piece, four times per second, on the core that also
-      renders: spread it over several blocks if the pictures stutter
+- [x] The tempo update took 16 ms in one piece and made pictures stutter; it is spread over 24
+      blocks now
 - [x] Let the designs follow the beat grid; single kicks are reported wrongly too often
 - [ ] One small set of values for the designs, for example in `FxFrame`: bass, mids, highs, beat
       (time since the last kick), a few spectrum bands, "is there music"

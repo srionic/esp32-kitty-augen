@@ -77,7 +77,7 @@ Set up once:
 2. Set the router's 2.4 GHz band to a fixed channel and choose the same one in the [settings menu](#settings-menu) (default: `EYE_SYNC_CHANNEL` in `config.h`, 11). ESP-NOW and the network share one radio, so they need the same channel.
 3. Flash both boards over USB once. This also changes the partitions.
 
-After that `./flash_ota.sh` updates both boards while they are switched on at home (30-45 s for both together, plus compiling); `./flash_ota.sh left` or `right` only one. No touch is needed. The boards show a bar during the transfer and then restart. They are `kitty-left.local` and `kitty-right.local`.
+After that `./flash_ota.sh` updates both boards while they are switched on at home (about a minute for both together, plus compiling); `./flash_ota.sh left` or `right` only one. No touch is needed. The boards show a bar during the transfer and then restart. They are `kitty-left.local` and `kitty-right.local`.
 
 - **Away from home** nothing changes. The boards listen for the network for a quarter of a second once a minute, only on their own channel, so the pair sync goes on. Back at home they connect by themselves within about a minute.
 - **An interrupted update** leaves the old firmware running.
@@ -496,10 +496,13 @@ Measured on the left board (2026-12-30) with `RENDER_PROFILE` 1, 5 seconds per e
 | `storm` | 25.7 FPS | **35.5 FPS** | 31.1 ms | 3.5 ms | 25.6 ms |
 | `dmt` | 16.3 FPS | **23.9 FPS** | 45.7 ms | 3.4 ms | 48.0 ms |
 | `plasma` | 20.8 FPS | **23.8 FPS** | 43.5 ms | 17.7 ms | 16.2 ms |
+| `bpm` | – | **40.6 FPS** | 26.2 ms | – | – |
 
 `aurora`, `plasma` and `storm` draw 12 lines ahead into a strip. Each core has its own strip and gets the lines in blocks of that size (`fx_block_lines()`). Their times for one core are from before, with strips of 24 lines. `disco_grin` and `cat_tunnel` vary by about 5 FPS with the picture.
 
-The buffer for finished lines holds three blocks. With it, 20 KB of internal RAM are free while WiFi and the pair sync run (19 KB at the lowest; 39 KB before these blocks). If that gets too tight, `RENDER_STRIP_LINES` 8 saves 11 KB and costs some speed.
+**Listening** ([music view](#music-view)) is not in this table, except for `bpm`. While music plays it takes 11 to 15 % of the core that shares the rendering, whatever style is shown: 1 to 3 FPS less, for example 41.4 → 39.9 with `cheshire_almond` and 35.0 → 32.0 with `trippy`. Single pictures hardly get slower. In silence it takes 7 %. Measured on 2026-12-31 with a beat made up inside the firmware. `dmt` has been reworked since the table: 19.4 FPS, 17.9 while listening.
+
+The buffer for finished lines holds three blocks. With it, 20 KB of internal RAM are free while WiFi and the pair sync run (19 KB at the lowest; 39 KB before these blocks). Listening leaves 13 KB of them (12 KB at the lowest, in five minutes through all styles). If that gets too tight, `RENDER_STRIP_LINES` 8 saves 11 KB and costs some speed.
 
 `kaleido`, `acid` and `liquid_chrome` are limited by their prepare step. Selecting `symbols` or `vinyl` takes one slow frame (about 130 and 75 ms), because their tables are computed then. `glitch_almond` keeps its iris in PSRAM (161 KB).
 
