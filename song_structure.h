@@ -25,6 +25,7 @@ struct SongOutput {
   int   gone_beats;     // for how long so far; with `back` for how long altogether
   float depth;          // the same as 0..1, for the designs: 1 from 8 bars on
   bool  silent;         // the music is off
+  bool  stopped;        // in this hop: it has been off for 8 beats, everything starts over
   float kick_level;     // 0..about 1: the last kick compared with the usual one
 };
 
@@ -60,7 +61,8 @@ public:
   SongStructure() { reset(); }
   void reset();
 
-  /** Call after every BeatDetector::process() with its result. */
+  /** Call after every BeatDetector::process() with its result. On `stopped` call
+   *  BeatDetector::forget_tempo(), otherwise the count starts again in the silence. */
   const SongOutput &process(const BeatOutput &in);
 
 private:

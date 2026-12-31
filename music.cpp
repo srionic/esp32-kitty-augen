@@ -85,6 +85,7 @@ static void listen(void*) {
     const float      gain   = s_gain;
     const BeatOutput& beat  = ears.detector.process(ears.mono, gain);
     const SongOutput& part  = ears.song.process(beat);
+    if (part.stopped) ears.detector.forget_tempo();
     peak_db = max(now_db, peak_db - 0.15f);
     const float level_db[2] = {db_of(sqrtf(square[0])), db_of(sqrtf(square[1]))};
     const uint32_t ms = millis();
