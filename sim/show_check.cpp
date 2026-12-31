@@ -6,6 +6,8 @@
 #include "eye_side.h"
 #include "fx_eyes.h"
 
+uint32_t millis(void) { return 0; }  // only the music asks
+
 uint8_t g_eye_side;
 static uint16_t frame[466][466];
 
@@ -157,8 +159,9 @@ static bool checkRest(const EyeRuntime& eye) {
 
 int main() {
   const uint8_t order[] = {FX_PLASMA, FX_DMT, FX_STORM, FX_DRAGON, FX_CHROME};
+  if (eye_gallery[EYE_GALLERY_NUM - 1].fx != FX_MUSIC) return 1;
   for (int j = 0; j < 5; j++) {
-    const EyeRuntime& eye = eye_gallery[EYE_GALLERY_NUM - 1 - j];
+    const EyeRuntime& eye = eye_gallery[EYE_GALLERY_NUM - 2 - j];
     const int size = eye.screen_w;
     if (eye.fx != order[j] || size != eye.screen_h ||
         size != (eye.fx == FX_DRAGON ? FX_DRAGON_SIZE : FX_SHOW_SIZE)) return 1;

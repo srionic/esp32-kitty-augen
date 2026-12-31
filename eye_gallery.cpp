@@ -411,13 +411,16 @@ void eye_gallery_apply_remote_index(uint8_t idx) {
 
 void eye_gallery_touched(void) { s_active_ms = millis(); }
 
-// Any eye but the current one. From the hardware generator: random() is seeded for the
+// Any eye but the current one, and no FX_MUSIC: that one only comes by hand. From the hardware generator: random() is seeded for the
 // animation, which both boards have to run alike.
 static void show_random(void) {
-  if (EYE_GALLERY_NUM < 2) {
+  if (EYE_GALLERY_NUM < 3) {
     return;
   }
-  s_gallery_idx = (s_gallery_idx + 1 + esp_random() % (EYE_GALLERY_NUM - 1)) % EYE_GALLERY_NUM;
+  const size_t before = s_gallery_idx;
+  do {
+    s_gallery_idx = esp_random() % EYE_GALLERY_NUM;
+  } while (s_gallery_idx == before || eye_gallery[s_gallery_idx].fx == FX_MUSIC);
   s_active_ms   = millis();
   eye_renderer_set_active(&eye_gallery[s_gallery_idx]);
   Serial.print("eye_gallery: ~> ");
@@ -430,6 +433,9 @@ static void show_random(void) {
 void eye_gallery_auto_change(void) {
   const uint32_t interval_ms = settings_auto_change_s() * 1000u;
   const uint32_t now         = millis();
+  if (eye_gallery[s_gallery_idx].fx == FX_MUSIC) {
+    return;  // whoever wants to watch the music decides when it is enough
+  }
   if (interval_ms == 0 || now - s_active_ms < interval_ms ||
       now - settings_changed_ms() < interval_ms) {
     return;

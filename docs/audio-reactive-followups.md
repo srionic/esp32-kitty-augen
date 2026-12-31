@@ -1,6 +1,10 @@
 # Follow-ups: eyes that react to the music
 
-Status 2026-12-29: nothing here is started. Background on the designs:
+Status 2026-12-30: microphones and beat detector work in the cat, measurements in
+[`tools/mic_test/`](../tools/mic_test/README.md#measured-on-a-board). Open: real volume at the
+DJ booth, where the cat sits directly above the subwoofer. Since 2026-12-31 the eye firmware listens
+too and shows the result in the style [`bpm`](../README.md#music-view). No eye reacts to the music so
+far. Background on the designs:
 [eye-designs](eye-designs/README.md).
 
 Principles:
@@ -16,36 +20,51 @@ Principles:
 
 Known so far:
 
-- According to Waveshare the board has two microphones on an ES7210 (I²C control, I²S data).
-  Their repository has an ES7210 example with a spectrum analyzer. Not tried yet.
+- The board has two microphones on an ES7210 (I²C control, I²S data). Pins, address and the
+  question of the two MCLK pins are settled, see [hardware-notes.md](hardware-notes.md).
 - The I²C bus (SDA 15, SCL 14) is shared with the touch controller.
-- I²S pins from Waveshare's `pin_config.h` are in [hardware-notes.md](hardware-notes.md):
-  BCLK 9, WS 45, data 10 and 8. **MCLK is listed twice, as 16 and as 42**: check the schematic.
-  Also check which data pin is the microphone and the ES7210's I²C address, then add the chip to
-  the hardware notes; it is missing there.
 
 Tasks:
 
-- [ ] Standalone test sketch, like `tools/hello_amoled/`: initialize the ES7210, read I²S, print
+- [x] Works on a board: standalone test sketch, like `tools/hello_amoled/`: initialize the ES7210, read I²S, print
       level, peak and clipping over serial
-- [ ] Add bands (bass, mids, highs) and a beat detector to the sketch, show them on the display
-- [ ] Record or log at the DJ booth, with the board inside the cat head. Open questions: does the
-      microphone clip, does enough sound get into the head, how much gain is right?
-- [ ] Automatic gain, so that quiet and loud sets both work; detect silence
-- [ ] Measure the cost in the firmware: frame rate, RAM, and whether touch still responds
+- [x] Works on a board with six real tracks: bands (bass, mids, highs) and a beat
+      detector in the sketch, shown on the display
+- [x] Works on the desktop with 50 labelled tracks: missing kick, drops and the beat within the
+      phrase (1-32), see [measurements](../tools/mic_test/README.md#missing-kick-drops-and-the-count-1-32).
+      There is no separate "break": the eyes should sink deeper with `depth`, the longer the kick is
+      missing, and wake up the stronger
+- [x] The same with the microphones in the cat, at moderate volume, live and on recordings, see
+      [measurements](../tools/mic_test/README.md#with-the-microphones-in-the-cat)
+- [x] Reworked version tried live with one track: all gaps and drops, nothing false
+- [ ] Find the 1 sooner
+- [ ] Record or log at the DJ booth, the cat mounted directly above the subwoofer. Open
+      questions: does the microphone clip, does the vibration disturb it, how much gain is right?
+      Enough sound gets into the head (tested 2026-12-30)
+- [ ] Automatic gain, so that quiet and loud sets both work (written, not tried); detect silence
+- [x] Detection in the eye firmware (`music.cpp`), with a view of its own
+- [x] Cost in the firmware: 1 to 3 FPS and 7 KB of internal RAM, see
+      [Performance](../README.md#performance). Built with `RENDER_PROFILE 1`, it prints a `music:`
+      line with load and free RAM every 5 s
+- [x] During an update over WiFi the eye stops listening (`music_pause()`): with it, one of two
+      updates failed and 5 KB of internal RAM were left. Since then four in a row worked, 6 KB
+      left at the lowest; after one that was broken off the eye listened again
+- [ ] Let it run for hours with WiFi and watch the free RAM: only 12 KB are left at the lowest
 
 Done when: at real volume the kick is detected reliably, and the frame rate hardly suffers.
 
 ## 2. Bring the sound to both eyes
 
-- [ ] Audio task on its own core or at low priority, so that rendering does not stutter
+- [x] The tempo update took 16 ms in one piece and made pictures stutter; it is spread over 24
+      blocks now
+- [ ] Let the designs follow the beat grid; single kicks are reported wrongly too often
 - [ ] One small set of values for the designs, for example in `FxFrame`: bass, mids, highs, beat
       (time since the last kick), a few spectrum bands, "is there music"
 - [ ] Only one board listens and sends the values to the other over ESP-NOW. Two microphones would
       hear slightly different things and the eyes would drift apart. New message type in
       `eye_sync.h`; messages are limited to 12 bytes (`EYE_SYNC_WIRE_MAX`)
 - [ ] Decide what the other eye does when the radio link is down: idle animation, no frozen values
-- [ ] Simulator: feed a fake beat or a WAV file, so that designs can be judged without a board
+- [x] Simulator: a fake beat, so that designs can be judged without a board
 
 Note: designs are currently a pure function of the shared clock and the gaze. Sound is the first
 input that is not, so both eyes must get it from the same source.

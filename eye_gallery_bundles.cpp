@@ -20774,6 +20774,14 @@ extern const EyeRuntime eye_gallery[] = {
     .iris_min = 90,
     .iris_max = 130,
     .fx = FX_PLASMA,
+  },
+  {
+    .name = "bpm",
+    .screen_w = FX_MUSIC_SIZE,
+    .screen_h = FX_MUSIC_SIZE,
+    .iris_min = 90,
+    .iris_max = 130,
+    .fx = FX_MUSIC,
   }
 };
 

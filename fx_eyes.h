@@ -31,6 +31,7 @@ enum FxId : uint8_t {
   FX_STORM,
   FX_DRAGON,
   FX_CHROME,
+  FX_MUSIC,
 };
 
 // Standard source resolution; the row expander scales it up like the baked eyes.
@@ -38,6 +39,7 @@ enum FxId : uint8_t {
 #define FX_AURORA_SIZE 466
 #define FX_SHOW_SIZE 320
 #define FX_DRAGON_SIZE 466
+#define FX_MUSIC_SIZE 466
 
 struct FxFrame {
   uint32_t t;             // shared clock, ms

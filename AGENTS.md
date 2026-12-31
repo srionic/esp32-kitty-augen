@@ -45,6 +45,8 @@ Pick the smallest set that fits, and do not repeat a check that already passed o
 |---|---|
 | One eye or effect | Look at it (simulator or `tools/make_touch_sheets.py`) and run `make -C sim check-show` |
 | Drawing code shared by all eyes (render path, tables and helpers) | Also `sim/compare_pixels.sh`, once, right before the merge |
+| Beat detection (`beat_detector`, `song_structure`) | `tools/mic_test/mic_test.py selftest`; `labels` once, when the change is finished |
+| Work next to the rendering (sound, radio), more internal RAM | Measure once on a board with `RENDER_PROFILE 1`, two or three eyes, not all of them |
 | New code with buffers or indexes | Also the sanitizers: `SAN=1` |
 | Merge without conflicts | One quick check, not the full round |
 | Before a merge or flashing | One firmware build; the flash scripts build anyway |

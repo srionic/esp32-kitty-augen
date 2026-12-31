@@ -10,6 +10,7 @@
 #include "eye_gallery.h"
 #include "eye_side.h"
 #include "eye_sync.h"
+#include "music.h"
 #include "settings.h"
 #include "wifi_ota.h"
 
@@ -30,6 +31,7 @@ void setup() {
   display_setBrightness((uint8_t)(settings().brightness * 255 / 100));
 
   eye_gallery_touch_begin();
+  music_begin();
 
   eye_sync_init();
   wifi_ota_init();

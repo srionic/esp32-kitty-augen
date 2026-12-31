@@ -18,8 +18,9 @@ CXXFLAGS += -fsanitize=address,undefined -fno-sanitize-recover=undefined
 LDFLAGS  += -fsanitize=address,undefined
 endif
 
-# Every firmware .cpp except the QSPI driver and the WiFi updates, which board.cpp replaces.
-FW   := $(filter-out display_async.cpp wifi_ota.cpp,$(notdir $(wildcard $(ROOT)/*.cpp)))
+# Every firmware .cpp except the QSPI driver and the WiFi updates, which board.cpp replaces,
+# and the microphones: music.cpp makes something up instead.
+FW   := $(filter-out display_async.cpp wifi_ota.cpp es7210.cpp,$(notdir $(wildcard $(ROOT)/*.cpp)))
 OBJS := $(FW:%.cpp=$(BUILD)/fw/%.o) $(BUILD)/sketch.o $(BUILD)/board.o $(BUILD)/head_art.o $(BUILD)/main.o
 
 $(BIN): $(OBJS)
@@ -38,12 +39,12 @@ run: $(BIN)
 	$(BIN) $(ARGS)
 
 show: $(BIN)
-	$(BIN) --exec "view panels; wait 1300; swipe L left; wait 6800; swipe L left; wait 7000; swipe L left; wait 7200; swipe L left; wait 6500; swipe L left"
+	$(BIN) --exec "view panels; wait 1300; swipe L left; swipe L left; wait 6800; swipe L left; wait 7000; swipe L left; wait 7200; swipe L left; wait 6500; swipe L left"
 
 aurora: $(BIN)
-	$(BIN) --exec "view panels; wait 1300; swipe L left; swipe L left; swipe L left; swipe L left; swipe L left; swipe L left"
+	$(BIN) --exec "view panels; wait 1300; swipe L left; swipe L left; swipe L left; swipe L left; swipe L left; swipe L left; swipe L left"
 
-check-show: $(BUILD)/show_check.o $(addprefix $(BUILD)/fw/,fx_eyes.o fx_aurora.o fx_show.o fx_touch.o eye_gallery_bundles.o)
+check-show: $(BUILD)/show_check.o $(addprefix $(BUILD)/fw/,fx_eyes.o fx_aurora.o fx_show.o fx_touch.o fx_music.o line_canvas.o music.o eye_gallery_bundles.o)
 	$(CXX) $(LDFLAGS) $^ -o $(BUILD)/show_check
 	$(BUILD)/show_check
 

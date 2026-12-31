@@ -55,7 +55,27 @@ Known 7-bit addresses on the bus (for reference):
 | PCF85063 RTC     | 0x51 | PCF85063 datasheet fixed address (not user-configurable); not explicitly written as hex in Waveshare code |
 | AXP2101 PMU      | 0x34 | `power.begin(Wire, AXP2101_SLAVE_ADDRESS, ...)` in `05_LVGL_AXP2101_ADC_Data.ino`; `AXP2101_SLAVE_ADDRESS == 0x34` in XPowersLib |
 | TCA9554PWR       | 0x20 | A0/A1/A2 pins of U5 tied to GND in schematic → 7-bit base 0x20 per `TCA95xx_8bit.h` address encoding |
+| ES7210 microphones | 0x40 | "0x40" next to the chip in the schematic; `ES7210_CODEC_DEFAULT_ADDR` in Waveshare's board package |
 | ES8311 codec     | 0x18 | `es8311_create(0, ES8311_ADDRRES_0)` in `08_ES8311.ino`; `ES8311_ADDRRES_0 == 0x18` in esp_codec ES8311 driver |
+
+## Microphones (ES7210)
+
+Added 2026-12-29 from the schematic, Waveshare's board package (`bsp/esp32_s3_touch_amoled_1_75`
+in waveshareteam/Waveshare-ESP32-components) and the ES7210 datasheet. Works on a board since
+2026-12-30, both microphones equally loud.
+
+| Signal | GPIO | |
+| ------ | ---- | - |
+| MCLK   | 42   | `I2S_MCK_IO 16` in `pin_config.h` is wrong or for another board: the schematic has `I2S_MCLK` on GPIO42 |
+| BCLK   | 9    | shared with the ES8311 speaker codec |
+| WS     | 45   | shared |
+| DIN    | 10   | microphones -> ESP32 (`I2S_ASDOUT`, SDOUT1 of the ES7210) |
+| DOUT   | 8    | ESP32 -> speaker codec, not needed |
+
+- Two analog microphones on inputs 1 and 2, so plain stereo I²S is enough, no TDM.
+- Input resistance 24 kΩ up to 12 dB gain, 6 kΩ from 15 dB on. With two 1 µF capacitors in series
+  per microphone that makes a high-pass at about 13 or 53 Hz (calculated).
+- Driver and test: `tools/mic_test/`.
 
 ## TCA9554 GPIO expander
 

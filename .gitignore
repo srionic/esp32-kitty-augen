@@ -5,6 +5,8 @@
 sim/build/
 sim/build-san/
 eyesim.bmp
+tools/mic_test/build/
+tools/mic_test/recordings/
 
 # WiFi and OTA passwords, see wifi_secrets.example.h
 wifi_secrets.h

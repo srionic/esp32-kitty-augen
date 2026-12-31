@@ -22,6 +22,7 @@
 #include "eye_runtime.h"
 #include "fx_eyes.h"
 #include "fx_aurora.h"
+#include "fx_music.h"
 #include "render_cores.h"
 #include "fx_show.h"
 #include "fx_touch.h"
@@ -3126,6 +3127,7 @@ void fx_begin_frame(uint8_t fx, const FxFrame& f) {
     case FX_AURORA:
       s_mem.aurora.begin(f.t, f.column, s_side, spin_angle(f.t, aurora_own, true, 3), s_sin);
       break;
+    case FX_MUSIC: fx_music_begin(); break;
   }
 }
 
@@ -3198,6 +3200,10 @@ void fx_render_line(bool column, uint16_t index, uint16_t* out, int core) {
   }
   if (s_fx == FX_AURORA) {
     s_mem.aurora.render(index, out, core);
+    return;
+  }
+  if (s_fx == FX_MUSIC) {
+    fx_music_render(column, index, out);
     return;
   }
   // The part of the line that is inside the round glass. The table is symmetric.
