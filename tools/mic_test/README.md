@@ -7,6 +7,9 @@ Status 2026-12-30: works with the displays mounted in the cat, at moderate volum
 DJ booth directly above the subwoofer. The test setup imitates that: the cat leans directly against
 the speaker, the display in front of the woofer. So expect strong bass and vibration.
 
+The same detection is part of the eyes, as the style [`bpm`](../../README.md#music-view). This
+test firmware is for recording and measuring.
+
 ## On the board
 
 One board on USB is enough. This replaces the eyes on it; `./flash_board1.sh` brings them back.
@@ -212,10 +215,12 @@ uv run tools/mic_test/mic_test.py file TRACK.flac --speeds 0.8,1,1.1 --condition
 
 ```
 mic_test.ino         test firmware: display, serial keys (? lists them), USB stream
-es7210.cpp/.h        microphone converter
-beat_detector.cpp/.h tempo, beat grid, kick, band levels; no Arduino, meant for the eyes later
-song_structure.cpp/.h breaks, drops, count 1-32; the same
 packet.h             frames on the USB port
 mic_test.py          play, record, evaluate, desktop tests (needs uv and ffmpeg; play needs a Mac)
 host/                desktop build of the detectors, synthetic techno, comparison with labels
+
+In the root of the repo, shared with the eyes; flash.sh copies them:
+es7210.cpp/.h        microphone converter
+beat_detector.cpp/.h tempo, beat grid, kick, band levels; no Arduino
+song_structure.cpp/.h missing kick, drops, count 1-32; no Arduino
 ```

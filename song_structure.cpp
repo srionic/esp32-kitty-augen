@@ -227,7 +227,7 @@ bool SongStructure::turned_down() {
     const float fall = before - after / beats;
     least = fminf(least, fall);
     most = fmaxf(most, fall);
-    sum += fall / BAND_COUNT;
+    sum += fall / (int)BAND_COUNT;
   }
   if (least < tuning.volume_step || most - least > tuning.volume_spread) return false;
   const float factor = amplitude(-sum);

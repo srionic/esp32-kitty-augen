@@ -81,6 +81,7 @@ private:
   float    places_[PLACES];             // bass onsets by place in the beat, 0 = on the grid
   uint32_t last_kick_;
 
+  float    scratch_[BEAT_HISTORY];         // of update_tempo()
   float    autocorr_[(int)(BEAT_HOPS_PER_S * 60 / BEAT_BPM_MIN * 4) + 3];
   float    period_;                     // hops per beat, 0 = unknown
   float    next_beat_;                  // hops from now

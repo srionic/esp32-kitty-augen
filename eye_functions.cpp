@@ -21,6 +21,7 @@
 #include "eye_anim.h"
 #include "fx_eyes.h"
 #include "menu.h"
+#include "music.h"
 #include "render_cores.h"
 #include "render_perf.h"
 #include "wifi_ota.h"
@@ -404,6 +405,7 @@ static void frame(uint16_t iScale) {
   eye_gallery_auto_change();
   eye_sync_tick();
   wifi_ota_poll();
+  music_tick();
 
   if (menu_visible()) {
     render_perf_frame(RENDER_PERF_MENU);

@@ -2,7 +2,9 @@
 
 Status 2026-12-30: microphones and beat detector work in the cat, measurements in
 [`tools/mic_test/`](../tools/mic_test/README.md#measured-on-a-board). Open: real volume at the
-DJ booth, where the cat sits directly above the subwoofer. Nothing else is started. Background on the designs:
+DJ booth, where the cat sits directly above the subwoofer. Since 2026-12-31 the eye firmware listens
+too and shows the result in the style [`bpm`](../README.md#music-view), not yet tried on a board. No
+eye reacts to the music so far. Background on the designs:
 [eye-designs](eye-designs/README.md).
 
 Principles:
@@ -40,14 +42,16 @@ Tasks:
       questions: does the microphone clip, does the vibration disturb it, how much gain is right?
       Enough sound gets into the head (tested 2026-12-30)
 - [ ] Automatic gain, so that quiet and loud sets both work (written, not tried); detect silence
-- [ ] Measure the cost in the firmware: frame rate, RAM, and whether touch still responds
+- [x] Detection in the eye firmware (`music.cpp`), with a view of its own
+- [ ] Measure the cost in the firmware: frame rate, RAM, and whether touch still responds. Build with
+      `RENDER_PROFILE 1`; every 5 s it then prints the `music:` line with load and free RAM
 
 Done when: at real volume the kick is detected reliably, and the frame rate hardly suffers.
 
 ## 2. Bring the sound to both eyes
 
-- [ ] Audio task next to the rendering, which now uses both cores (`render_cores.h`). Spread the
-      tempo update over several blocks first: it takes 15 ms in one piece
+- [ ] The tempo update takes 15 ms in one piece, four times per second, on the core that also
+      renders: spread it over several blocks if the pictures stutter
 - [ ] Let the designs follow the beat grid; single kicks are reported wrongly too often
 - [ ] One small set of values for the designs, for example in `FxFrame`: bass, mids, highs, beat
       (time since the last kick), a few spectrum bands, "is there music"
@@ -55,7 +59,7 @@ Done when: at real volume the kick is detected reliably, and the frame rate hard
       hear slightly different things and the eyes would drift apart. New message type in
       `eye_sync.h`; messages are limited to 12 bytes (`EYE_SYNC_WIRE_MAX`)
 - [ ] Decide what the other eye does when the radio link is down: idle animation, no frozen values
-- [ ] Simulator: feed a fake beat or a WAV file, so that designs can be judged without a board
+- [x] Simulator: a fake beat, so that designs can be judged without a board
 
 Note: designs are currently a pure function of the shared clock and the gaze. Sound is the first
 input that is not, so both eyes must get it from the same source.

@@ -215,7 +215,7 @@ void BeatDetector::update_tempo() {
 
   // In time order, without the mean and smoothed a little: kicks do not fall on
   // whole hops.
-  static float x[BEAT_HISTORY];
+  float* const x = scratch_;
   float mean = 0;
   for (int i = 0; i < n; i++) {
     x[i] = tempo_history_[(hops_ - n + i) % BEAT_HISTORY];

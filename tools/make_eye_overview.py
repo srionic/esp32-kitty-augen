@@ -54,6 +54,7 @@ EYES = {
     "storm": (14, "Lightning in dark clouds"),
     "dmt": (13, "Twisting fractal tunnel; can be turned"),
     "plasma": (6, "Filaments from a hot core; can be turned"),
+    "bpm": (24, "No eye: tempo, beat 1-32, missing kick and drops from the microphones (invented here)"),
     "cheshire": (8, "Photorealistic with a slanted, grim upper lid"),
     "amber": (6, "Same in amber"),
     "cheshire_full": (3, "Photorealistic, iris up to the edge, lids only for blinking"),
@@ -121,7 +122,7 @@ def render(tmp: Path) -> str:
     generator.write_text(re.sub(r'^    # \("', '    ("', generator.read_text(), flags=re.M))
     subprocess.run(["python3", generator], check=True, stdout=subprocess.DEVNULL)
     code = [src / f for f in ("sim/eye_shots.cpp", "eye_anim.cpp", "eye_gallery_bundles.cpp",
-                              "render_cores.cpp", "render_perf.cpp")] + sorted(src.glob("fx_*.cpp"))
+                              "render_cores.cpp", "render_perf.cpp", "music.cpp", "line_canvas.cpp")] + sorted(src.glob("fx_*.cpp"))
     subprocess.run(["c++", "-std=gnu++17", "-O2", "-funsigned-char", f"-I{src}/sim/shim", f"-I{src}",
                     *code, "-o", tmp / "eye_shots"], check=True)
     (tmp / "raw").mkdir()

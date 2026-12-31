@@ -1,0 +1,187 @@
+#include "music.h"
+
+#include <Arduino.h>
+
+#include "config.h"
+
+#if MUSIC_ENABLE && defined(ESP_PLATFORM)
+#include <freertos/FreeRTOS.h>
+#include <freertos/idf_additions.h>
+#include <freertos/task.h>
+
+#include <esp_heap_caps.h>
+#include <new>
+
+#include "es7210.h"
+
+// In the external RAM, like the stack of the task: of the internal one hardly 20 KB are left,
+// and WiFi needs some of them.
+struct Ears {
+  BeatDetector  detector;
+  SongStructure song;
+  int16_t       frames[BEAT_HOP][2];
+  float         mono[BEAT_HOP];
+};
+static Ears* s_ears = nullptr;
+
+static portMUX_TYPE   s_lock  = portMUX_INITIALIZER_UNLOCKED;
+static MusicState     s_state = {"starting"};
+static volatile float s_wanted_gain = ES7210_GAIN_FULL_BASS;
+static volatile float s_gain        = ES7210_GAIN_FULL_BASS;
+
+static float db_of(float amplitude) { return 20 * log10f(amplitude + 1e-6f); }
+
+// Down at once when it clips, up slowly. Only up to where the bass suffers.
+static float next_gain(float gain, float peak_db) {
+  static uint32_t since_change = 0, quiet = 0;
+  since_change++;
+  quiet = peak_db < -18 ? quiet + 1 : 0;
+  if (peak_db > -1 && since_change > BEAT_HOPS_PER_S / 4 && gain > 0) {
+    since_change = 0;
+    return gain - 3;
+  }
+  if (quiet > 8 * BEAT_HOPS_PER_S && gain < ES7210_GAIN_FULL_BASS) {
+    quiet = since_change = 0;
+    return gain + 3;
+  }
+  return gain;
+}
+
+static void listen(void*) {
+  Ears& ears     = *s_ears;
+  auto& frames   = ears.frames;
+  float square[2] = {0, 0}, peak_db = -120;
+
+  for (;;) {
+    if (!es7210_read(frames, BEAT_HOP)) {
+      portENTER_CRITICAL(&s_lock);
+      s_state.error = "no sound from the ES7210";
+      portEXIT_CRITICAL(&s_lock);
+      vTaskDelay(pdMS_TO_TICKS(500));
+      continue;
+    }
+    const uint32_t start   = micros();
+    int            highest = 0;
+    float          sum[2]  = {0, 0};
+    for (int i = 0; i < BEAT_HOP; i++) {
+      const int a = frames[i][0], b = frames[i][1];
+      highest = max(highest, max(abs(a), abs(b)));
+      sum[0] += (float)a * a;
+      sum[1] += (float)b * b;
+      ears.mono[i] = (a + b) * (0.5f / 32768);
+    }
+    for (int c = 0; c < 2; c++) {
+      square[c] += (sum[c] / BEAT_HOP / (32768.0f * 32768.0f) - square[c]) * 0.03f;
+    }
+    const float      now_db = db_of(highest / 32768.0f);
+    const float      gain   = s_gain;
+    const BeatOutput& beat  = ears.detector.process(ears.mono, gain);
+    const SongOutput& part  = ears.song.process(beat);
+    peak_db = max(now_db, peak_db - 0.15f);
+    const float level_db[2] = {db_of(sqrtf(square[0])), db_of(sqrtf(square[1]))};
+    const uint32_t ms = millis();
+
+    portENTER_CRITICAL(&s_lock);
+    s_state.error = nullptr;
+    s_state.beat  = beat;
+    s_state.song  = part;
+    s_state.beats += beat.beat;
+    s_state.kicks += beat.kick;
+    if (part.back) {
+      s_state.back_ms    = ms;
+      s_state.back_after = part.gone_beats;
+    }
+    if (highest >= 32700) s_state.clip_ms = ms;
+    s_state.level_db[0] = level_db[0];
+    s_state.level_db[1] = level_db[1];
+    s_state.peak_db     = peak_db;
+    s_state.gain        = gain;
+    portEXIT_CRITICAL(&s_lock);
+
+    if (s_wanted_gain == gain) s_wanted_gain = next_gain(gain, now_db);
+#if RENDER_PROFILE
+    static uint32_t hops = 0, busy = 0, slowest = 0;
+    const uint32_t took = micros() - start;
+    busy += took;
+    slowest = max(slowest, took);
+    if (++hops == 5 * (uint32_t)BEAT_HOPS_PER_S) {
+      Serial.printf("music: %.1f%% of a core, slowest %u us, %u lost, stack %u, internal RAM %u\n",
+                    busy / 50000.0f, (unsigned)slowest, (unsigned)es7210_overruns(),
+                    (unsigned)uxTaskGetStackHighWaterMark(nullptr),
+                    (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+      hops = busy = slowest = 0;
+    }
+#else
+    (void)start;
+#endif
+  }
+}
+
+void music_begin(void) {
+  void* memory = heap_caps_malloc(sizeof(Ears), MALLOC_CAP_SPIRAM);
+  if (memory) s_ears = new (memory) Ears;
+  s_state.error = memory ? es7210_begin(ES7210_GAIN_FULL_BASS) : "no memory for listening";
+  // Above the helper that renders, below WiFi. A hop has to be done every 8 ms. A stack in
+  // the external RAM forbids writing to the flash from this task, nothing else.
+  if (!s_state.error && xTaskCreatePinnedToCoreWithCaps(listen, "music", 6144, nullptr, 10, nullptr, 0,
+                                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+    s_state.error = "no memory for listening";
+  }
+  Serial.printf("music: %s\n", s_state.error ? s_state.error : "microphones ok");
+}
+
+void music_tick(void) {
+  const float wanted = s_wanted_gain;
+  if (wanted == s_gain) return;
+  const float set = es7210_set_gain(wanted);
+  s_wanted_gain = set;
+  s_gain        = set;
+}
+
+void music_get(MusicState* out) {
+  portENTER_CRITICAL(&s_lock);
+  *out = s_state;
+  portEXIT_CRITICAL(&s_lock);
+}
+
+#elif MUSIC_ENABLE  // the simulator on the Mac: made up music, one phrase in four without kick
+void music_begin(void) {}
+void music_tick(void) {}
+void music_get(MusicState* out) {
+  const float    beats = millis() * (126 / 60000.0f);
+  const uint32_t n     = (uint32_t)beats;
+  const float    phase = beats - n;
+  const uint32_t place = n % 128;
+  *out = {};
+  out->beat.locked     = n >= 8;
+  out->beat.bpm        = 126;
+  out->beat.confidence = 0.97f;
+  out->beat.phase      = phase;
+  out->beats           = n;
+  out->song.count       = n % 32 + 1;
+  out->song.count_known = n >= 32;
+  out->song.gone        = place >= 96 + 3;
+  out->song.gone_beats  = out->song.gone ? place - 96 : 0;
+  out->song.depth       = out->song.gone_beats / 32.0f;
+  out->kicks            = n - n / 128 * 32 - (place > 96 ? place - 96 : 0);
+  if (n >= 128) {
+    out->back_ms    = (uint32_t)(n / 128 * 128 * (60000 / 126.0f)) + 1;
+    out->back_after = 32;
+  }
+  const float hit = expf(-5 * phase);
+  const float level[BAND_COUNT] = {place < 96 ? hit : 0.1f, 0.3f + 0.4f * hit, 0.6f, 0.2f + 0.5f * fabsf(sinf(beats * 6.28f))};
+  for (int b = 0; b < BAND_COUNT; b++) out->beat.level[b] = level[b];
+  out->level_db[0] = -42;
+  out->level_db[1] = -43;
+  out->peak_db     = -25;
+  out->gain        = 12;
+}
+
+#else
+void music_begin(void) {}
+void music_tick(void) {}
+void music_get(MusicState* out) {
+  *out = {};
+  out->error = "switched off in config.h";
+}
+#endif

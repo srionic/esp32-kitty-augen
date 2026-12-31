@@ -76,6 +76,12 @@ static_assert(PANEL_WIDTH == PANEL_HEIGHT,
 #define RENDER_PROFILE 0
 #endif
 
+// --- Music -----------------------------------------------------------------
+// Listens with the microphones (music.h), for the style `bpm`. 0 leaves them off.
+#if !defined(MUSIC_ENABLE)
+#define MUSIC_ENABLE 1
+#endif
+
 #define TRACKING
 #define AUTOBLINK
 #define IRIS_SMOOTH

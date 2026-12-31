@@ -13,9 +13,9 @@
 //   D sample beats                        it is back, after so many; a drop if they are many
 //   S sample locked bpm confidence low lowmid mid high      four times per second
 
-#include "../beat_detector.h"
+#include "../../../beat_detector.h"
+#include "../../../song_structure.h"
 #include "../packet.h"
-#include "../song_structure.h"
 
 #include <stdio.h>
 #include <stdlib.h>

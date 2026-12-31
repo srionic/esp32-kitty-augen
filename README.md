@@ -221,18 +221,30 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 
 | Left swipes | Design | Source pixels per eye | Motion |
 |---:|---|---|---|
-| 1 | Plasma Reactor (`plasma`) | 320×320 | Touch to gather arcs under one or two fingertips. Drag to draw a glowing trail. |
-| 2 | DMT Dimension (`dmt`) | 320×320 | Touch to unfold a six-petalled tunnel. Drag to bend it. The shape relaxes on release. |
-| 3 | Storm in a Bottle (`storm`) | 320×320 | Lightning crosses the inner rims with a 240 ms delay. The leading eye alternates. |
-| 4 | Dragon Awakening (`dragon_awakening`) | 466×466 | Molten fibres stretch with the slit pupil. The eye follows the gaze and blinks. |
-| 5 | Liquid Chrome (`liquid_chrome`) | 320×320 | Twelve drops split and merge, reflecting a studio of orange and blue lights. |
-| 6 | Aurora (`aurora`) | 466×466 | Mirrored ribbons turn into petals and a cat pupil. Turn the rim to spin them. |
+| 1 | Music view (`bpm`) | 466×466 | No eye: what the microphones hear, see [below](#music-view). |
+| 2 | Plasma Reactor (`plasma`) | 320×320 | Touch to gather arcs under one or two fingertips. Drag to draw a glowing trail. |
+| 3 | DMT Dimension (`dmt`) | 320×320 | Touch to unfold a six-petalled tunnel. Drag to bend it. The shape relaxes on release. |
+| 4 | Storm in a Bottle (`storm`) | 320×320 | Lightning crosses the inner rims with a 240 ms delay. The leading eye alternates. |
+| 5 | Dragon Awakening (`dragon_awakening`) | 466×466 | Molten fibres stretch with the slit pupil. The eye follows the gaze and blinks. |
+| 6 | Liquid Chrome (`liquid_chrome`) | 320×320 | Twelve drops split and merge, reflecting a studio of orange and blue lights. |
+| 7 | Aurora (`aurora`) | 466×466 | Mirrored ribbons turn into petals and a cat pupil. Turn the rim to spin them. |
 
 On Plasma and DMT, change designs with a quick, straight horizontal swipe across the middle. To interact along the same path, pause briefly before dragging, move slowly or use two fingers. The other eye mirrors the gesture unless you touch it too. Holding one finger still for three seconds opens the settings menu.
 
-Run `make -C sim show` to preview the first five in sequence, or `make -C sim aurora` to skip to Aurora. The simulator uses a preset frame rate. Read the serial `FPS=` line on a board to measure actual performance.
+Run `make -C sim show` to preview Plasma to Liquid Chrome in sequence, or `make -C sim aurora` to skip to Aurora. The simulator uses a preset frame rate. Read the serial `FPS=` line on a board to measure actual performance.
 
 `fx_show.cpp` uses the FX scratch buffer for the active scene. Regenerate its material and projection tables with `uv run tools/make_show.py` after changing their formulas. The tables are checked in, so ordinary builds only need the Arduino toolchain. `make -C sim SAN=1 check-show` checks the swipe order and compares the two scan directions on both eyes.
+
+### Music view
+
+`bpm` shows what the two microphones hear. **One swipe left from the startup eye.** It never comes up by itself, and it stays until somebody swipes on.
+
+- **Big number and ring:** the beat within the phrase, 1 to 32. Gray while the 1 is only a guess; finding it takes about a minute.
+- **`NO KICK`** with the number of beats since the kick went away; the bar is full after 32 beats. When the kick comes back: `DROP` after 20 beats or more, else a short `KICK`.
+- **Dots:** `BEAT` is the predicted grid, `KICK` what was heard.
+- **Below:** tempo, four bands from bass to highs, level of both microphones and their gain. `TOO LOUD` means that they clip.
+
+Every board listens for itself, all the time and also with other styles, so the two numbers can differ. The detection is `beat_detector.cpp` and `song_structure.cpp`, `music.cpp` runs it in the background; how good it is and how to test it: [tools/mic_test](tools/mic_test/README.md). `MUSIC_ENABLE 0` in `config.h` leaves the microphones off. The simulator invents music at 126 BPM.
 
 ### Computed eyes
 
@@ -285,6 +297,7 @@ Every frame is a function of the gaze and of `eye_sync_clock_ms()`, a clock that
 | glitch_almond, disco, laser, tunnel, hypno, symbols, kaleido, vinyl, acid, sticker, trippy, disco_grin, cat_tunnel, kitties | `fx_eyes.cpp` (computed, see above) |
 | aurora | `fx_aurora.cpp` (computed, 466²) |
 | liquid_chrome, dragon_awakening, storm, dmt, plasma | `fx_show.cpp` and the tables from `tools/make_show.py` |
+| bpm | `fx_music.cpp`, no eye, see [Music view](#music-view) |
 
 Not in the firmware, but ready to use: cheshire_full, amber_full, emerald_full, ember_full (generated, 240²) and cat, default, doe, dragon, goat, nauga, newt, nosclera, owl, terminator (128²).
 
@@ -304,9 +317,14 @@ eyes.h                                   Shared blink state + init/update protot
 eye_gallery.cpp / eye_gallery.h          Runtime style index, serial + touch poll
 fx_eyes.cpp / fx_eyes.h                  Computed designs (disco ball, lasers, ...)
 render_cores.cpp / render_cores.h        Shares the lines of a frame between both cores
+music.cpp / music.h                      Listens in the background: microphones, detection
+beat_detector.*, song_structure.*        Tempo, beat, kick; count 1-32, missing kick (no Arduino)
+es7210.cpp / es7210.h                    Microphone converter
+fx_music.cpp / fx_music.h                The style `bpm`
+line_canvas.cpp / line_canvas.h          Text and shapes line by line, for the menu and `bpm`
 menu.cpp / menu.h                        Hidden settings menu
 settings.cpp / settings.h                Values of the menu, the same on both boards; saves the channel
-font5x7.h                                Font of the menu and the simulator
+font5x7.h                                Font of the menu, `bpm` and the simulator
 eye_runtime.h                            Per-style dimensions + PROGMEM pointers
 eye_gallery_bundles.cpp                  Generated PROGMEM tables (run tools/gen_eye_gallery_bundles.py)
 generated/eye_gallery_limits.h           Generated max source width/height

@@ -5,8 +5,8 @@
 # ./flash_board1.sh (or 2) in the repo root.
 set -euo pipefail
 
-cd "$(dirname "$0")"
-source ../../flash_common.sh  # same partitions as the eyes
+cd "$(dirname "$0")/../.."
+source ./flash_common.sh  # same partitions as the eyes
 
 PORT="${1:-$(arduino-cli board list | awk '/ESP32 Family Device/{print $1; exit}')}"
 if [ -z "$PORT" ]; then
@@ -14,5 +14,10 @@ if [ -z "$PORT" ]; then
   exit 1
 fi
 echo "mic_test -> $PORT"
-arduino-cli compile --fqbn "$FQBN" .
-arduino-cli upload  --fqbn "$FQBN" -p "$PORT" .
+# The detection and the microphone driver belong to the eyes; arduino-cli wants all in one folder.
+SKETCH=build/mic_test
+mkdir -p "$SKETCH"
+rsync -a --delete tools/mic_test/mic_test.ino tools/mic_test/packet.h partitions.csv \
+  {beat_detector,song_structure,es7210}.{h,cpp} "$SKETCH/"
+compile_sketch
+arduino-cli upload --fqbn "$FQBN" -p "$PORT" "$SKETCH"

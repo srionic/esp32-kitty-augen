@@ -51,8 +51,9 @@ TOLERANCE_S = 0.035     # a beat this far off still looks on time
 # --- Detector on the desktop -------------------------------------------------
 def build():
     BIN.parent.mkdir(exist_ok=True)
-    sources = [HERE / "host/beat_host.cpp", HERE / "beat_detector.cpp", HERE / "song_structure.cpp"]
-    needs = sources + [HERE / "beat_detector.h", HERE / "song_structure.h", HERE / "packet.h"]
+    root = HERE.parent.parent       # the detection is part of the eyes
+    sources = [HERE / "host/beat_host.cpp", root / "beat_detector.cpp", root / "song_structure.cpp"]
+    needs = sources + [root / "beat_detector.h", root / "song_structure.h", HERE / "packet.h"]
     if not BIN.exists() or BIN.stat().st_mtime < max(p.stat().st_mtime for p in needs):
         subprocess.run(["c++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-o", BIN, *sources],
                        check=True)

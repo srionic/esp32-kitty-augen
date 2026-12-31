@@ -59,7 +59,7 @@ static bool IRAM_ATTR on_overrun(i2s_chan_handle_t, i2s_event_data_t *, void *) 
 
 static const char *begin_i2s() {
   i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
-  chan.dma_desc_num = 12;                 // 96 ms in reserve
+  chan.dma_desc_num = 8;                  // 64 ms in reserve, 4 KB of internal RAM
   chan.dma_frame_num = BEAT_HOP;          // one hop per block keeps the delay at 8 ms
   if (i2s_new_channel(&chan, nullptr, &s_rx) != ESP_OK) return "i2s_new_channel failed";
 

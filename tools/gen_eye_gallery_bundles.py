@@ -65,12 +65,15 @@ FX: list[tuple[str, str]] = [
     ("storm", "FX_STORM"),
     ("dmt", "FX_DMT"),
     ("plasma", "FX_PLASMA"),
+    # No eye: what the microphones hear. One swipe back from the boot eye.
+    ("bpm", "FX_MUSIC"),
 ]
 
 FX_WIDTH = {
     "FX_AURORA": "FX_AURORA_SIZE", "FX_DRAGON": "FX_DRAGON_SIZE",
     "FX_PLASMA": "FX_SHOW_SIZE", "FX_DMT": "FX_SHOW_SIZE",
     "FX_STORM": "FX_SHOW_SIZE", "FX_CHROME": "FX_SHOW_SIZE",
+    "FX_MUSIC": "FX_MUSIC_SIZE",
 }
 
 # Computed designs that have the shape of an almond eye and use its tables.
