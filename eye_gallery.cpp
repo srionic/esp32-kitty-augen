@@ -100,25 +100,28 @@ static float spin_turns(int16_t x, int16_t y) {
   return (rx * dy - ry * dx) / (d > kLever * kLever ? d : kLever * kLever) / 6.2831853f;
 }
 
-// Next to turning, a swipe is what hardly turns the picture: sideways through the middle.
-// Along the upper or lower edge the same movement turns it.
-static constexpr int      kSwipeMin    = 60;   // pixels, about 6 mm; the first ones are often missed
-static constexpr int      kSwipeBand   = 80;   // pixels above and below the middle
-static constexpr int      kSwipeStart  = 10;   // pixels until the direction shows
-static constexpr int      kSwipeBack   = 25;   // pixels; going back further is scratching
-static constexpr uint32_t kSwipeRestMs = 250;
-static constexpr uint32_t kSwipeMaxMs  = 500;
+// A swipe is a short, straight stroke to the side with one finger. Only its whole way counts,
+// not single points: the chip reports few of them, and thumbs move in a slight arc.
+static constexpr int      kSwipeMin      = 45;   // pixels, about 4.5 mm; the first ones are often missed
+static constexpr int      kSwipeBand     = 130;  // pixels from the middle to that of the stroke
+static constexpr int      kSwipeBandSpin = 80;   // the same where a stroke along the edge turns the picture
+static constexpr int      kSwipeStart    = 10;   // pixels until the direction shows
+static constexpr int      kSwipeBack     = 25;   // pixels; going back further is scratching
+static constexpr uint32_t kSwipeMaxMs    = 600;
+
+static int swipe_band(void) {
+  return fx_can_spin(eye_gallery[s_gallery_idx].fx) ? kSwipeBandSpin : kSwipeBand;
+}
 
 // Whether the way of the finger to x, y has the direction and the place of a swipe.
 static bool swipe_shaped(int x, int y) {
-  return abs(x - s_touch_x0) > abs(y - s_touch_y0) * 2 &&
-         abs((s_touch_y0 + y) / 2 - PANEL_WIDTH / 2) <= kSwipeBand;
+  return abs(x - s_touch_x0) * 2 > abs(y - s_touch_y0) * 3 &&  // up to 34 degrees
+         abs((s_touch_y0 + y) / 2 - PANEL_WIDTH / 2) <= swipe_band();
 }
 
 // Whether the finger, still on the glass, does something that no swipe does.
 static bool swipe_ruled_out(int dx, uint32_t now) {
-  const uint32_t age = now - s_touch_start_ms;
-  if (age > kSwipeMaxMs || (s_still && age > kSwipeRestMs)) {
+  if (now - s_touch_start_ms > kSwipeMaxMs) {
     return true;
   }
   if (abs(s_far_dx) > kSwipeBack && (s_far_dx > 0 ? s_far_dx - dx : dx - s_far_dx) > kSwipeBack) {
@@ -195,13 +198,6 @@ static void touch_poll_once(void) {
 #if EYE_GALLERY_TOUCH_LOG
     Serial.printf("T %u %u %d %d\n", (unsigned)now, (unsigned)n, (int)px, (int)py);
 #endif
-  }
-
-  // A resting finger often produces empty reports. Reserve the gesture
-  // before the next coordinate arrives, even if it is already far away.
-  if (track && pressed && s_gesture_state == GestureState::PENDING &&
-      s_still && now - s_down_ms > 160) {
-    s_gesture_state = GestureState::DRAG;
   }
 
   // Also while the finger holds an interactive picture.
@@ -286,11 +282,9 @@ static void touch_poll_once(void) {
   }
 
   if (track) {
-    // A quick straight stroke through the middle still changes designs.
-    // Once drawing a curve, resting or using two fingers, keep the gesture.
-    if (n > 1) s_still = false;
-    if (n > 1 || abs(py - PANEL_WIDTH / 2) > 60 || abs(dy) > 42 ||
-        now - s_touch_start_ms > 360) {
+    // The picture follows the finger from the start, also while this may become a swipe.
+    if (n > 1) {
+      s_still         = false;
       s_gesture_state = GestureState::DRAG;
     }
     s_touch_x = px;
