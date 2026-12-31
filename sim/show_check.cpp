@@ -72,7 +72,36 @@ static bool checkContacts(const EyeRuntime& eye) {
     return draw(26000);
   };
   const uint32_t local = flight(40, 0);
-  return local && local == flight(63, 45);
+  if (!local || local != flight(63, 45)) return false;
+
+  // The left eye restarts and takes the shared clock back with it, while a
+  // finger holds the right eye or just after it let go. The lens must close
+  // all the same. An untouched tunnel looks identical every 773.8 s, the
+  // common multiple of its cycles; one that hangs only recovers by then.
+  const uint32_t lap = 773800;
+  for (bool held : {false, true}) {
+    fx_begin_frame(FX_CHROME, {lap, 512, 512, 512, 256, &eye});
+    draw(lap + 20000);
+    fx_set_contacts(fx, {1, {{235, 83}}, lap + 20100}, false, lap + 20100);
+    for (uint32_t t = 20100; t < 24000; t += 40) draw(lap + t);
+    if (!held) {
+      fx_set_contacts(fx, {0, {}, lap + 24000}, false, lap + 24000);
+      draw(lap + 24000);
+      draw(lap + 24400);
+    }
+    draw(1000);
+    if (held) {
+      draw(1040);
+      fx_set_contacts(fx, {0, {}, 1100}, false, 1100);
+    }
+    for (uint32_t t = 1100; t < 4000; t += 40) draw(t);
+    const uint32_t settled = draw(4000);
+    if (settled != draw(lap + 4000)) {
+      fprintf(stderr, "Tunnel hangs after the clock went back, held=%d\n", held);
+      return false;
+    }
+  }
+  return true;
 }
 
 // One short pulse should give a full blink, even across a clock wrap.
