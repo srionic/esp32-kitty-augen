@@ -2,6 +2,7 @@
 #include <algorithm>
 #include "fx_show.h"
 #include "generated/crystal_wall.h"
+#include "generated/flight_wall.h"
 #include "generated/show_polar.h"
 #include "generated/cloud_layer.h"
 #include "generated/dragon_heat.h"
@@ -279,36 +280,99 @@ void Show::Electric::render(bool column, int index, uint16_t* out, int core) {
 // In a cylindrical tunnel the same wall goes past faster near the rim.
 // The quarter-circle map fits in 72 KiB of flash. Smaller textures toward
 // the vanishing point keep the intricate highlights from sparkling.
+// Integral of smoothstep, including the time spent at full speed.
+static float rampArea(float t, float duration) {
+  const float u = min(1.f, t / duration);
+  return duration * u*u*u * (1 - .5f*u) + max(0.f, t - duration);
+}
+
+// Both eyes integrate the same press and release times, independent of FPS.
+// Travel is extra distance in seconds of normal flight, modulo one wall.
+Show::Tunnel::Motion Show::Tunnel::at(uint32_t t) const {
+  const float age = max((int32_t)0, (int32_t)(t - since)) * .001f;
+  float pull, speed, extra;
+  if (held) {
+    const float run = max(0.f, age - .55f * (1 - start.pull));
+    pull = mix(start.pull, 1, smooth(age / .48f));
+    speed = mix(start.speed, 1, smooth(run / 2.45f));
+    extra = start.speed * age + (1 - start.speed) * rampArea(run, 2.45f);
+  } else {
+    const float coast = min(age, 1.36f);
+    pull = start.pull * (1 - smooth(age / 1.42f));
+    speed = start.speed * (1 - smooth(coast / 1.36f));
+    extra = start.speed * (coast - rampArea(coast, 1.36f));
+  }
+  return {pull, speed, fmodf(start.travel + 4.2f * extra, 5.3f)};
+}
+
 void Show::Tunnel::begin(uint32_t t, const FxContacts& fingers) {
-  const float roll = -cycle(t, 14600);
-  // A damped displacement, never angular momentum. Even a fast flick
-  // stays within the 192-pixel quarter-map and settles back on its own.
+  constexpr float strength = .40f;
   const float ms = max((int32_t)0, (int32_t)(t - last));
   last = t;
-  const float ease = 1 - expf(-ms / (fingers.count ? 175.f : 410.f));
-  float x = 0, y = 0;
-  for (int i = 0; i < fingers.count; i++) {
-    x += (fingers.point[i].x - 127.5f) / (127.5f * fingers.count);
-    y += (fingers.point[i].y - 127.5f) / (127.5f * fingers.count);
+  if (held != (fingers.count != 0)) {
+    const uint32_t edge = fingers.changed && t - fingers.changed <= max(350.f, ms) ? fingers.changed : t;
+    start = at(edge);
+    since = edge;
+    held = fingers.count != 0;
   }
-  lift = mix(lift, fingers.count ? 1.f : 0.f, ease);
-  leanX = mix(leanX, x, ease);
-  leanY = mix(leanY, y, ease);
-  if (!fingers.count && lift < .005f) lift = leanX = leanY = 0;
-  const float bend = cycle(t, 7300);
-  cx = N / 2 + (int)((26 - 18 * lift) * wave(bend) + 23 * leanX);
-  cy = N / 2 + (int)((22 - 14 * lift) * wave(cycle(t, 5300)) + 23 * leanY);
-  for (int r = 0; r < 256; r++) {
+  if (held) {
+    float x = 0, y = 0;
+    for (int i = 0; i < fingers.count; i++) {
+      x += fingers.point[i].x - 127.5f;
+      y += fingers.point[i].y - 127.5f;
+    }
+    // Like the preview, leave room for the ring around the fingertip.
+    const float scale = 138.f / max(138.f * 255 * fingers.count / (N-1), sqrtf(x*x + y*y));
+    const float ease = 1 - expf(-ms / 82);
+    aimX = mix(aimX, x*scale, ease);
+    aimY = mix(aimY, y*scale, ease);
+  }
+  const Motion m = at(t);
+  const float focus = smooth(strength / .45f), g = focus*m.pull;
+  const float steer = mix(.52f*m.speed, m.pull, focus);
+  const float roll = -cycle(t, 14600), bend = cycle(t, 7300);
+  cx = N/2 + (int)mix(26 * wave(bend), aimX, steer);
+  cy = N/2 + (int)mix(22 * wave(cycle(t, 5300)), aimY, steer);
+  const float travel = cycle(t, 5300) + m.travel / 5.3f;
+  const float throat = 12 + strength*g*(23 - 9*m.speed + 1.6f*wave(cycle(t, 4245)));
+  const float span = m.speed*(.4f + .6f*m.speed)*(1 + 4.2f*m.speed)/5.2f;
+  lens = g > 0;
+  float arms[64], rays[64];
+  if (lens) for (int a = 0; a < 64; a++) {
+    arms[a] = wave(a/32.f);
+    rays[a] = wave(3*a/64.f);
+  }
+  for (int r = 0; r < Radii; r++) {
     const float z = logf(164.f / (r + 4));
-    twist[r] = (int)(-1024 * roll + 80 * z + 42 * wave(z * .27f + bend));
-    const float swell = lift ? 29 * lift * wave(.58f * z - bend * 2 + .22f * leanY) : 0;
-    depth[r] = (int)(-304 * z - 512 * cycle(t, 5300) + swell);
+    const float h = (r - 12) / (42 + 3*m.speed);
+    const float lensTwist = strength*g*(455 - 128*m.speed)/(1 + h*h);
+    twist[r] = (int)(-1024 * roll + 80*z + 42*wave(z*.27f + bend) + lensTwist);
+    depth[r] = (int)(-304*z - 512*travel + .42f*lensTwist);
+    const float exposure = span*(.24f + .76f*smooth((r-28)/102.f));
+    blur[r] = (uint8_t)(exposure < .275f ? exposure*32/.275f : 32 + (exposure-.275f)*32/.725f);
+    if (!lens || r >= Rim) continue;
+    const float d = r - throat;
+    auto peak = [](float x) { return 1/(1+x*x); };
+    const float fade = mix(1, smooth((d+1.5f)/3.2f), g);
+    shade[r] = (int)(32*fade*(1-.42f*strength*g*peak((r-12-27*strength)/22)) + .5f);
+    const float disc = g*(1.55f*peak((d-2)/1.45f) + .59f*peak((d-5)/6.7f));
+    const int arm = (int)(64*(.11f*r/tau-cycle(t,2417))/2);
+    const int ray = (int)(64*(cycle(t,3696)+.087f*r/tau)/3);
+    for (int a=0; a<64; a++) {
+      const float filament = peak((r-12-strength*(30-8*m.speed)-6*arms[(a+arm)&63])*.29f);
+      const float fire = (disc*(1+.29f*rays[(a+ray)&63])+g*.68f*filament)*(.5f+.5f*strength)*fade;
+      gold[r][a] = rgb(314*fire, 144*fire+32*fire*fire, 48*fire*fire);
+    }
   }
-  for (int a = 0; a < 1024; a++) {
-    const float wall = 33 * wave(3 * a / 1024.f - bend) + 10 * wave(7 * a / 1024.f + bend);
-    const float petals = lift ? 52 * wave(6 * a / 1024.f + bend + .24f * leanX) : 0;
-    warp[a] = (int)mix(wall, petals, lift);
-  }
+  for (int a = 0; a < 1024; a++)
+    warp[a] = (int)(33 * wave(3 * a / 1024.f - bend) + 10 * wave(7 * a / 1024.f + bend));
+}
+
+static inline uint32_t mix565(uint32_t a, uint32_t b, int weight) {
+  a = (a | a<<16) & 0x07e0f81f;
+  b = (b | b<<16) & 0x07e0f81f;
+  const uint32_t c = ((a*(32-weight) + b*weight)>>5) & 0x07e0f81f;
+  return (c | c>>16) & 65535;
 }
 
 void Show::Tunnel::render(bool column, int index, uint16_t* out) {
@@ -318,18 +382,36 @@ void Show::Tunnel::render(bool column, int index, uint16_t* out) {
   memset(out + N - from, 0, from * sizeof(*out));
   for (int i = from; i < N - from; i++) {
     const int x = (column ? index : i) - cx, y = (column ? i : index) - cy;
-    const int q = show_polar[(x < 0 ? -1 - x : x) * 192 + (y < 0 ? -1 - y : y)];
-    const int r = q & 255;
+    const int ax = x < 0 ? -1-x : x, ay = y < 0 ? -1-y : y;
+    // At large steering offsets use the same polar map at half scale.
+    const bool far = ax >= 192 || ay >= 192;
+    const int q = show_polar[(ax >> far)*192 + (ay >> far)];
+    const int r = (q & 255) << far;
     int a = q >> 8;
     if (x < 0) a = 511 - a;
     if (y < 0) a = 1023 - a;
     const int u = (a + twist[r]) & 255, v = (depth[r] + warp[a]) & 511;
-    uint32_t c = r > 94 ? crystal_wall[tile(u, v, 256)] :
-                 r > 44 ? crystal_wall[131072 + tile(u >> 1, v >> 1, 128)] :
-                          crystal_wall[163840 + tile(u >> 2, v >> 2, 64)];
-    if (r < 60) {
-      const int l = max(0, (r - 12) * 2 / 3);
+    const int b = blur[r];
+    uint32_t c;
+    if (b < 32) {
+      c = r > 94 ? crystal_wall[tile(u, v, 256)] :
+          r > 44 ? crystal_wall[131072 + tile(u >> 1, v >> 1, 128)] :
+                   crystal_wall[163840 + tile(u >> 2, v >> 2, 64)];
+      if (b) c = mix565(c, flight_wall[tile(u,v>>2,256)], b);
+    } else {
+      c = flight_wall[32768 + tile(u,v>>3,256)];
+      if (b < 64) c = mix565(flight_wall[tile(u,v>>2,256)], c, b-32);
+    }
+    if (r < Rim) {
+      int l = min(32, max(0, (r - 12) * 2 / 3));
+      if (lens) l = l * shade[r] >> 5;
       c = (((c & 0xf81f) * l >> 5) & 0xf81f) | (((c & 0x7e0) * l >> 5) & 0x7e0);
+      if (lens) {
+        const int fire = gold[r][a>>4];
+        c = min(0xf800, (int)(c&0xf800)+(fire&0xf800)) |
+            min(0x07e0, (int)(c&0x07e0)+(fire&0x07e0)) |
+            min(31, (int)(c&31)+(fire&31));
+      }
     }
     out[i] = c;
   }
@@ -496,7 +578,10 @@ void Show::begin(uint8_t fx, const FxFrame& f, int side, const FxContacts& finge
   if (fx == FX_DMT) {
     if (firstFrame) {
       tunnel.last = f.t - 40;
-      tunnel.lift = tunnel.leanX = tunnel.leanY = 0;
+      tunnel.since = f.t;
+      tunnel.held = false;
+      tunnel.start = {};
+      tunnel.aimX = tunnel.aimY = 0;
     }
     tunnel.begin(f.t, fingers);
   }

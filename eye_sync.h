@@ -92,6 +92,7 @@ struct EyeSyncMsgContacts {
   uint8_t gallery_idx;
   uint8_t count;
   uint8_t xy[4];  // unmirrored x0, y0, x1, y1
+  uint32_t changed;  // shared press/release time
 };
 static_assert(sizeof(EyeSyncMsgContacts) <= EYE_SYNC_WIRE_MAX, "EyeSyncMsgContacts");
 
