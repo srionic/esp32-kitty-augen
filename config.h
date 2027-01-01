@@ -42,7 +42,7 @@ static_assert(EYE_GALLERY_MAX_SCREEN_W <= RENDER_WIDTH,
 static_assert(EYE_GALLERY_MAX_SCREEN_H <= RENDER_HEIGHT,
               "v2a assumes source asset height <= render/panel height");
 
-// All after every start, until they are changed in the menu (settings.h).
+// All after every start, until they are changed in the menu, or saved there (settings.h).
 #define DISPLAY_BRIGHTNESS 100  // percent
 #define EYE_MUSIC_DANCE    1    // the eyes move to the music (dance.h): 0 = off, 1 = on, 2 = demo
                                 // without music, every style loops through beat, break and drop

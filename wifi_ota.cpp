@@ -146,7 +146,7 @@ void wifi_ota_poll(void) {
       break;
 
     case State::WAITING: {
-      const bool menu = menu_visible();
+      const bool menu = menu_shows_wifi();
       if (eye_sync_settings_pending() ||
           (s_scanned && now - s_state_ms < (menu ? MENU_SCAN_INTERVAL_MS : SCAN_INTERVAL_MS))) {
         break;

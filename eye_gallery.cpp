@@ -392,6 +392,17 @@ void eye_gallery_prev(void) {
 #endif
 }
 
+void eye_gallery_show_music(void) {
+  for (unsigned i = 0; i < EYE_GALLERY_NUM; i++) {
+    if (eye_gallery[i].fx != FX_MUSIC) continue;
+    eye_gallery_apply_remote_index((uint8_t)i);
+#if EYE_SYNC_ENABLE
+    eye_sync_broadcast_index((uint8_t)i);
+#endif
+    return;
+  }
+}
+
 void eye_gallery_apply_remote_index(uint8_t idx) {
   if (idx >= EYE_GALLERY_NUM) {
     return;  // ignore garbage from the wire

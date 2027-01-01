@@ -4,8 +4,11 @@
 #include <string.h>
 
 #include "config.h"
+#include "eye_gallery.h"
+#include "eye_side.h"
 #include "eye_sync.h"
 #include "line_canvas.h"
+#include "music.h"
 #include "render_perf.h"
 #include "settings.h"
 #include "wifi_ota.h"
@@ -19,27 +22,53 @@ static const uint16_t kRed    = LINE_RGB(255, 95, 85);
 
 // The panel is round: everything has to stay inside the circle.
 static const int kMid       = PANEL_WIDTH / 2;
+static const int kTitleY    = 42;   // middle
+static const int kTitleTapY = 70;   // down to here, if there is no other eye
 static const int kButtonDx  = 130;  // - and + left and right of the middle
 static const int kButtonR   = 25;
-static const int kTapHeight = 28;   // half the height of a row
-static const int kStatusY   = 330;
-static const int kStatusGap = 24;
-static const int kDoneY     = 425;  // middle of the button
-static const int kDoneTapY  = 402;  // from here down
-static const int kDoneW     = 140;
-static const int kDoneH     = 42;
+static const int kTapHeight = 30;   // half the height of a row
+static const int kStatusY   = 290;
+static const int kStatusGap = 26;
+static const int kMusicY    = 222;  // the box with tempo and level
+static const int kMusicW    = 310;
+static const int kMusicH    = 138;
+static const int kBarW      = 250;
+static const int kSaveY     = 410;  // middle of the button
+static const int kSaveTapY  = 380;  // from here down
+static const int kSaveW     = 210;
+static const int kSaveH     = 46;
+
+enum Page : uint8_t { PAGE_GENERAL, PAGE_MUSIC, PAGE_NUM };
+static const char* const k_title[PAGE_NUM] = {"ALLGEMEIN", "AUDIO"};
+
+static void brightness_text(char* out, size_t size) { snprintf(out, size, "%u %%", (unsigned)settings().brightness); }
+static void channel_text(char* out, size_t size) { snprintf(out, size, "%u", (unsigned)settings().channel); }
+static void change_text(char* out, size_t size) {
+  const unsigned seconds = settings_auto_change_s();
+  if (seconds == 0) snprintf(out, size, "AUS");
+  else if (seconds < 60) snprintf(out, size, "%u S", seconds);
+  else snprintf(out, size, "%u MIN", seconds / 60);
+}
+static void dance_text(char* out, size_t size) {
+  snprintf(out, size, settings().dance == DANCE_DEMO ? "DEMO" : settings().dance ? "AN" : "AUS");
+}
+static void overlay_text(char* out, size_t size) {
+  snprintf(out, size, settings().beat_overlay == BEAT_OVERLAY_LEFT ? "LINKS" : settings().beat_overlay ? "RECHTS" : "AUS");
+}
 
 struct Row {
+  Page        page;
   int         y;  // middle
   const char* label;
   void (*step)(int dir);
+  void (*value)(char* out, size_t size);
 };
 static const Row k_rows[] = {
-    {72, "HELLIGKEIT", settings_step_brightness},
-    {128, "WLAN-KANAL", settings_step_channel},
-    {184, "WECHSEL", settings_step_auto_change},
-    {240, "BEAT-MODUS", settings_step_dance},
-    {296, "BEAT-ANZEIGE", settings_step_beat_overlay},
+    {PAGE_GENERAL, 110, "HELLIGKEIT", settings_step_brightness, brightness_text},
+    {PAGE_GENERAL, 174, "AUTOM. WECHSEL", settings_step_auto_change, change_text},
+    {PAGE_GENERAL, 238, "WLAN-KANAL", settings_step_channel, channel_text},
+    {PAGE_MUSIC, 110, "BEAT-MODUS", settings_step_dance, dance_text},
+    {PAGE_MUSIC, 174, "BEAT-ANZEIGE", settings_step_beat_overlay, overlay_text},
 };
 static const int kRows = sizeof(k_rows) / sizeof(k_rows[0]);
 
@@ -47,32 +76,40 @@ struct Text {
   char     text[26];
   uint16_t color;
 };
-static bool     s_visible = false;
-static uint32_t s_used_ms;  // last touch
+
+// The current frame. The lines only read it.
+static Page     s_page;
+static bool     s_alone;  // no other eye that could show the other page
 static char     s_value[kRows][12];
 static Text     s_status[3];
+static Text     s_tempo;
+static int      s_level;  // pixels of the bar
+static uint16_t s_level_color;
 
-bool menu_visible(void) { return s_visible; }
+bool menu_visible(void) { return settings().menu == MENU_OPEN; }
+
+bool menu_shows_wifi(void) { return menu_visible() && s_page == PAGE_GENERAL; }
 
 void menu_open(void) {
-  s_visible = true;
-  s_used_ms = millis();
-  Serial.println("menu: open");
-}
-
-static void menu_close(void) {
-  s_visible = false;
-  Serial.println("menu: closed");
+  if (!menu_visible()) settings_set_menu(MENU_OPEN);
 }
 
 void menu_tap(int16_t x, int16_t y) {
-  s_used_ms = millis();
-  if (y >= kDoneTapY) {
-    menu_close();
+  if (y >= kSaveTapY) {
+    settings_set_menu(MENU_SAVED);
+    return;
+  }
+  if (s_alone && y < kTitleTapY) {
+    s_page = s_page == PAGE_GENERAL ? PAGE_MUSIC : PAGE_GENERAL;
+    return;
+  }
+  if (s_page == PAGE_MUSIC && y >= kMusicY && y < kMusicY + kMusicH && abs(x - kMid) <= kMusicW / 2) {
+    settings_set_menu(MENU_CLOSED);
+    eye_gallery_show_music();
     return;
   }
   for (const Row& row : k_rows) {
-    if (abs(y - row.y) <= kTapHeight && abs(x - kMid) >= kButtonDx - 50) {
+    if (row.page == s_page && abs(y - row.y) <= kTapHeight && abs(x - kMid) >= kButtonDx - 50) {
       row.step(x < kMid ? -1 : 1);
     }
   }
@@ -104,28 +141,42 @@ static void wifi_text(void) {
   }
 }
 
+static void music_text(void) {
+  static MusicState m;
+  music_get(&m);
+  s_level = 0;
+  if (m.error) {
+    s_tempo.color = kRed;
+    snprintf(s_tempo.text, sizeof(s_tempo.text), "KEIN MIKROFON");
+    return;
+  }
+  s_tempo.color = m.beat.locked ? kWhite : kGray;
+  if (m.beat.locked) snprintf(s_tempo.text, sizeof(s_tempo.text), "%d BPM", (int)lroundf(m.beat.bpm));
+  else snprintf(s_tempo.text, sizeof(s_tempo.text), m.song.silent ? "KEINE MUSIK" : "HOERT ZU...");
+  // The louder one of both microphones, -60 to 0 dB.
+  const float db = max(m.level_db[0], m.level_db[1]);
+  s_level        = (int)(constrain((db + 60) / 60, 0.0f, 1.0f) * kBarW);
+  s_level_color  = m.clip_ms && millis() - m.clip_ms < 1500 ? kRed : kGreen;
+}
+
 void menu_begin_frame(void) {
-  if (millis() - s_used_ms > MENU_TIMEOUT_MS) {
-    menu_close();
+  const uint32_t now = millis();
+  if (now - eye_gallery_touch_ms() > MENU_TIMEOUT_MS && now - settings_changed_ms() > MENU_TIMEOUT_MS) {
+    settings_set_menu(MENU_CLOSED);
   }
 
-  snprintf(s_value[0], sizeof(s_value[0]), "%u %%", (unsigned)settings().brightness);
-  snprintf(s_value[1], sizeof(s_value[1]), "%u", (unsigned)settings().channel);
-  const unsigned seconds = settings_auto_change_s();
-  if (seconds == 0) {
-    snprintf(s_value[2], sizeof(s_value[2]), "AUS");
-  } else if (seconds < 60) {
-    snprintf(s_value[2], sizeof(s_value[2]), "%u S", seconds);
-  } else {
-    snprintf(s_value[2], sizeof(s_value[2]), "%u MIN", seconds / 60);
+  int        rssi;
+  const bool peer = eye_sync_peer(&rssi);
+  s_alone         = !peer;
+  if (peer) s_page = g_eye_side == EYE_SIDE_LEFT ? PAGE_GENERAL : PAGE_MUSIC;
+
+  for (int i = 0; i < kRows; i++) k_rows[i].value(s_value[i], sizeof(s_value[i]));
+  if (s_page == PAGE_MUSIC) {
+    music_text();
+    return;
   }
-
-  snprintf(s_value[3], sizeof(s_value[3]), settings().dance == DANCE_DEMO ? "DEMO" : settings().dance ? "AN" : "AUS");
-  snprintf(s_value[4], sizeof(s_value[4]), settings().beat_overlay == BEAT_OVERLAY_LEFT ? "LINKS" : settings().beat_overlay ? "RECHTS" : "AUS");
-
   wifi_text();
-  int rssi;
-  if (eye_sync_peer(&rssi)) {
+  if (peer) {
     set_status(1, signal_color(rssi), "2. AUGE OK %d dBm", rssi);
   } else {
     set_status(1, kRed, "2. AUGE FEHLT");
@@ -135,11 +186,34 @@ void menu_begin_frame(void) {
 
 // --- Drawing ----------------------------------------------------------------
 
+static void pill(LineCanvas& c, int y, int w, int h) {
+  const int r = h / 2;
+  c.disk(kMid - w / 2 + r, y, r, kButton);
+  c.disk(kMid + w / 2 - r, y, r, kButton);
+  c.rect(kMid - w / 2 + r, y - r, w - 2 * r, 2 * r + 1, kButton);
+}
+
+static void draw_music(LineCanvas& c) {
+  c.rect(kMid - kMusicW / 2, kMusicY, kMusicW, kMusicH, kButton);
+  c.text(kMid, kMusicY + 18, 4, s_tempo.color, s_tempo.text);
+  c.rect(kMid - kBarW / 2, kMusicY + 64, kBarW, 16, 0);
+  c.rect(kMid - kBarW / 2, kMusicY + 64, s_level, 16, s_level_color);
+  c.text(kMid, kMusicY + 102, 2, kWhite, "BPM-ANSICHT >");
+}
+
 void menu_render_line(bool column, uint16_t index, uint16_t* out) {
   LineCanvas c = {column, index, out};
   c.clear();
 
+  if (s_alone) {
+    pill(c, kTitleY, 180, 32);
+    c.text(kMid, kTitleY - 7, 2, kWhite, s_page == PAGE_GENERAL ? "ALLGEMEIN >" : "AUDIO >");
+  } else {
+    c.text(kMid, kTitleY - 7, 2, kYellow, k_title[s_page]);
+  }
+
   for (int i = 0; i < kRows; i++) {
+    if (k_rows[i].page != s_page) continue;
     const int y = k_rows[i].y;
     for (int side = -1; side <= 1; side += 2) {
       const int x = kMid + side * kButtonDx;
@@ -151,13 +225,14 @@ void menu_render_line(bool column, uint16_t index, uint16_t* out) {
     c.text(kMid, y - 4, 4, kWhite, s_value[i]);
   }
 
-  for (int i = 0; i < 3; i++) {
-    c.text(kMid, kStatusY + i * kStatusGap, 3, s_status[i].color, s_status[i].text);
+  if (s_page == PAGE_MUSIC) {
+    draw_music(c);
+  } else {
+    for (int i = 0; i < 3; i++) {
+      c.text(kMid, kStatusY + i * kStatusGap, 3, s_status[i].color, s_status[i].text);
+    }
   }
 
-  const int r = kDoneH / 2;
-  c.disk(kMid - kDoneW / 2 + r, kDoneY, r, kButton);
-  c.disk(kMid + kDoneW / 2 - r, kDoneY, r, kButton);
-  c.rect(kMid - kDoneW / 2 + r, kDoneY - r, kDoneW - 2 * r, 2 * r + 1, kButton);
-  c.text(kMid, kDoneY - 10, 3, kWhite, "FERTIG");
+  pill(c, kSaveY, kSaveW, kSaveH);
+  c.text(kMid, kSaveY - 10, 3, kWhite, "SPEICHERN");
 }
