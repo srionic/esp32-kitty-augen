@@ -7,7 +7,8 @@
 //            close, everything else gets slower and darker
 //   back     wakes up, lights up once and moves strongly for some beats: the more, the longer
 //            the kick was missing. After 14 beats or more that is the drop, with all there is.
-//            How, is up to every design (FxFrame::hit, drop_s, force)
+//            How, is up to every design (FxFrame::hit, drop_s, force). After a fill of less
+//            than 7 beats only the pulse goes on
 //   bars     what a design does now and then happens on the 1 of a bar, of 2, 4 or 8 bars: it
 //            is timed by DancePose::song, a clock that is in step with the count from 1 to 32
 //
@@ -82,8 +83,9 @@ public:
   static constexpr int      SLEEPY_BEATS = 16;  // from here on the eyes get sleepy
   // From here on it is a drop when the kick comes back; the length is sometimes 1 or 2 too short.
   static constexpr int      DROP_BEATS = SLEEPY_BEATS - 2;
-  // After a shorter gap it is a small one. SongStructure does not notice gaps below 3 beats.
-  static constexpr int      FILL_BEATS = 3;
+  // After a shorter gap it is a small one, from 8 beats on (the same 1 too short). A fill is shorter:
+  // it only stops the pulse, or the real drops would wear off.
+  static constexpr int      SMALL_DROP_BEATS = 7;
 
   /** 0 .. 1: how strong the eyes react to a kick that was missing for so many beats. */
   static float force_of(int beats);
