@@ -75,18 +75,18 @@ static void check_choreography() {
   check(none.jump < 0.5f, "the gaze glides", none.jump);
   check(fill.lids_low > 0.85f, "a fill does not make sleepy", fill.lids_low);
   check(eight.lids_low > 0.8f && eight.lids_low < 0.97f, "8 beats: a little calm", eight.lids_low);
-  check(play(2, false).force == 0, "2 beats: nothing", 0);
-  // The longer the gap, the stronger. From 14 beats on it is the whole drop.
+  // Nothing after a fill, from 7 beats on the longer the gap, the stronger. From 14 beats on it is the whole drop.
   Seen before = none;
   for (int gap = 4; gap <= 32; gap++) {
     const Seen now = play(gap, false);
     // The pulse of the bar adds to the zoom, so that one is not exact.
-    check(gap <= 14 ? now.force > before.force : now.force == 1, "force grows with the gap", gap);
+    check(gap < 7 ? now.force == 0 : gap <= 14 ? now.force > before.force : now.force == 1, "force grows with the gap", gap);
     check(now.flash >= before.flash && now.zoom >= before.zoom - 0.02f, "light and zoom grow with the gap", gap);
     check(now.flashes <= 1 && (gap < 14 || now.flashes == 1), "lights up once", gap);
     before = now;
   }
-  check(fill.flash > 0 && fill.flash < 0.25f && fill.force < 0.3f, "4 beats: a small one", fill.flash);
+  check(fill.flash == 0 && fill.zoom < 1.05f, "4 beats: no light, only the pulse", fill.zoom);
+  check(eight.flash > 0.2f && eight.flash < 0.5f && fabsf(eight.force - 0.5f) < 0.01f, "8 beats: a small drop", eight.flash);
   check(sixteen.flashes == 1 && sixteen.zoom > 1.12f, "16 beats: a drop", sixteen.zoom);
   check(long_.lids_low > 0.55f && long_.lids_low < 0.75f, "32 beats: sleepy, but open", long_.lids_low);
   check(long_.flashes == 1 && long_.flash > 0.6f && long_.zoom > 1.2f, "32 beats: a strong drop", long_.flash);
@@ -106,16 +106,16 @@ static void check_choreography() {
   }
   check(flashes == 1, "one flash within the pause", flashes);
 
-  // A fill soon after a drop does not cut it off; a drop cuts in after a fill.
+  // A small drop soon after a real one does not cut it off; a real one cuts in after a small one.
   for (const bool drop_first : {true, false}) {
     Dance     both;
     DancePose at;
     for (uint32_t t = 0; t < 6000; t += 25) {
       DanceCue cue = {true, true, false, 1, 0, 0, kBeat, t, 0, 0};
-      if (t >= 1000) { cue.drop_ms = t < 4000 ? 1000 : 4000; cue.drop = (t < 4000) == drop_first ? 32 : 4; }
+      if (t >= 1000) { cue.drop_ms = t < 4000 ? 1000 : 4000; cue.drop = (t < 4000) == drop_first ? 32 : 8; }
       at = both.update(t, cue, false);
     }
-    check(at.force == 1 && fabsf(at.drop_s - (drop_first ? 5 : 2)) < 0.1f, "the drop goes before the fill", at.drop_s);
+    check(at.force == 1 && fabsf(at.drop_s - (drop_first ? 5 : 2)) < 0.1f, "the drop goes before the small one", at.drop_s);
   }
 
   // Music off: back to the plain eye.
@@ -240,7 +240,7 @@ int main(int argc, char** argv) {
     eye.blink.state = NOBLINK;
     // From the middle of the third phrase over the long gap to 14 beats after the drop. Then seven
     // more rounds, because the designs are somewhere else in their movement each time: with the
-    // small drops after 4 and 8 beats, too.
+    // fill of 4 beats and the small drop after 8 beats, too.
     // The first second does not count: there the clock was set back.
     uint32_t round = 8;  // not from 0: the clock of the designs falls behind and must not get below 0
     Flicker  f;

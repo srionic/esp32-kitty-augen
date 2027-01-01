@@ -105,9 +105,9 @@ DanceCue dance_demo(uint32_t t) {
 }
 
 float Dance::force_of(int beats) {
-  if (beats < FILL_BEATS) return 0;
+  if (beats < SMALL_DROP_BEATS) return 0;
   if (beats >= DROP_BEATS) return 1;
-  return 0.2f + 0.6f * (beats - FILL_BEATS) / (DROP_BEATS - 1 - FILL_BEATS);
+  return 0.5f + 0.06f * (beats - 8);  // half a drop after 8 beats
 }
 
 const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
@@ -126,7 +126,7 @@ const DancePose& Dance::update(uint32_t t, const DanceCue& cue, bool awake) {
     const bool    late = age > 1500;  // heard of it too late
     dropped_  = true;
     drop_ms_  = cue.drop_ms;
-    // A little for a fill, a lot after a break.
+    // Nothing for a fill, a lot after a break.
     const float force = late ? 0 : force_of(cue.drop);
     strength_ = force * (0.75f + 0.25f * smooth(16, 32, cue.drop));
     drop_age_ = age > 0 ? age / 1000.0f : 0;
