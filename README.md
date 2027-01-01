@@ -175,21 +175,27 @@ Both boards must use the same value.
 
 ## Settings menu
 
-Hidden: keep a finger still on one eye for **3 seconds**. The menu covers this eye, the other one goes on. **FERTIG** closes it, or 30 seconds without a touch.
+Hidden: keep a finger still on either eye for **3 seconds**. The menu then covers both eyes, the left one shows `ALLGEMEIN`, the right one `AUDIO`. **SPEICHERN** on either of them saves the values on both boards and closes the menu. After 30 seconds without a touch it closes without saving: the changes then stay until the next start.
 
-| Entry | Values |
+| Left, `ALLGEMEIN` | Values |
 |-------|--------|
 | `HELLIGKEIT` | Brightness, 2 to 100 % (default 100 %) |
+| `AUTOM. WECHSEL` | Shows another eye, picked at random, automatically: off, or after 15 s to 30 min (default 2 min). Every touch on either eye starts the time over, also turning a picture |
 | `WLAN-KANAL` | 1 to 13, for the pair sync and the updates over WiFi. Both eyes change together about 1.5 seconds after the last tap |
-| `WECHSEL` | Shows another eye, picked at random, automatically: off, or after 15 s to 30 min (default 2 min). Every touch on either eye starts the time over, also turning a picture |
+
+Below that is the status: the home network (signal, or on which channel it is instead), the signal of the other eye, and the frame rate of the left eye before the menu was opened. While the menu is open, the left board searches for the network on all channels every few seconds.
+
+| Right, `AUDIO` | Values |
+|-------|--------|
 | `BEAT-MODUS` | Whether the eyes [move to the music](#moving-to-the-music): `AN` (default), `AUS`, or `DEMO`: without any music, every style loops through beat (10 s), break (6 s) and drop. `bpm` works in any case |
 | `BEAT-ANZEIGE` | Shows [count, pauses and drops](#beat-overlay) on top of the eye: `AUS` (default), `LINKS` or `RECHTS` for the display that shows it |
+| Box | Tempo and microphone level (-60 to 0 dB, red = too loud) of this board. A tap closes the menu, without saving, and shows [`bpm`](#music-view) on both eyes; swipe to leave it |
 
-Below that is the status: the home network (signal, or on which channel it is instead), the signal of the other eye, and the frame rate of the eye before the menu was opened. While the menu is open, the board searches for the network on all channels every few seconds.
+If a board does not hear the other one, its title becomes a button that switches between the two pages.
 
-Changes apply to both eyes. The channel is saved (NVS) and survives switching off and updates; brightness, `WECHSEL`, `BEAT-MODUS` and `BEAT-ANZEIGE` begin every start with the defaults. Each change gets a higher revision number and the higher one wins, so an eye that restarts alone takes over the values of the other one. **If one eye missed a channel change** (`2. AUGE FEHLT`), open the menu there and set the same channel. A new channel also needs to match the router, otherwise updates over WiFi stop working. Do not change it in the first two minutes after an update, before the board has reached the network: it would go back to the old firmware.
+Changes apply to both eyes. The channel is saved (NVS) as soon as it is used, the rest with `SPEICHERN`; both survive switching off and updates. Each change gets a higher revision number and the higher one wins, so an eye that restarts alone takes over the values of the other one. **If one eye missed a channel change** (`2. AUGE FEHLT`), open the menu there and set the same channel. A new channel also needs to match the router, otherwise updates over WiFi stop working. Do not change it in the first two minutes after an update, before the board has reached the network: it would go back to the old firmware.
 
-The defaults are in `config.h` (`DISPLAY_BRIGHTNESS`, `EYE_AUTO_CHANGE_S`, `EYE_BEAT_OVERLAY`, `EYE_SYNC_CHANNEL`). `EYE_SYNC_CHANNEL` only counts until a channel is chosen in the menu. The values to choose from are in `settings.cpp`, the layout in `menu.cpp`.
+The defaults are in `config.h` (`DISPLAY_BRIGHTNESS`, `EYE_AUTO_CHANGE_S`, `EYE_MUSIC_DANCE`, `EYE_BEAT_OVERLAY`, `EYE_SYNC_CHANNEL`) and only count until something is saved. The values to choose from are in `settings.cpp`, the layout in `menu.cpp`. Ideas for more entries: [docs/menu-ideas.md](docs/menu-ideas.md).
 
 ## Eye gallery (runtime, default firmware)
 
@@ -226,7 +232,7 @@ These eyes use four renderer options in `EyeRuntime`: `sclera = nullptr` (black 
 
 ### AMOLED demos
 
-**Swipe left across the middle of either display** from the startup eye. Each swipe advances both eyes one step down the table. Swipe right to go back. To stay on a design, set `WECHSEL` to `AUS` in the [settings menu](#settings-menu).
+**Swipe left across the middle of either display** from the startup eye. Each swipe advances both eyes one step down the table. Swipe right to go back. To stay on a design, set `AUTOM. WECHSEL` to `AUS` in the [settings menu](#settings-menu).
 
 | Left swipes | Design | Source pixels per eye | Motion |
 |---:|---|---|---|
@@ -476,7 +482,7 @@ stage.cpp / stage.h                      Puts that on the display: lids, light, 
 beat_overlay.cpp / beat_overlay.h        Count, pauses and drops on top of any eye
 line_canvas.cpp / line_canvas.h          Text and shapes line by line, for the menu, the overlay and `bpm`
 menu.cpp / menu.h                        Hidden settings menu
-settings.cpp / settings.h                Values of the menu, the same on both boards; saves the channel
+settings.cpp / settings.h                Values of the menu, the same on both boards; saves them
 font5x7.h                                Font of the menu, `bpm` and the simulator
 eye_runtime.h                            Per-style dimensions + PROGMEM pointers
 eye_gallery_bundles.cpp                  Generated PROGMEM tables (run tools/gen_eye_gallery_bundles.py)
